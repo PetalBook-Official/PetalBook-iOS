@@ -35,10 +35,11 @@ iOS 不允许接管 `https`，因此由 `WKURLSchemeHandler` 转发请求：
 - 只有顶层框架中的 `petalbook://app` 可以调用桥接接口，而且页面必须来自设备。
 - 指向其他网站的链接和公开页面在浏览器中打开。
 
-上传时发送原始字节，因为在自定义地址下，WebKit 可能丢失文件内容
-（[bug 197237](https://bugs.webkit.org/show_bug.cgi?id=197237)）。
-**待验证**（在真 iPhone 上，并且先于依赖它的开发）：本节全部内容，以及该地址下的存储、下载和实时更新
-（[`plan.zh-CN.md`](plan.zh-CN.md) 任务 1）。
+已在真 iPhone 上证实，但有条件（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）：
+
+- 上传时发送原始字节；在自定义地址下，WebKit 会丢失 `FormData` 和 `Blob` 的内容。网页收不到上传进度。
+- 服务器上的文件由 App 自己下载。
+- 用户复制或发送的地址由服务器提供，不取自网页自己的地址。
 
 ## 界面更新
 

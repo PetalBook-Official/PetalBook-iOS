@@ -2,89 +2,15 @@
 
 [简体中文](plan.zh-CN.md)
 
-In this order. How the app is to behave is in [`shell.md`](shell.md), the working
-rules are in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+How the app is to behave is in [`shell.md`](shell.md), the working rules are in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md). Tasks 1 to 4 do not depend on each other:
+begin with 1, and take another one while something builds or runs. Each gets its own
+branch from `main` and its own pull request.
 
-## 1. The interface in the package, tried on a real iPhone
+**Done:** the interface in the package works on a real iPhone, with conditions
+([`packaged-web.md`](packaged-web.md)).
 
-**The whole phone app rests on this, and it is not proven yet.** Branch
-`feat/packaged-web`.
-
-**Build:** make the interface with `npm run build` in Core's `web` folder and put it
-into the test app. Register `petalbook://` with a `WKURLSchemeHandler` and open
-`petalbook://app/`:
-
-- Files of the interface are read from the app.
-- `/api/…` is passed to the server by `URLSession`. The app keeps the cookies; the
-  page cannot read them.
-- HTML that the server returns is not shown in this window.
-
-**Servers to test with:** Core's sample data (`npm ci`, then
-`npm run dev:mock:accounts`; on a device see
-[`m0-editor.md`](m0-editor.md#on-a-device)). It sets no cookie, does not answer
-ranges, and never hangs. For those checks, and to compare uploads, use a small test
-server that sets an `HttpOnly` cookie, answers ranges, returns the size and SHA-256
-of what it received, and can stop answering on request.
-
-**The nine checks, on a real iPhone:**
-
-1. The interface opens; signing in, opening a page, editing and saving work. The
-   cookie is sent and the page cannot read it.
-2. Uploads of pictures and attachments. WebKit may lose a file's content under a
-   scheme of its own ([bug 197237](https://bugs.webkit.org/show_bug.cgi?id=197237)).
-   Try `FormData`, `Blob` and `ArrayBuffer`, each with a small file and one of about
-   50 MB. Compare size and content with what the server received, and note the
-   memory used.
-3. Live updates (`EventSource`): whether it connects, whether messages arrive one by
-   one or all at the end, and whether it recovers after the background.
-4. Pictures, video (moving to another place in it, which needs ranges) and
-   downloads. The test app does not handle downloads yet: `blob:` links do
-   nothing, and a file that cannot be shown fails without a message. Record what
-   happens. Also choose "Take Video" in a file field: the app has no text for the
-   microphone permission and may be ended by the system.
-5. `localStorage` and `IndexedDB`: whether they are still there after the app was
-   closed and opened again.
-6. What needs a secure address: copy and paste, pictures from the clipboard,
-   `crypto.subtle`, service workers. Which of them do not work.
-7. A canceled request, a connection lost halfway, and a network that is connected but
-   never answers: what the page gets, whether it waits forever, whether anything
-   crashes.
-8. The web process ended by the system (`webViewWebContentProcessDidTerminate`): the
-   page comes back in place, with no white screen.
-9. Speed: from the tap on the icon to a visible page, against loading the same
-   interface from an address. Five runs each; give the median.
-
-**If one of them cannot be done, stop there** and write down what was tried. Do not
-work around it: it changes the whole design, so it has to be known first.
-
-**Result:** the branch, and `docs/packaged-web.md` with its Chinese version. Copy
-these tables into it, fill them in, and put the conclusion at the top: it works, it
-works with conditions (name them), or it does not work.
-
-Device: … iOS: … Core: …
-
-| # | Check | Works / does not / not tested | Evidence |
-|---|---|---|---|
-| 1 | Open, sign in, edit, save; cookie | | |
-| 2 | Uploads (table below) | | |
-| 3 | Live updates | | |
-| 4 | Pictures, video, downloads | | |
-| 5 | Storage after a restart | | |
-| 6 | What needs a secure address | | |
-| 7 | Canceled, cut off, no answer | | |
-| 8 | Web process ended | | |
-| 9 | Median start: package … s, address … s | | |
-
-| Upload | Size sent | Size received | Same content | Most memory |
-|---|---|---|---|---|
-| `FormData`, small | | | | |
-| `FormData`, about 50 MB | | | | |
-| `Blob`, small | | | | |
-| `Blob`, about 50 MB | | | | |
-| `ArrayBuffer`, small | | | | |
-| `ArrayBuffer`, about 50 MB | | | | |
-
-## 2. The native navigation
+## 1. The native navigation
 
 Branch `feat/shell-navigation`. The parts of [`shell.md`](shell.md) that do not
 depend on sign-in:
@@ -95,6 +21,9 @@ depend on sign-in:
   left edge. A dialog that is open in the page closes first.
 - **iPad:** by the width of the window, a sidebar when wide and the iPhone layout when
   narrow. A change of size keeps the page, the place in it and unsaved text.
+- **One navigation only.** The web is getting the same bottom bar on every narrow
+  screen (Home, Search, New, Notifications, Me). Inside the app it will hide its own;
+  keep the names and the order the same as there.
 - **Transitions** are the system's own and follow Reduce Motion.
 
 The contract with the web is §7 of Core's
@@ -112,11 +41,56 @@ button.
 **Result:** the branch, the results of the checks, screenshots of each size, and a
 recording from a real device: changing tabs, going back, opening the keyboard.
 
+## 2. The keyboard fixes of Core, tried on the iPhone
+
+Core's branch `fix/phone-editor` holds the fixes of requests 1 to 5, 9 to 12, 17 and 20
+in [`core-requests.md`](core-requests.md). They were tested in browsers only, and are
+merged after they were seen on a real iPhone.
+
+- Build that branch unchanged into the app (`scripts/web.sh`), without
+  `docs/m0/core-fixes.patch`. Run every editor test of `PetalBookUITests`.
+- Then, on the iPhone, for each of these requests: right, wrong or not tested, with a
+  picture or a recording. Upright and on its side; English and Pinyin; a short page
+  and a long one.
+- Record what only a person can judge (does the page jump when the keyboard opens,
+  does the bar follow it smoothly) so that it can be watched.
+
+**Result:** the table of requests in the pull request's text, with the commit of Core.
+Do not change Core; describe what is wrong.
+
+## 3. A Git library in Go, measured on the iPhone
+
+Whether the phone can have an engine depends on it: iOS cannot start the `git` program.
+
+- A small test app or a test target in `tools/engine-measurement/`, with a Git library
+  written in Go alone (go-git is the first candidate), built for iOS with
+  `gomobile bind` or as a C archive. It does not go into the app.
+- Made-up spaces, never anybody's real pages: 1,000 pages with 2,000 commits, and
+  10,000 pages with 20,000 commits, each also with 200 pictures of 2 MB.
+- Measure time and the most memory of: the first clone; opening the space; the state of
+  the files after one change; committing one page; the history of one page; fetching and
+  merging 50 commits; pushing one commit. Five runs each; give the median. Use a Git
+  server on the Mac.
+- Afterwards `git fsck` on the Mac must find nothing wrong with the repository that the
+  phone wrote.
+- Note the size the library adds to the app, and what happens when iOS pauses the app
+  in the middle of a commit or a fetch.
+
+**Result:** `docs/engine-measurement.md` with its Chinese version: the tables, and at the
+top whether it is good enough. Stop and say so if something cannot be done.
+
+## 4. What the package test left open
+
+An iPad; the iPhone without any network and without a cable; "Take Video" in a file field
+(the app needs a text for the microphone first); pasting a picture; keeping a downloaded
+file and opening it again; the place in a long page after the web process ended. A failed
+download needs a message. Add the results to [`packaged-web.md`](packaged-web.md).
+
+`https` and a real server follow with sign-in.
+
 ## After that
 
 - **Sign-in** joins when Core has the shared views and the server has sign-in for
   apps.
 - **Signed updates of the interface** come before the first App Store version.
-- **An engine on the phone** waits for a measurement on a real iPhone: a Git library
-  written in Go alone, with a space of real size (commit, history and sync; time and
-  memory). It can be made at any time beside the tasks above.
+- **An engine on the phone** is designed when task 3 has its numbers.

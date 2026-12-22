@@ -42,11 +42,12 @@ For safety:
   pages that came from the device.
 - Links to other sites, and public pages, open in the browser.
 
-Uploads send raw bytes, because WebKit can lose a file's content under a scheme of
-its own ([bug 197237](https://bugs.webkit.org/show_bug.cgi?id=197237)).
-**To verify** on a real iPhone, before anything is built on it: all of this
-section, and storage, downloads and the event stream under this address
-([`plan.md`](plan.md), task 1).
+Proven on a real iPhone, with conditions ([`packaged-web.md`](packaged-web.md)):
+
+- Uploads send raw bytes; WebKit loses the content of `FormData` and `Blob` under a
+  scheme of its own. The page gets no upload progress.
+- The app downloads the server's files itself.
+- Addresses that a person copies or sends come from the server, never from the page.
 
 ## Updates of the interface
 
