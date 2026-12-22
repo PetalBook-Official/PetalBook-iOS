@@ -6,6 +6,25 @@ What the app draws itself, around the web app. The bridge between the two is
 §7 of Core's
 [`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md).
 
+## First launch
+
+The same on every platform; Core is to hold the rule
+([request 22](core-requests.md)). On the phone:
+
+- A native welcome page with one main action, **Sign in**, which goes to the
+  official server. There is nothing to choose or type about the server.
+- **Use offline** is there too, small and set apart, not beside Sign in as an
+  equal. It comes only once the phone can hold spaces of its own.
+
+## With an engine on the phone
+
+The app is to carry its own engine, so that what is on the phone can be read and
+written while the network or the server is down, and is sent later. How is open
+(Core's `apps.md` §9.4): iOS cannot start the `git` program, so a pure-Go Git
+library is measured on a real phone first. If it is not good enough, server
+spaces sync through the server without Git. Until then the app needs the server,
+and shows its own error screen without it.
+
 ## Navigation
 
 - **Bottom bar (iPhone):** Home, Search, New (quick capture), Notifications, Me.

@@ -24,6 +24,8 @@ final class WebPageModel: NSObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        // iOS's own menu on a link loads the address in a small window, also one outside our origin.
+        webView.allowsLinkPreview = false
         #if DEBUG
         webView.isInspectable = true
         DebugActions.webView = webView
@@ -119,9 +121,11 @@ struct WebScreen: View {
     let page: WebPageModel
 
     var body: some View {
-        // The web lays itself out around the keyboard and the safe areas.
+        // The web handles the keyboard and the other safe areas. The top is ours: not every page
+        // leaves room for the status bar and the Dynamic Island.
         WebViewHost(webView: page.webView)
-            .ignoresSafeArea()
+            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            .ignoresSafeArea(.keyboard)
             .overlay {
                 if page.failed {
                     ContentUnavailableView {
