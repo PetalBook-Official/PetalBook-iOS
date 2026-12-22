@@ -38,7 +38,10 @@ of what it received, and can stop answering on request.
 3. Live updates (`EventSource`): whether it connects, whether messages arrive one by
    one or all at the end, and whether it recovers after the background.
 4. Pictures, video (moving to another place in it, which needs ranges) and
-   downloads.
+   downloads. The test app does not handle downloads yet: `blob:` links do
+   nothing, and a file that cannot be shown fails without a message. Record what
+   happens. Also choose "Take Video" in a file field: the app has no text for the
+   microphone permission and may be ended by the system.
 5. `localStorage` and `IndexedDB`: whether they are still there after the app was
    closed and opened again.
 6. What needs a secure address: copy and paste, pictures from the clipboard,
