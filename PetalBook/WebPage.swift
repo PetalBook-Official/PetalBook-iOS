@@ -69,6 +69,7 @@ final class WebPageModel: NSObject {
         #endif
         load(addressToRetry)
         #if DEBUG
+        UploadCheck.startIfAsked(webView)
         let end = UserDefaults.standard.double(forKey: "PBEndWebAfter")
         if end > 0 {
             Task {

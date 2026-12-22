@@ -240,6 +240,32 @@ iPhone 18 Pro Max（iOS 27.2.1）真机上。第 1、2 项的改法在这台 iPh
 - **系统的字体大小**：网页的文字没有跟随它。
 - **约定中写明**：`insets.bottom` 包含底部栏，键盘弹出时为 0；iOS 不使用 `nav.changed`，会以 `unsupported` 拒绝。
 
+### 30. 图片在 iPhone 上不会缩小
+
+- **位置**：`web/src/lib/imageCompress.ts` 的 `prepareImage`。
+- **原因**：在 iPhone 上，5.5 MB 的图片原样发出（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)），而 Core 本应把大图转成 WebP。
+  可能的原因（没有在设备上检查）：WebKit 的 canvas 不能写 WebP，只给出 PNG，Core 于是上传原图。Safari 应该也一样。
+  原图应该还保留相机写入的信息，例如拍摄地点，同样未检查。
+- **希望**：得不到 WebP 时，JPEG 图片改用 JPEG。PNG 保持原样，因为它可能有透明部分。
+
+### 31. 上传中断后不能接着传
+
+- **位置**：`web/src/api/exchange.ts`，以及服务器的 `POST …/assets`。
+- **原因**：离开 App 约 18 秒后，上传会停住。离开 55 秒的能接着传；离开约两分钟的两次都中断了
+  （[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）。Core 会把这样的上传从头重发一次；这里没有看到重发，最后怎样也不清楚。
+  网络较慢时，传一段视频会超过 18 秒。
+- **希望**：分段上传，中断后可以接着传，所有平台通用。另一种做法只改 App：用后台 `URLSession` 在 App 暂停时继续发送文件，
+  但约定里要增加一个调用。由 Core 和所有者决定。
+
+### 32. 上传大文件占用的内存
+
+- **位置**：`web/src/api/client.ts`：整个文件变成一个 `ArrayBuffer`。
+- **原因**：上传 150 MB 时，App 从 36 MB 升到 337 MB，增加了文件的两倍；网页进程最高 513 MB。
+  WebKit 的网络进程另外占 148 MB，上传前就有，那时测试刚取来这个文件。
+  App 在后台时，占用内存越多，越容易被 iOS 结束。
+- **希望**：第 31 项的分段上传也能解决这个问题。只改 App 的话，`AppScheme.swift` 可以先把内容写入文件再发送，
+  也许能省去两份中的一份；另一份由 WebKit 持有，直到请求结束。没有试过。
+
 ## 服务器
 
 ### 7. 关联文件需要列出 `webcredentials`
