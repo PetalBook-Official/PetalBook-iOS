@@ -32,7 +32,7 @@ iPhone 18 Pro Max（iOS 27.2.1）真机上。第 1、2 项的改法在这台 iPh
 ### 2. 工具栏出现后，页面宽度被压为零（影响编辑，必须修）
 
 - **位置**：`web/src/components/editor/keyboardShell.ts` 的 `host`。
-- **原因**：宽度取自外壳的父元素，而它现在是 `display: contents`，量得的宽度为 0。第 1 项修好后才会显现。
+- **原因**：宽度取自外壳的父元素，而它现在是 `display: contents`，量得的宽度为 0。工具栏一出现就会这样；即使没有修好第 1 项，有时也会出现。
 - **希望**：取最近的、有实际尺寸的上级元素。
 - **状态**：Core 正在处理，尚未合并。
 
@@ -186,6 +186,23 @@ iPhone 18 Pro Max（iOS 27.2.1）真机上。第 1、2 项的改法在这台 iPh
 - **各平台自己决定**：控件的外观，以及该系统特有的功能。登录仍然不是必需的，与 `native-sign-in.zh-CN.md` §2 一致。
 - **状态**：已接受，但有改动：欢迎和登录合为 App 内的同一个界面，由 Core 提供，之前没有单独的“登录”按钮；
   字号较小的链接改为“不使用账号，仅在此设备使用”。见 [`shell.zh-CN.md`](shell.zh-CN.md)。
+
+### 23. 公开链接不能取自网页自己的地址
+
+在 Core `76b5d95` 中读代码发现。
+
+- **位置**：使用 `window.location.origin` 的 `lib/mcpEndpoint.ts`、`settings/PublishingPanel.tsx`、
+  `people/csvImport.tsx`、`admin/users/InvitesPanel.tsx`、`admin/TenantsPanel.tsx` 和
+  `admin/ProvidersSection.tsx`；使用 `window.location.host` 的 `lib/orgHost.ts`；使用 `window.location.href` 的 `pages/PrintPage.tsx`。
+- **原因**：界面包含在 App 中时，网页的地址是 `petalbook://app`，在那里复制的邀请链接、公开页面或 MCP 地址都打不开。
+- **希望**：由一个地方给出服务器的公开地址（由服务器或外壳告知），凡是用户可能复制或发送的地址都用它。
+
+### 24. 上传：只用原始字节，而且没有进度
+
+- **位置**：`web/src/api/client.ts` 的 `xhrFetch` 和 `send`。
+- **原因**：在 iPhone 上实测（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）：在 App 的地址下，`FormData` 和 `Blob`
+  到达时是空的，而且不报错；`XMLHttpRequest` 不发送进度事件。
+- **希望**：继续发送 `ArrayBuffer`，并用测试固定下来；收不到进度时，只显示“正在上传”，不显示比例。
 
 ## 服务器
 

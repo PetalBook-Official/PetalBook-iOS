@@ -37,7 +37,8 @@ from `76b5d95`, for reference.
 
 - **Where**: `web/src/components/editor/keyboardShell.ts`, `host`.
 - **Why**: the width comes from the shell's parent, which is now a
-  `display: contents` element and measures 0. Hidden until 1 is fixed.
+  `display: contents` element and measures 0. It shows once the
+  bar appears, which also happens at times without the fix for 1.
 - **Wanted**: take the nearest ancestor that has a box.
 - **State**: being worked on in Core; not merged yet.
 
@@ -246,6 +247,30 @@ release build.
 - **State**: accepted, with changes: welcome and sign-in are one view of Core's
   inside the app, so there is no Sign in button before it, and the small link
   reads "Use on this device without an account". See [`shell.md`](shell.md).
+
+### 23. Public addresses must not come from the page's own
+
+Found with Core `76b5d95`, by reading the code.
+
+- **Where**: `window.location.origin` in `lib/mcpEndpoint.ts`,
+  `settings/PublishingPanel.tsx`, `people/csvImport.tsx`,
+  `admin/users/InvitesPanel.tsx`, `admin/TenantsPanel.tsx` and
+  `admin/ProvidersSection.tsx`; `window.location.host` in `lib/orgHost.ts`;
+  `window.location.href` in `pages/PrintPage.tsx`.
+- **Why**: with the interface inside the app the page's address is
+  `petalbook://app`, so an invitation, a published page, or the MCP address
+  copied there opens nowhere.
+- **Wanted**: one place that gives the server's public address, told by the server
+  or the shell, and used for every address a person may copy or send.
+
+### 24. Uploads: raw bytes only, and without progress
+
+- **Where**: `web/src/api/client.ts`, `xhrFetch` and `send`.
+- **Why**: measured on an iPhone ([`packaged-web.md`](packaged-web.md)): under
+  the app's address `FormData` and `Blob` arrive empty with no error, and
+  `XMLHttpRequest` sends no progress events.
+- **Wanted**: keep sending `ArrayBuffer`, with a test that holds it so; when no
+  progress comes, show that the upload is under way without a share of it.
 
 ## Server
 

@@ -1,0 +1,195 @@
+import Foundation
+import UniformTypeIdentifiers
+import WebKit
+
+/// Serves `petalbook://app/`: the interface from the app's bundle, and `/api/…` from the server.
+@MainActor final class AppScheme: NSObject, WKURLSchemeHandler {
+    nonisolated static let scheme = "petalbook"
+    nonisolated static let start = URL(string: "petalbook://app/")!
+
+    /// Core's policy for its page (`client/webui/webui.go`), without the captcha's parts.
+    private static let policy = "default-src 'self'; script-src 'self'; frame-src 'self'; img-src 'self' data: blob: https: http:; "
+        + "style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+    private struct Forwarded {
+        let task: any WKURLSchemeTask
+        let transfer: URLSessionDataTask
+    }
+
+    private let server: URL
+    private let files: URL
+    private var byTransfer: [Int: Forwarded] = [:]
+    private var byTask: [ObjectIdentifier: Int] = [:]
+    /// Keeps this object for as long as the app runs, as its one page needs it.
+    private lazy var session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieStorage = .shared
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
+    }()
+
+    init(server: URL, files: URL) {
+        self.server = server
+        self.files = files
+    }
+
+    enum Route: Equatable { case server, file(String), none }
+
+    /// The server's part of the address, a file of the interface, or nothing of ours.
+    static func route(_ url: URL) -> Route {
+        guard url.scheme?.lowercased() == scheme, url.host()?.lowercased() == "app", url.port == nil else { return .none }
+        let path = url.path(percentEncoded: false)
+        // Judged as the server would read it: `/x/../api` is not a file, `/api/../x` not the server's.
+        if path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) || path.contains("\0") { return .none }
+        if path.hasPrefix("/api/") { return .server }
+        #if DEBUG
+        if path.hasPrefix("/probe/") { return .server }
+        #endif
+        return .file(path)
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        #if DEBUG
+        if url.path() == "/probe-native/memory" { return answer(task, status: 200, type: "application/json", Data(MemoryMeter.shared.report().utf8)) }
+        #endif
+        switch Self.route(url) {
+        case .server: forward(task)
+        case .file(let path): serve(path, to: task)
+        case .none: answer(task, status: 404, type: "text/plain", Data())
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        // A task that was stopped must not be told anything more: WebKit raises an exception.
+        guard let id = byTask.removeValue(forKey: ObjectIdentifier(task)) else { return }
+        byTransfer.removeValue(forKey: id)?.transfer.cancel()
+    }
+
+    // MARK: Files
+
+    private func serve(_ path: String, to task: any WKURLSchemeTask) {
+        let file = files.appending(path: Self.isPage(path) ? "/index.html" : path)
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
+            return answer(task, status: 404, type: "text/plain", Data())
+        }
+        answer(task, status: 200, type: Self.type(of: file), data)
+    }
+
+    /// One of the web app's own pages, not a file. As in Core's `clientRoutes` (`client/webui/webui.go`): the names
+    /// of spaces, folders, tags and pages may have a dot.
+    static func isPage(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard let first = parts.first, let last = parts.last else { return true }
+        return ["s", "f", "t", "p"].contains(first) || !last.contains(".")
+    }
+
+    static func type(of file: URL) -> String {
+        switch file.pathExtension {
+        case "html": "text/html; charset=utf-8"
+        case "js": "text/javascript; charset=utf-8"
+        case "css": "text/css; charset=utf-8"
+        case "webmanifest": "application/manifest+json"
+        case "woff2": "font/woff2"
+        default: UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        }
+    }
+
+    private func answer(_ task: any WKURLSchemeTask, status: Int, type: String, _ data: Data) {
+        let headers = ["Content-Type": type, "Content-Length": "\(data.count)", "Cache-Control": "no-cache",
+                       "Content-Security-Policy": Self.policy, "X-Content-Type-Options": "nosniff"]
+        task.didReceive(HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
+        task.didReceive(data)
+        task.didFinish()
+    }
+
+    // MARK: The server
+
+    /// The same request at the server's address, as if from the server's own page.
+    static func request(for original: URLRequest, server: URL) -> URLRequest? {
+        guard let url = original.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = server.scheme
+        parts.host = server.host()
+        parts.port = server.port
+        guard let target = parts.url else { return nil }
+        var request = URLRequest(url: target)
+        request.httpMethod = original.httpMethod
+        for (name, value) in original.allHTTPHeaderFields ?? [:] where !["origin", "referer", "cookie", "host"].contains(name.lowercased()) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        if original.value(forHTTPHeaderField: "Origin") != nil {
+            request.setValue(server.absoluteString, forHTTPHeaderField: "Origin")
+        }
+        if let stream = original.httpBodyStream { request.httpBodyStream = stream } else { request.httpBody = original.httpBody }
+        return request
+    }
+
+    /// An answer of the server as a file. WebKit's own download knows no scheme but http(s) and blob.
+    func download(_ url: URL) async throws -> URL {
+        guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
+        let (temporary, response) = try await session.download(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: URL(filePath: http.suggestedFilename ?? "download").lastPathComponent)
+        try FileManager.default.moveItem(at: temporary, to: file)
+        return file
+    }
+
+    private func forward(_ task: any WKURLSchemeTask) {
+        guard let request = Self.request(for: task.request, server: server) else { return task.didFailWithError(URLError(.badURL)) }
+        let transfer = session.dataTask(with: request)
+        byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer)
+        byTask[ObjectIdentifier(task)] = transfer.taskIdentifier
+        transfer.resume()
+    }
+
+    /// What the page is told: never a cookie or where a redirect goes, and the length and coding only as they still are.
+    static func headers(for response: HTTPURLResponse) -> [String: String] {
+        var headers: [String: String] = [:]
+        let coded = response.value(forHTTPHeaderField: "Content-Encoding") != nil
+        for case let (name as String, value as String) in response.allHeaderFields {
+            let lower = name.lowercased()
+            if ["set-cookie", "set-cookie2", "location", "content-encoding", "transfer-encoding", "connection"].contains(lower) { continue }
+            if coded && lower == "content-length" { continue }
+            headers[name] = value
+        }
+        return headers
+    }
+
+    private func finish(_ id: Int, _ error: (any Error)?) {
+        guard let forwarded = byTransfer.removeValue(forKey: id) else { return }
+        byTask.removeValue(forKey: ObjectIdentifier(forwarded.task))
+        if let error { forwarded.task.didFailWithError(error) } else { forwarded.task.didFinish() }
+    }
+}
+
+// The session's queue is the main one.
+extension AppScheme: URLSessionDataDelegate {
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                                newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                                completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let id = dataTask.taskIdentifier
+        MainActor.assumeIsolated {
+            guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse, let url = forwarded.task.request.url,
+                  let told = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: Self.headers(for: http))
+            else { return }
+            forwarded.task.didReceive(told)
+        }
+        completionHandler(.allow)
+    }
+
+    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let id = dataTask.taskIdentifier
+        MainActor.assumeIsolated { byTransfer[id]?.task.didReceive(data) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let id = task.taskIdentifier
+        MainActor.assumeIsolated { finish(id, error) }
+    }
+}
