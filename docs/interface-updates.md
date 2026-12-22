@@ -101,14 +101,28 @@ For an update of the interface:
 
 ## Before updates are turned on
 
-Open, not made yet:
+Everything that is missing, in an order that works. "iOS" is this repository, "Core" and
+"Server" the maintainer's side. None of these steps is done yet.
 
-- A short fade when the last good interface comes back, without it under Reduce Motion, and
-  a quiet notice. Today the page changes at once and without a word.
-- Core PR 238 in `vendor-web`. Then the exception for a silent server goes in one step: the
-  places marked `UNTIL CORE PR 238` in the code, the tests marked "Goes with Core PR 238",
-  and the row in the table below.
-- A real key and Core's tool for lists and archives.
+| # | Step | Who | Needs | Done when |
+|---|---|---|---|---|
+| 1 | The test server for devices and real answers: it can listen on the local network, keeps its test key between starts (outside the repository), and passes `/api` on to Core's sample server | iOS | | A Debug build with `DEV_ORIGIN` and `INTERFACE_KEY` set for the test server, opened from the Home Screen of a real iPhone, uses the fetched interface at the next start |
+| 2 | Core reports `app.ready` (Core PR 238), and that Core is in `vendor-web` | Core, iOS | 1; Core's branch for transitions, merged before it | The Core in `vendor-web` contains PR 238 and PR 241. Its real interface, given as an update, is kept after 20 seconds, with the server answering and without a network |
+| 3 | The exception for a silent server goes: the places marked `UNTIL CORE PR 238`, the tests marked "Goes with Core PR 238", the row in the table below. A start cut short counts from 12 seconds in front, not 5: without a network a good interface needs about 10 to report | iOS | 2 | No mark is left, and the documents and comments say 12 seconds everywhere. New test: an interface that reports after 10 seconds and is closed after 7, three times in a row, has not failed |
+| 4 | The steps of a release say: the interface in the package is higher than that of the app before **and** than every update published; with a new app, the update for older ones carries `before` | iOS | With 3 | Both languages say so |
+| 5 | `web/dist/version.txt`, and the tool that packs an interface, writes the list and signs it. The version is made in one place | Core | | The number in the file and in the list are the same. The app takes a list and an archive made by the tool, and refuses each after one byte is changed. A correction can be built from the Core of a released app without what came to `main` since. The tool refuses a version or a `serial` that is not higher than all published ones |
+| 6 | The key pair. The private key lies neither on the server nor in a repository. It is settled who may sign, where the copy is kept, and what happens if the key is lost **or stolen**: an app release with another key. Apps not updated from the store then get no more corrections, and after a theft they still trust the old key | The owner decides, the maintainer carries it out | 5 | The public key is in `INTERFACE_KEY`, and a list signed with the private one is taken |
+| 7 | The official server gives out `/app/ui/ios.json`, its `.sig` and the archives over `https`, without a redirect and without cookies | Server | 5, the official server online | All three arrive unchanged, byte for byte. Archives are put up first and never overwritten; the list and its `.sig` change together, and no cache serves an old one. Without a list the answer is an error, and the app keeps the interface it has |
+| 8 | A short fade and a quiet notice when the last good interface comes back. No fade under Reduce Motion | iOS; the owner looks at it | Words from Core | Pictures and a recording in both languages, light and dark; a test for Reduce Motion |
+| 9 | Decide: is a good interface that later does not start left as well? | Owner | | The row marked "open" below has an answer, and a test if the app changes |
+| 10 | Try it on a real iPhone and iPad with a Debug build and the test server | iOS; the owner lends the devices | 1, 3, 8, 9 | On each: fetched and used at the next start; a hanging one left after 20 seconds; closed early, locked and in the background during the trial; no network; Low Data Mode; an app update over it. The table of tests names device and system |
+| 11 | Rehearse with the official server and a Release build that gets `INTERFACE_UPDATES=YES` on the command line, before any app with updates on is given out: a correction, a bad version, its withdrawal, and the correction of that | iOS, Server; **the owner agrees first** to every list on the official server and to anything that goes to TestFlight | 4, 6, 7, 10 | The correction is used at the next start. The bad one is left after 20 seconds. On a second device that has fetched it and not started it, the withdrawal deletes it. The higher correction is used on both. At the end no rehearsal version is on offer, and the last `serial` and the highest version are written down for step 13 |
+| 12 | Read guideline 2.5.2 again and accept the risk that is left in the review | Owner | Just before the app is sent in | A yes from the owner, with the date |
+| 13 | `INTERFACE_UPDATES = YES` and the lowest `serial` in `Config/Release.xcconfig`, with `INTERFACE_KEY` below the `#include`: above it, as today, a test key in `Local.xcconfig` replaces it. Then the steps of a release above | iOS; **the owner says when** | 1 to 12 | `scripts/check-web.sh` passes with updates on. In the `Info.plist` of the archived app, `PBInterfaceKey` is exactly the public key of step 6 and `PBInterfaceLowestSerial` the last published `serial`. The app contains the address in `build/server.json` and no test address |
+
+Not needed for it: the lowest interface version that the server names (§10, point 6),
+which comes with sign-in. Merged in Core, and needed in `vendor-web` by step 2: an older
+interface keeps drafts that it cannot read (Core PR 241).
 
 ## Where §10 leaves something open
 
