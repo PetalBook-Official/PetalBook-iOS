@@ -6,10 +6,38 @@ final class EditorWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
 }
 
+/// Makes the one page of the window: the interface in the app's bundle, with its data from the server.
+@MainActor enum Shell {
+    static func make() -> ShellController {
+        let server = Origin.current.url
+        var start = AppScheme.start
+        let configuration = WKWebViewConfiguration()
+        configuration.allowsInlineMediaPlayback = true
+        let bridge = ShellBridge()
+        #if DEBUG
+        let settings = UserDefaults.standard
+        if settings.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
+        if let path = settings.string(forKey: "PBPath") { start = URL(string: path, relativeTo: start)!.absoluteURL }
+        // For comparison: the same interface from an address, as in `docs/m0-editor.md`.
+        if settings.bool(forKey: "PBDirect") {
+            let here = URL(string: start.path(percentEncoded: true) + (start.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
+            return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
+        }
+        #endif
+        let scheme = AppScheme(server: server, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
+        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+        bridge.add(to: configuration)
+        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
+        return ShellController(page: page, bridge: bridge)
+    }
+}
+
 @MainActor @Observable
 final class WebPageModel: NSObject {
     private(set) var failed = false
-    @ObservationIgnored let webView: WKWebView
+    /// Its web process ended.
+    @ObservationIgnored var ended: () -> Void = {}
+    @ObservationIgnored let webView: EditorWebView
     @ObservationIgnored private(set) var addressToRetry: URL
     @ObservationIgnored private let origin: Origin
     @ObservationIgnored private let openExternal: (URL) -> Void
@@ -17,49 +45,22 @@ final class WebPageModel: NSObject {
     /// A file the page gave, to be kept by the person.
     var downloaded: URL?
     @ObservationIgnored private var destination: URL?
-    @ObservationIgnored private var scheme: AppScheme?
-
-    /// The interface in the app's bundle, with its data from the server.
-    static func packaged() -> WebPageModel {
-        let server = Origin.current.url
-        #if DEBUG
-        let settings = UserDefaults.standard
-        // For comparison: the same interface from an address, as in `docs/m0-editor.md`.
-        let path = settings.string(forKey: "PBPath") ?? "/"
-        if settings.bool(forKey: "PBDirect") {
-            return WebPageModel(origin: Origin.current, start: URL(string: path, relativeTo: server)!.absoluteURL, configuration: configuration())
-        }
-        let start = URL(string: path, relativeTo: AppScheme.start)!.absoluteURL
-        #else
-        let start = AppScheme.start
-        #endif
-        let configuration = configuration()
-        let scheme = AppScheme(server: server, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
-        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration)
-        page.scheme = scheme
-        return page
-    }
-
-    private static func configuration() -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.allowsInlineMediaPlayback = true
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
-        #endif
-        return configuration
-    }
-
+    @ObservationIgnored private let scheme: AppScheme?
     init(origin: Origin, start: URL? = nil, configuration: WKWebViewConfiguration = WKWebViewConfiguration(),
+         scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
         self.origin = origin
         self.openExternal = openExternal
+        self.scheme = scheme
         addressToRetry = start ?? origin.url
         webView = EditorWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        // Until the page is drawn: not white in the dark.
+        webView.isOpaque = false
+        webView.backgroundColor = .page
         // iOS's own menu on a link loads the address in a small window, also one outside our origin.
         webView.allowsLinkPreview = false
         #if DEBUG
@@ -83,6 +84,20 @@ final class WebPageModel: NSObject {
         failed = false
         addressToRetry = url
         webView.load(URLRequest(url: url))
+    }
+
+    func back() {
+        // Nothing to go back to: a failure stays on screen, with its way to try again.
+        guard webView.canGoBack else { return }
+        failed = false
+        webView.goBack()
+    }
+
+    /// Another site, in the browser. False for anything of ours or that goes nowhere.
+    func openOutside(_ url: URL) -> Bool {
+        guard origin.classify(url) == .external else { return false }
+        openExternal(url)
+        return true
     }
 
     func tryAgain() { load(addressToRetry) }
@@ -184,6 +199,7 @@ extension WebPageModel: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ended()
         let now = ContinuousClock.now
         defer { lastEnd = now }
         let url = webView.url ?? addressToRetry
@@ -221,34 +237,4 @@ extension WebPageModel: WKDownloadDelegate {
         Measuring.report(["check": "download", "failed": "\(error as NSError)"])
         #endif
     }
-}
-
-struct WebScreen: View {
-    @Bindable var page: WebPageModel
-
-    var body: some View {
-        // The web handles the keyboard and the other safe areas. The top is ours: not every page
-        // leaves room for the status bar and the Dynamic Island.
-        WebViewHost(webView: page.webView)
-            .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-            .ignoresSafeArea(.keyboard)
-            .fileMover(isPresented: Binding(get: { page.downloaded != nil }, set: { if !$0 { page.downloaded = nil } }), file: page.downloaded) { _ in }
-            .overlay {
-                if page.failed {
-                    ContentUnavailableView {
-                        Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
-                    } actions: {
-                        Button("Try again") { page.tryAgain() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .background(Color(.systemBackground))
-                }
-            }
-    }
-}
-
-private struct WebViewHost: UIViewRepresentable {
-    let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
 }

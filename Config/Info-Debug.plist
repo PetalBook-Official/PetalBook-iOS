@@ -8,7 +8,10 @@
 		<false/>
 	</dict>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>Page</string>
+	</dict>
 	<key>PBDevOrigin</key>
 	<string>$(DEV_ORIGIN)</string>
 	<key>NSAppTransportSecurity</key>

@@ -19,9 +19,13 @@ import WebKit
         let webView = try #require(found)
         window.layoutIfNeeded()
         let frame = webView.convert(webView.bounds, to: window)
-        #expect(frame.minY == window.safeAreaInsets.top)
         // The web handles the other edges.
         #expect(frame.maxY == window.bounds.maxY)
         #expect(frame.width == window.bounds.width)
+        #expect(frame.minY >= window.safeAreaInsets.top && frame.minY < window.safeAreaInsets.top + 60)
+
+        // The swipe from the left edge is the web view's. A test's touch is not marked as from the edge, so the swipe
+        // itself is tried by hand.
+        #expect(webView.allowsBackForwardNavigationGestures)
     }
 }

@@ -4,14 +4,14 @@
 
 iPhone 和 iPad 上的 PetalBook。
 
-**状态：正在测试 WebView 中的网页编辑器，见 [`docs/m0-editor.zh-CN.md`](docs/m0-editor.zh-CN.md)。**
+**状态：App 内置网页界面，并有原生导航，见 [`docs/shell-navigation.zh-CN.md`](docs/shell-navigation.zh-CN.md)。目前只有示例数据。**
 
 ## 本仓库的内容
 
 一层薄的原生外壳，内容使用 PetalBook 自己的网页界面。界面来自
 [PetalBook Core](https://github.com/PetalBook-Official/PetalBook-Core)，随 App 一起打包，只有数据来自服务器。
 
-- **原生**：底部导航、顶部栏和返回、通知、系统分享、快速记录、应用锁。
+- **原生**：窄窗口的底部栏、返回、通知、系统分享、快速记录、应用锁。
 - **网页版**：其余全部，包括登录、页面和编辑器、页面列表、搜索、日历、设置。新功能只在网页版写一次，
   所有平台都能使用。只有某个界面在手机上确实不够好用时，才改为原生。
 

@@ -150,7 +150,7 @@ release build.
   behind itself, so [a line shows between them](m0/top-blur.png). In the same
   picture the buttons of the top bar are missing; the cause is unknown.
 - **Wanted**: one blurred surface behind both bars. The app keeps the strip
-  under the status bar plain; its native top bar (M1) will settle that part.
+  under the status bar plain.
 
 ### 16. In landscape the buttons of the top bar look uneven and heavy
 
@@ -189,8 +189,9 @@ release build.
   - lists: a row added, removed, moved or ticked off.
 - **Limits**: short, about 150 to 250 ms; only opacity and transform where
   possible; never delays typing or a tap; off under `prefers-reduced-motion`.
-- **Not in the web, please**: sliding from page to page and between tabs. The
-  shell does it, in M1; two at once would clash.
+- **Pages and entries**: the app has one web view and adds no transition between
+  them, so a change of page belongs to the web too. The swipe back has iOS's own;
+  do not animate that one again.
 
 ### 19. Comparing two drafts fills the screen (all platforms)
 
@@ -224,8 +225,8 @@ release build.
 - **Wanted**, inside the app or on touch: our own pressed look everywhere
   (item 13); a long press on buttons, rows and labels selects no text, while
   text in pages stays selectable; the transitions of item 18.
-- **The shell's part, in M1**: a native bottom bar, top bar, swipe back and page
-  change. The web then hides its own. Loading and errors stay Core's views
+- **The shell's part**: the bottom bar and the swipe back. The top bar stays the
+  web's (item 25). Loading and errors stay Core's views
   ([`shell.md`](shell.md)).
 
 ### 22. One first launch for all the apps (design)
@@ -271,6 +272,50 @@ Found with Core `76b5d95`, by reading the code.
   `XMLHttpRequest` sends no progress events.
 - **Wanted**: keep sending `ArrayBuffer`, with a test that holds it so; when no
   progress comes, show that the upload is under way without a share of it.
+
+### 25. A back button in the top bar of a phone
+
+- **Where**: `components/layout/TopBar.tsx`; the contract in `apps.md` §7.
+- **Why**: the app no longer has a top bar of its own: with it there were three rows at the top, and the title twice.
+  Now the only way back on a phone is the swipe from the left edge, which nothing shows.
+- **Wish**: with a shell on iOS or Android, a back button at the start of the top bar at every width. It first closes an
+  open dialog, then goes back; none on the first page. The app has to know the same (the system's back, the shortcut):
+  `back: 'none' | 'history' | 'web'` in `nav.bar`, and an event `nav.back`.
+
+### 26. What the branch of the bottom bar still lacks
+
+- **Where**: the branch `ui/bottom-bar` (`1ae9daf7`). The app follows its `nav.bar`, `nav.select` and `insets`.
+- **Why**: it is without `fix/phone-editor`, so the text still vanishes when the keyboard opens (item 2). It conflicts
+  with `main`, and once merged there are two sections numbered 7.5.
+- **Wish**: merge both into it.
+
+### 27. Keep the place when the window crosses 768 px
+
+- **Where**: `pages/MePage.tsx`, `lib/navPlaces.ts`.
+- **Why**: a window of an iPad becomes wide or narrow at any time. At Me, a wide window replaces the page with `/`, and
+  a narrow one does not go back to it.
+- **Wish**: a new width changes neither the page nor how far it is scrolled. Now an open page goes back to its top.
+
+### 28. Safe areas
+
+- **Where**: the top, left and bottom of `AppSidebar.tsx`; `SearchDialog.tsx`; the sign-in pages; side panels; the bar
+  of the print view.
+- **Why**: the app puts the web view under the status bar, as not every page leaves room for it. So nothing reaches
+  behind the status bar, and the blur at the top is cut in two (item 15).
+- **Wish**: `env(safe-area-inset-*)` in all of them. The app then gives the web view the whole window.
+
+### 29. Details beside the system's own
+
+- **No fade after a swipe back.** The system has already made the change; a second one flickers.
+- **Settings on a phone with the arrow only**, not a cross as well.
+- **The language and the accent color in `nav.bar`.** The web's language can differ from the system's, and the bar then
+  does not match the page.
+- **Every overlay's `data-slot` ends in `-overlay`**: otherwise the bar does not know that it has to go.
+- **Call `theme.set`**: this branch of Core defines it and never uses it. With Dark chosen in the web on a light system,
+  the bar stays light. The app handles it already.
+- **The system's text size**: the text of the web does not follow it.
+- **In the contract**: `insets.bottom` includes the bar and is 0 with the keyboard; iOS does not use `nav.changed` and
+  refuses it as `unsupported`.
 
 ## Server
 
