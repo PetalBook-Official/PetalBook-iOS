@@ -5,7 +5,7 @@ struct PetalBookApp: App {
     #if DEBUG
     @UIApplicationDelegateAdaptor(DebugActions.self) private var debugActions
     #endif
-    @State private var page = WebPageModel(origin: Origin.current)
+    @State private var page = WebPageModel.packaged()
 
     var body: some Scene {
         WindowGroup {

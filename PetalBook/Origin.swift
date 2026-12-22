@@ -7,14 +7,14 @@ struct Origin: Equatable {
     let url: URL
 
     init?(_ text: String) {
-        guard let url = URL(string: text), url.host() != nil, ["http", "https"].contains(url.scheme) else { return nil }
+        guard let url = URL(string: text), url.host() != nil, ["http", "https", AppScheme.scheme].contains(url.scheme) else { return nil }
         self.url = url
     }
 
     /// The official server. A Debug build shows the sample data instead.
     static var current: Origin {
         #if DEBUG
-        if let text = Bundle.main.object(forInfoDictionaryKey: "PBDevOrigin") as? String, let origin = Origin(text) {
+        if let text = Bundle.main.object(forInfoDictionaryKey: "PBDevOrigin") as? String, let origin = Origin(text), origin.url.scheme != AppScheme.scheme {
             return origin
         }
         #endif
@@ -25,9 +25,10 @@ struct Origin: Equatable {
     func classify(_ target: URL) -> Destination {
         guard let scheme = target.scheme?.lowercased(), target.user() == nil, target.password() == nil else { return .drop }
         if scheme == "mailto" { return .external }
-        guard scheme == "http" || scheme == "https", let host = target.host()?.lowercased() else { return .drop }
+        guard let host = target.host()?.lowercased() else { return .drop }
         let same = scheme == url.scheme?.lowercased() && host == url.host()?.lowercased() && Self.port(target) == Self.port(url)
-        return same ? .inside : .external
+        if same { return .inside }
+        return scheme == "http" || scheme == "https" ? .external : .drop
     }
 
     private static func port(_ url: URL) -> Int {

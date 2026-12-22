@@ -1,0 +1,97 @@
+# The interface inside the app
+
+[简体中文](packaged-web.zh-CN.md)
+
+**It works, with conditions.** Every check that was made on the iPhone passed, except
+uploads as `FormData` or `Blob`. What was not tried is in the table and under
+[Not covered](#not-covered).
+
+The conditions:
+
+1. **Uploads are raw bytes** (`ArrayBuffer`), as Core sends them today. `FormData`
+   and `Blob` reach the server empty, and the page is told it went well.
+2. **The app downloads the server's files itself.** WebKit's own download refuses the
+   scheme ("unsupported URL", seen on the simulator). The app stops the navigation, fetches the file with
+   the `URLSession` that carries every `/api` request, and opens the system's window
+   to keep it. A `blob:` download works as usual. When a download fails, the test app
+   says nothing yet.
+3. **No service worker.** Core does not use one.
+4. **The page gets no progress of an upload.** `XMLHttpRequest` sends no progress
+   events here, so a progress bar would stand still.
+5. **Core must not build public addresses from the page's own**: they would begin with
+   `petalbook://app`. See [requests 23 and 24](core-requests.md).
+
+Device: iPhone 18 Pro Max. iOS: 27.2.1. Core: `76b5d95`, unchanged.
+Core's fixes for the keyboard bar are not in it.
+
+| # | Check | Works / does not / not tested | Evidence |
+|---|---|---|---|
+| 1 | Open, sign in, edit, save; cookie | Works | UI test: signed in and typed into a page; the draft reached the server (`PUT`, 200) and the text was there after a new start. Writing in comfort needs Core's keyboard fixes, see below the tables. An `HttpOnly` cookie set by the server came back with the requests; `document.cookie` was empty and the page saw no `Set-Cookie` |
+| 2 | Uploads (table below) | Raw bytes work; `FormData` and `Blob` do not | Size and SHA-256 at the test server |
+| 3 | Live updates | Works | Five messages, one each second, came one by one (0 to 0.16 s late). In the background for 40 s iOS paused the app; on return all missed messages came at once and new ones followed. (An earlier run could not be finished: the device had locked itself.) With the server gone for 10 s the page connected again by itself, named the last message it had, and the test server sent the ones after it; Core's own stream may not go on that way |
+| 4 | Pictures, video, downloads | Works; downloads by the app (condition 2) | A picture; a video of 60 s played, moved to 50 s in 0.16 s and played on, with range requests; two downloads of 300 KB, same content, up to the system's window; keeping the file somewhere: not tested. An HTML answer opened from a link became a file, and stayed empty in a frame. "Take Video" in a file field: not tested; the app has no text for the microphone yet |
+| 5 | Storage after a restart | Works | `localStorage` and `IndexedDB` held the same value after the app was ended and opened |
+| 6 | What needs a secure address | Works, except service workers | `isSecureContext` is true. Copying text, reading the clipboard, copying a picture and `crypto.subtle` work. `navigator.serviceWorker` does not exist. Pasting a picture into the page: not tested |
+| 7 | Canceled, cut off, no answer | Works; the device itself without any network: not tested | Canceled: `AbortError` at once, and the app lets go of the request; 200 requests canceled after 0 to 24 ms did no harm. Cut off halfway, or the server gone: `TypeError` at once. No answer, or half of one: `TypeError` after 60 s, the limit of `URLSession`. With airplane mode on and Wi-Fi off the device still reached the Mac through the cable, so that case needs a run without it |
+| 8 | Web process ended | Works | UI test: 20 s after the start the process was ended; the same page was back 0.4 s later without a tap. The place in a long page: not tested |
+| 9 | Median start: package 0.44 s, address 1.12 s | Works | Table below |
+
+| Upload | Size sent | Size received | Same content | Most memory |
+|---|---|---|---|---|
+| `FormData`, small | 20,000 | 0 | No | 15 MB |
+| `FormData`, about 50 MB | 50,000,000 | 0 | No | 15 MB |
+| `Blob`, small | 20,000 | 0 | No | 15 MB |
+| `Blob`, about 50 MB | 50,000,000 | 0 | No | 15 MB |
+| `ArrayBuffer`, small | 20,000 | 20,000 | Yes | 15 MB |
+| `ArrayBuffer`, about 50 MB | 50,000,000 | 50,000,000 | Yes | 160 MB |
+
+Memory is the app's own process; before each upload it held 15 MB. The web process,
+which holds the file too, is not in it.
+
+| Start, ms | 1 | 2 | 3 | 4 | 5 | Median |
+|---|---|---|---|---|---|---|
+| Package | 495 | 532 | 328 | 443 | 356 | **443** |
+| Address | 1143 | 1027 | 1126 | 1064 | 1122 | **1122** |
+
+Counted from the start of the app's process, not from the finger on the icon, to the
+first page that can be used, by turns, after the app was ended. The address was a
+server on the same Wi-Fi, without a cache; over the internet it would be slower.
+Two single starts of the package during other checks took 810 and 567 ms.
+
+The editor's own UI tests (a long page, selecting and replacing, rotation) pass in this
+form on the iPhone with Core's branch `fix/ios-web-view-editor` (`eea2a22`). Without
+those fixes the page is squeezed as in [request 2](core-requests.md).
+
+## How it is made
+
+[`AppScheme.swift`](../PetalBook/AppScheme.swift) serves `petalbook://app/`: files from
+the app's bundle, and `/api/…` through `URLSession` to the server. Redirects are not
+followed, cookies stay in the app, and what the server answers is shown neither as a
+page nor in a frame. The page sent no `Origin`, `Referer` or `Sec-Fetch-Site` in these
+checks; an `Origin` would be replaced by the server's, and `Cookie` and `Referer`
+dropped.
+
+## Do it again
+
+```sh
+(cd ../PetalBook-Core/web && npm ci)
+scripts/web.sh ../PetalBook-Core         # builds Core's web into vendor-web/
+mkdir ../results                         # outside the repository
+swift tools/packaged-web/video.swift ../results/video.mp4
+(cd ../PetalBook-Core/web && npm run dev:mock:accounts)   # in a window of its own
+node tools/packaged-web/server.mjs ../results --host
+```
+
+`--host` opens the sample data to the local network: only on one you trust, and stop
+it afterwards. Set `DEV_ORIGIN` to port 5180 of the Mac. Start the app with
+`-PBPath "/probe/?run=all"` (or `run=cut`, then stop the server and start it again), or run `PackagedWebUITests`. Results are written to
+`results.jsonl`. `-PBDirect YES` loads the same from the address; `-PBTimeStart YES`
+reports the start. All of this is in Debug builds only.
+
+## Not covered
+
+- A real PetalBook server: sign-in and editing ran against Core's sample data, the rest
+  against the small test server, over plain `http` on a local network. `https`,
+  `Secure` cookies and the server's own checks of where a request comes from are open.
+- iPad.
+- The rows above that say "not tested".
