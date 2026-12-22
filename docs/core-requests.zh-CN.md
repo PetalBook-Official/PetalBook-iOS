@@ -82,7 +82,7 @@ iPhone 18 Pro Max（iOS 27.2.1）真机上。第 1、2 项的改法在这台 iPh
 - **位置**：`web/src/components/editor/KeyboardBar.tsx`。
 - **原因**：工具栏没有使用 `safe-area-inset-left` 和 `-right`，而顶部栏有。在 iPhone 上，“+”离屏幕边缘只有
   4 px，位于灵动岛旁。
-- **希望**：左右留白与顶部栏一致。App 的 UI 测试目前预期存在此缺陷，修好后会提示。
+- **希望**：左右留白与顶部栏一致。App 的 UI 测试会检查这一点。
 - **状态**：已在 Core 的分支 `fix/phone-editor` 中修复；在 iPhone 上确认后合并（[计划](plan.zh-CN.md)任务 2）。
 
 ### 11. 每次弹出键盘，页面都会跳一下

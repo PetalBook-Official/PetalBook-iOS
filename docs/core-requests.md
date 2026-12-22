@@ -98,7 +98,7 @@ release build.
 - **Why**: the bar has no `safe-area-inset-left` or `-right`, unlike the top
   bar. On an iPhone "+" starts 4 px from the edge, beside the Dynamic Island.
 - **Wanted**: the same side padding as the top bar. A UI test of the app
-  expects this fault, and says so when it is gone.
+  checks it.
 - **State**: fixed on Core's branch `fix/phone-editor`; merged once seen on an iPhone ([plan](plan.md), task 2).
 
 ### 11. The page jumps each time the keyboard opens

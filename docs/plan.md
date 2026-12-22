@@ -3,9 +3,13 @@
 [简体中文](plan.zh-CN.md)
 
 How the app is to behave is in [`shell.md`](shell.md), the working rules are in
-[`CONTRIBUTING.md`](../CONTRIBUTING.md). Tasks 1 to 6 do not depend on each other:
-begin with 1, and take another one while something builds or runs. Each gets its own
-branch from `main` and its own pull request.
+[`CONTRIBUTING.md`](../CONTRIBUTING.md). Begin with 1 and 2; take another one while
+something builds or runs. A task that waits for something says so; the others do not
+depend on each other. Each gets its own branch from `main` and its own pull request, in
+the repository whose files it changes.
+
+There is more to take in Core, Server and Desktop, for any machine: Core's
+[`docs/next-work.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.md).
 
 **Done:** the interface in the package works on a real iPhone, with conditions
 ([`packaged-web.md`](packaged-web.md)).
@@ -117,6 +121,62 @@ the white window at a download, the tour that comes back.
 
 **Result:** a report for the maintainer, not in this repository: passed, wrong or not
 tested, with the steps for what is wrong.
+
+## 7. The new interface on Safari, the iPhone and the iPad
+
+Core's `main` has the new look for narrow screens, the notice for a lost connection and
+the motion at sign-in. It was seen in Chrome only. Use Core's mock server
+(`npm run dev:mock:accounts` in `web/`).
+
+- **Where:** Safari on the Mac at 375, 768 and 1280 px; the iPhone; an iPad, whole and
+  in half.
+- **What:** going back finds the same place in a list; the bottom bar gives way to the
+  keyboard and stands right above the home indicator; checkboxes and radios when
+  ticked; a tap on the tab that is open; large system text; the words and motion of
+  sign-in; the notice when the network goes and comes back.
+- Fix what is wrong in Core, one fault to a pull request, as far as the files are free.
+  Motion after loading and in the administration is being done on `feat/loading-motion`
+  and `feat/admin-motion`: leave it out.
+
+**Result:** a table of what is right, wrong or not tested, in the first pull request, or
+as a report for the maintainer if there is nothing to fix.
+
+## 8. Uploads from the app (request 24)
+
+In Core, branch `fix/app-uploads`. A test holds that a file is always sent as its raw
+bytes, never as `FormData` or `Blob`. Where no progress arrives, the interface says
+"Uploading" without a number. Try it in the app on the iPhone with a picture, a video and
+a file above 100 MB, also when the app goes to the background on the way.
+
+## 9. Comparing two drafts (request 19)
+
+In Core, branch `fix/draft-compare`: `ConflictDialog.tsx` shows what differs, with a line
+or two around it and how much was left out; one tap shows everything; the buttons are
+always in view. Use the comparison by line of the history. Phone and computer, light and
+dark, English and Chinese; it opens, closes and unfolds with the motion of Core's
+`docs/design/motion.md`. The maintainer shows it to the owner before it is merged.
+`feat/loading-motion` may change the same file a little; begin all the same, the maintainer
+settles the overlap.
+
+## 10. The engine's tests on macOS
+
+Core's client packages run on Linux and Windows in CI, never on a Mac. On `main`:
+`go test ./client/... ./cmd/... ./internal/osfile/...`, on the usual disk and once with the
+temporary folder on a case-sensitive volume. Repair what fails with a failing test first,
+in Core.
+
+## 11. The desktop app's Mac side
+
+**Waits for** the title bar to be merged in PetalBook-Desktop (`feat/title-bar`); the same
+files. Then, one pull request each or a few together, tried on the Mac:
+
+- one Full Screen item instead of two, with "Enter" and "Exit";
+- Command and `=` zooms in without Shift;
+- Settings (Command-comma) and New Page in the menus, Copy Image on a picture;
+- suggestions for misspelled words;
+- the view that shows when the app's inner part stopped: its height follows its text, and
+  its colors, font and focus ring are the app's. No text shown to a person says "engine"
+  or gives an error code; those are only in the copied report.
 
 ## After that
 
