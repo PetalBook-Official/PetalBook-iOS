@@ -288,7 +288,7 @@ func (r *run) commitPart(repo *git.Repository) error {
 		return err
 	}
 	start := time.Now()
-	if err := tree.AddWithOptions(&git.AddOptions{Path: r.page, SkipStatus: true}); err != nil {
+	if err := addPage(tree, r.page, true); err != nil {
 		return err
 	}
 	_, err = tree.Commit("Change a page", &git.CommitOptions{Author: signature()})
@@ -302,7 +302,7 @@ func (r *run) commitWorktree(repo *git.Repository, skipStatus bool) error {
 		return err
 	}
 	start := time.Now()
-	if err := tree.AddWithOptions(&git.AddOptions{Path: r.page, SkipStatus: skipStatus}); err != nil {
+	if err := addPage(tree, r.page, skipStatus); err != nil {
 		return err
 	}
 	r.phase("add", &start)
@@ -321,10 +321,10 @@ func history(repo *git.Repository, page string) ([]plumbing.Hash, error) {
 	}
 	seen := map[lookup]version{}
 	queuedAlready := map[plumbing.Hash]bool{head.Hash: true}
-	q := &queue{{Commit: head}}
+	q := &queue{head}
 	var changed []plumbing.Hash
 	for q.Len() > 0 {
-		commit := heap.Pop(q).(queued).Commit
+		commit := heap.Pop(q).(*object.Commit)
 		current, err := entryAt(repo.Storer, commit.TreeHash, page, seen)
 		if err != nil {
 			return nil, err
@@ -355,7 +355,7 @@ func history(repo *git.Repository, page string) ([]plumbing.Hash, error) {
 		for _, parent := range follow {
 			if !queuedAlready[parent.Hash] {
 				queuedAlready[parent.Hash] = true
-				heap.Push(q, queued{Commit: parent})
+				heap.Push(q, parent)
 			}
 		}
 	}

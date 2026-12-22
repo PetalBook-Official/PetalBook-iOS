@@ -119,8 +119,10 @@ func sortName(e object.TreeEntry) string {
 	return e.Name
 }
 
-// updateIndex records what was just written to the working tree.
-func updateIndex(repo *git.Repository, dir string, changes map[string]*object.TreeEntry) error {
+// updateIndex records the changes, with the size and time each file had when its
+// contents were read or written. Looked up here instead, they could be those of a
+// text saved since, which would then never be seen as a change.
+func updateIndex(repo *git.Repository, changes map[string]*object.TreeEntry, infos map[string]os.FileInfo) error {
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return err
@@ -135,10 +137,7 @@ func updateIndex(repo *git.Repository, dir string, changes map[string]*object.Tr
 			removed[p] = true
 			continue
 		}
-		info, err := os.Lstat(filepath.Join(dir, p))
-		if err != nil {
-			return err
-		}
+		info := infos[p]
 		e := &index.Entry{Name: p}
 		if i, ok := at[p]; ok {
 			e = idx.Entries[i]
@@ -176,6 +175,64 @@ func headCommit(repo *git.Repository) (*object.Commit, error) {
 	return repo.CommitObject(head.Hash())
 }
 
+var errKeepsChanging = errors.New("the page changes all the time")
+
+// readPage reads a page and tells the size and time that belong to what was read.
+// It is nil if there is no page.
+func readPage(full string) ([]byte, os.FileInfo, error) {
+	for range 3 {
+		before, err := os.Lstat(full)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if !before.Mode().IsRegular() {
+			return nil, nil, fmt.Errorf("%s is not an ordinary file", full)
+		}
+		data, err := os.ReadFile(full)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		if err == nil && still(full, before) {
+			return data, before, nil
+		}
+	}
+	return nil, nil, errKeepsChanging
+}
+
+// still tells whether the file has the size and time it had before; nil is no file.
+func still(full string, before os.FileInfo) bool {
+	now, err := os.Lstat(full)
+	if before == nil || err != nil {
+		return before == nil && errors.Is(err, fs.ErrNotExist)
+	}
+	return now.Size() == before.Size() && now.ModTime().Equal(before.ModTime())
+}
+
+// addPage stages a page with go-git. That looks up size and time after it read the
+// page, so a text saved in between would be taken for the one it staged. If the
+// page did not stand still, it is staged again, then always without go-git's look at
+// all files: by the wrong size and time that would find the page unchanged.
+func addPage(tree *git.Worktree, page string, skipStatus bool) error {
+	full := filepath.Join(tree.Filesystem.Root(), page)
+	for range 3 {
+		before, err := os.Lstat(full)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := tree.AddWithOptions(&git.AddOptions{Path: page, SkipStatus: skipStatus}); err != nil {
+			return err
+		}
+		if still(full, before) {
+			return nil
+		}
+		skipStatus = true
+	}
+	return errKeepsChanging
+}
+
 // commitPage commits one page, changed or deleted, without looking at any other
 // file. It does not do symbolic links.
 func commitPage(repo *git.Repository, dir, page string) error {
@@ -183,16 +240,12 @@ func commitPage(repo *git.Repository, dir, page string) error {
 	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(filepath.Join(dir, page)); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not an ordinary file", page)
-	}
 	changes := map[string]*object.TreeEntry{page: nil}
-	data, err := os.ReadFile(filepath.Join(dir, page))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	data, info, err := readPage(filepath.Join(dir, page))
+	if err != nil {
 		return err
-	default:
+	}
+	if info != nil {
 		mode := filemode.Regular
 		old, err := entryAt(repo.Storer, head.TreeHash, page, map[lookup]version{})
 		if err != nil {
@@ -211,7 +264,7 @@ func commitPage(repo *git.Repository, dir, page string) error {
 	if err != nil {
 		return err
 	}
-	if err := updateIndex(repo, dir, changes); err != nil {
+	if err := updateIndex(repo, changes, map[string]os.FileInfo{page: info}); err != nil {
 		return err
 	}
 	return commitTo(repo, "Change a page", tree, head.Hash)
@@ -429,13 +482,21 @@ func pushHead(repo *git.Repository) error {
 	if err != nil {
 		return err
 	}
-	if report != nil {
-		if err := report.Error(); err != nil {
-			return err
-		}
+	// No answer, or none about the branch, is not a success. go-git's push takes it for one.
+	// "ng <branch> ok" still passes, as go-git keeps only the reason.
+	if report == nil {
+		return errNoAnswer
+	}
+	if err := report.Error(); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(report.CommandStatuses, func(s *packp.CommandStatus) bool { return s.ReferenceName == head.Name() }) {
+		return errNoAnswer
 	}
 	return repo.Storer.SetReference(plumbing.NewHashReference(tracking, head.Hash()))
 }
+
+var errNoAnswer = errors.New("the server did not say that it took the push")
 
 var errNotMerged = errors.New("the server has commits that are not merged here")
 
@@ -460,7 +521,7 @@ func unsent(repo *git.Repository, ours, theirs plumbing.Hash) (out []*object.Com
 		if !known[h] {
 			open++
 		}
-		heap.Push(q, queued{Commit: c})
+		heap.Push(q, c)
 		return nil
 	}
 	for h := range known {
@@ -469,7 +530,7 @@ func unsent(repo *git.Repository, ours, theirs plumbing.Hash) (out []*object.Com
 		}
 	}
 	for open > 0 {
-		c := heap.Pop(q).(queued).Commit
+		c := heap.Pop(q).(*object.Commit)
 		popped[c.Hash] = true
 		mine := !known[c.Hash]
 		if mine {

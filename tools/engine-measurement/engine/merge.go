@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
@@ -43,7 +44,7 @@ func pull(repo *git.Repository, dir string, fastBase bool, phase func(string)) e
 	}
 	var base *object.Commit
 	if fastBase {
-		base, err = mergeBase(ours, theirs)
+		base, err = mergeBase(repo, ours, theirs)
 	} else {
 		var bases []*object.Commit
 		if bases, err = ours.MergeBase(theirs); err == nil && len(bases) != 1 {
@@ -87,7 +88,9 @@ func pull(repo *git.Repository, dir string, fastBase bool, phase func(string)) e
 	}
 	phase("merge")
 
-	// Files first, then the index, then the branch.
+	// Files first, then the index, then the branch. A page saved between the check
+	// above and its writing here is lost: whoever saves has to wait for the pull.
+	written := map[string]os.FileInfo{}
 	for p, change := range incoming {
 		full := filepath.Join(dir, p)
 		if change == nil {
@@ -96,11 +99,11 @@ func pull(repo *git.Repository, dir string, fastBase bool, phase func(string)) e
 			}
 			continue
 		}
-		if err := writeFile(repo, full, change); err != nil {
+		if written[p], err = writeFile(repo, full, change); err != nil {
 			return err
 		}
 	}
-	if err := updateIndex(repo, dir, incoming); err != nil {
+	if err := updateIndex(repo, incoming, written); err != nil {
 		return err
 	}
 	if err := commitTo(repo, "Merge the server's changes", tree, ours.Hash, theirs.Hash); err != nil {
@@ -160,18 +163,21 @@ func unchanged(repo *git.Repository, dir string, head plumbing.Hash, paths map[s
 	return nil
 }
 
-func writeFile(repo *git.Repository, full string, change *object.TreeEntry) error {
+// writeFile returns the size and time of what it wrote. With atomic writes they are
+// those of the new file before it takes the page's name, so nobody can have changed
+// it. In place, a text saved between the last write and Stat is taken for this one.
+func writeFile(repo *git.Repository, full string, change *object.TreeEntry) (info os.FileInfo, err error) {
 	blob, err := repo.BlobObject(change.Hash)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r, err := blob.Reader()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.Close()
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	// With atomic writes a page is never seen half written. It is not synced.
 	to := full
@@ -184,7 +190,7 @@ func writeFile(repo *git.Repository, full string, change *object.TreeEntry) erro
 		f, err = os.Create(full)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	mode := os.FileMode(0o644)
 	if change.Mode == filemode.Executable {
@@ -194,13 +200,16 @@ func writeFile(repo *git.Repository, full string, change *object.TreeEntry) erro
 	if err == nil {
 		_, err = io.Copy(f, r)
 	}
+	if err == nil {
+		info, err = f.Stat()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil && to != full {
 		err = os.Rename(to, full)
 	}
-	return err
+	return info, err
 }
 
 func changesBetween(from, to *object.Commit) (map[string]*object.TreeEntry, error) {
@@ -229,46 +238,97 @@ func changesBetween(from, to *object.Commit) (map[string]*object.TreeEntry, erro
 	return out, nil
 }
 
-type queued struct {
-	*object.Commit
-	side int
-}
-
-type queue []queued
+// queue gives the newest commit first.
+type queue []*object.Commit
 
 func (q queue) Len() int           { return len(q) }
 func (q queue) Less(i, j int) bool { return q[i].Committer.When.After(q[j].Committer.When) }
 func (q queue) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
-func (q *queue) Push(x any)        { *q = append(*q, x.(queued)) }
+func (q *queue) Push(x any)        { *q = append(*q, x.(*object.Commit)) }
 func (q *queue) Pop() any          { old := *q; x := old[len(old)-1]; *q = old[:len(old)-1]; return x }
 
-// mergeBase walks back from both commits, newest first, until one is reached from
-// both. It stops early, unlike go-git's, and trusts the commit times as git's
-// first pass does. Where histories crossed there can be several such commits;
-// it takes the first without a word.
-func mergeBase(a, b *object.Commit) (*object.Commit, error) {
-	sides := map[plumbing.Hash]int{a.Hash: 1}
-	sides[b.Hash] |= 2
-	q := &queue{{a, 1}, {b, 2}}
-	heap.Init(q)
-	for q.Len() > 0 {
-		c := heap.Pop(q).(queued)
-		if sides[c.Hash] == 3 {
-			return c.Commit, nil
-		}
-		err := c.Parents().ForEach(func(p *object.Commit) error {
-			side := sides[c.Hash]
-			if sides[p.Hash]|side != sides[p.Hash] {
-				sides[p.Hash] |= side
-				heap.Push(q, queued{p, side})
+const (
+	ofA = 1 << iota
+	ofB
+	stale // an ancestor of a commit reached from both
+)
+
+// mergeBase finds the best common ancestor as git does. The first pass trusts the
+// commit times only for its speed: with a wrong clock it can also find ancestors
+// of the best one, and the second pass takes those out. Where histories crossed
+// several are left. git then merges those first; here it is an error.
+func mergeBase(repo *git.Repository, a, b *object.Commit) (*object.Commit, error) {
+	found, _, err := common(repo, a, b)
+	if err != nil {
+		return nil, err
+	}
+	var best []*object.Commit
+	for i, c := range found {
+		redundant := false
+		for j, other := range found {
+			if i == j || redundant {
+				continue
 			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+			_, sides, err := common(repo, c, other)
+			if err != nil {
+				return nil, err
+			}
+			redundant = sides[c.Hash]&ofB != 0
+		}
+		if !redundant {
+			best = append(best, c)
 		}
 	}
-	return nil, fmt.Errorf("no common commit")
+	if len(best) != 1 {
+		return nil, fmt.Errorf("%d merge bases", len(best))
+	}
+	return best[0], nil
+}
+
+// common walks back from both commits, newest first, until all that is left are
+// ancestors of commits reached from both. Those it returns, and from where each
+// commit was reached. Every best common ancestor is among them whatever the
+// clocks say, as the commits on the way to it are never stale.
+func common(repo *git.Repository, a, b *object.Commit) ([]*object.Commit, map[plumbing.Hash]int, error) {
+	shallow, err := repo.Storer.Shallow()
+	if err != nil {
+		return nil, nil, err
+	}
+	sides := map[plumbing.Hash]int{a.Hash: ofA}
+	sides[b.Hash] |= ofB
+	q := &queue{a, b}
+	heap.Init(q)
+	reached := map[plumbing.Hash]*object.Commit{}
+	open := func(c *object.Commit) bool { return sides[c.Hash]&stale == 0 }
+	for slices.ContainsFunc(*q, open) {
+		c := heap.Pop(q).(*object.Commit)
+		side := sides[c.Hash]
+		if side == ofA|ofB {
+			reached[c.Hash] = c
+			side |= stale
+		}
+		for _, h := range c.ParentHashes {
+			if sides[h]|side == sides[h] {
+				continue
+			}
+			p, err := repo.CommitObject(h)
+			if errors.Is(err, plumbing.ErrObjectNotFound) && slices.Contains(shallow, c.Hash) {
+				continue // the end of a shallow clone
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			sides[h] |= side
+			heap.Push(q, p)
+		}
+	}
+	var out []*object.Commit
+	for h, c := range reached {
+		if sides[h]&stale == 0 {
+			out = append(out, c)
+		}
+	}
+	return out, sides, nil
 }
 
 // preparePull makes a clone that is 50 commits behind, with one commit of its own.

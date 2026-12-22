@@ -2,10 +2,10 @@
 
 [简体中文](engine-measurement.zh-CN.md)
 
-**Good enough to build on, with own code around it.** On the iPhone measured, go-git is fast
-and small enough for daily work if the four things below are done differently from how
-it does them. It is not an engine yet: what is missing comes after. This is a
-recommendation; the decision is the owner's.
+**Fast enough on this phone. Whether it can be the engine is still open.** On the iPhone
+measured, go-git is fast and small enough for daily work if the four things below are done
+differently from how it does them. That is all the measurement shows. What an engine needs besides
+is listed after them, and [other ways](#other-ways) are compared at the end.
 
 1. **Commit with go-git, but with its option `SkipStatus`.** By default go-git first looks at
    all files: 62 to 779 ms. With the option it takes 8 to 52 ms. A commit written for this
@@ -22,14 +22,36 @@ recommendation; the decision is the owner's.
    space instead of 1.77 s, and 0.73 s with the writes of point 2. A push takes 0.1 to 0.4 s, for one commit or for 20;
    go-git's takes 5.5 s and 194 MB for 20 in the big space.
 
-**Own code here can lose what people wrote, and ours at first did.** Two faults were found in
-review, not by the measurements. The own push threw the server's commits away when a pull had
-stopped at a conflict before it: go-git's push refuses that, ours did not look. The own
-merge wrote over text that was in the index but not committed, which is just what a cut-off commit
-leaves. An own push must refuse unless the server's last commit is among its own ancestors, and
-an own merge must compare files, index and last commit first. Both are in the tool now, each with a
-test that failed before. **The phone's times were taken without these two checks**; what they
-cost is [measured on the Mac](#on-the-mac-only).
+**Own code here can lose what people wrote, and ours did.** Five faults were found in
+review, none by the measurements. All are corrected in the tool, each with a test that failed before:
+
+- **Push after a conflict.** When a pull had stopped at a conflict, the own push threw the server's
+  commits away. It must refuse unless the server's last commit is among its own ancestors, as go-git's does.
+- **Text in the index.** The own merge wrote over text that was staged but not committed, which is
+  just what a cut-off commit leaves. It must compare files, index and last commit first.
+- **The merge base.** With a slow clock on one device, or with histories that crossed, the own search took
+  an older commit than `git` does. The merge then brought back a change that somebody else had
+  taken back, without a word. It now makes git's second pass. In 64 small histories, most of them random with wrong
+  clocks, it takes the same commit as `git merge-base --all` wherever that names one, and stops in the
+  others (none or several); with several, git would merge them first.
+- **Text saved during a commit.** The own commit, go-git's `Add` and the own merge noted the size and time of a page after
+  they had read or written it. A text saved in between was then never seen as a change, and the next
+  pull wrote over it. In the maintainer's test that happened 25 times in 200. A commit now notes size and time
+  before reading and compares them after; with go-git's `Add`, the page is staged again if it changed, and then
+  always with `SkipStatus`. The merge reads nothing here: it takes size and time from the new file before that gets the
+  page's name. So only a merge that writes in one step is protected; in place, a short gap is left.
+- **A push without an answer.** An empty answer of the server counted as success. A push now counts only with
+  `unpack ok` and `ok` for the branch. **go-git's own push has the same fault**: it takes an empty
+  answer, or one that does not name the branch, for a success and moves `origin/main`.
+  One gap is left: `ng <branch> ok`, a refusal with "ok" as its reason, is read as success, because go-git keeps only the reason.
+
+**Saving, committing and pulling must share one lock.** The checks above do not replace it: a text saved
+between the merge's check of a page and its writing is still lost. If the app is ended between
+go-git's first `Add` and its repetition, or a commit gives up because the page kept changing, the index holds the wrong time; the engine must then compare contents,
+not times. The tool has no such lock.
+
+**The phone's times were taken without any of these corrections.** What some of them cost is
+[measured on the Mac](#on-the-mac-only).
 
 **What an engine still has to do**, none of which was made here:
 
@@ -37,9 +59,7 @@ cost is [measured on the Mac](#on-the-mac-only).
   page changed on both sides stops it, and so does one with changes that are not committed.
   It does not follow renames, and it and the own commit stop at a symbolic link. It also
   stops where the server made a folder of a page, with a message that wrongly speaks of
-  changes that are not committed. Where histories crossed there can be several merge
-  bases; the own search takes the first, and like the own push it trusts the times of the
-  commits.
+  changes that are not committed. Where histories crossed and several merge bases are left, it stops.
 - **Recover.** Work that was cut off leaves the repository readable but half done: pages
   changed and not committed, or in the index with the branch not moved, and `tmp_*` files.
   The engine must find that at the next start and finish or undo it; until then
@@ -53,6 +73,9 @@ cost is [measured on the Mac](#on-the-mac-only).
   more than three times over (on the Mac, below).
 - **Do without a partial clone.** go-git has none: every picture comes to the phone,
   and is there twice, in the repository and as a file. Depth 1 was hardly faster.
+- **Pack the repository from time to time.** Each commit leaves its objects as loose files, and each
+  fetch a pack. Core has `git` tidy that up (`Maintain` in `engine/gitstore`); on a phone the engine must do it itself.
+  Neither how fast it grows nor what packing costs with go-git was measured.
 - **Renames in the history.** The walk ends where the page got its name, as `git log` does
   without `--follow`. What following costs was not measured.
 
@@ -78,7 +101,7 @@ holds 15 to 33 MB before an operation begins.
 ### The recommended way
 
 One-step writes, objects forced to the disk. 3 runs each; the spaces with pictures were not run this way.
-Merge and push are from before the two checks named above; the merge compared the files with the index only.
+All rows are from before the corrections named above; the merge compared the files with the index only.
 
 | Operation | Small | Big |
 |---|---|---|
@@ -137,7 +160,7 @@ its history did not see a change of mode alone.
 
 In the small space, one-step writes, with the app doing one commit or pull after the other. The
 build was an earlier one: its commits were the own ones, not go-git's with `SkipStatus`, and
-its merge and push lacked the two checks.
+its merge and push lacked the corrections.
 
 | | Times | Afterwards |
 |---|---|---|
@@ -171,6 +194,7 @@ after a commit or a pull began, in the small space. The commits are go-git's wit
   for the next pull, and are not counted. One of those in each row for pulls lacked
   objects, and in the series before two did not open. The test was removing or making its
   copy then, which is the likely cause; the log cannot prove it.
+- These ends were made before the last three corrections named at the top (merge base, size and time, answer to a push), and not repeated.
 - The pages are compared with what the server sent, and the rest is read with the
   tool's own check, not with `git`. That one-step commits, merges and pushes are right when
   nothing interrupts them was checked with `git fsck` and `git status`.
@@ -180,7 +204,7 @@ after a commit or a pull began, in the small space. The commits are go-git's wit
   index, which came from the engine's commit on that copy and is counted since, and one that did not open,
   again most likely a half-made copy.
 
-**What the two checks cost.** On this Mac, which had other work, with one-step writes, median of 15
+**What the first two corrections cost.** On this Mac, which had other work, with one-step writes, median of 15
 runs, each twice:
 
 | | Small, before | Small, after | Big, before | Big, after |
@@ -193,6 +217,11 @@ runs, each twice:
 The check in the merge costs 1 to 6 ms more. The push only compares one more value for each commit it
 looks at anyway. In the whole times the difference is lost in what else the Mac was doing, so they
 show no more than that neither became much slower. On the phone it was not measured.
+
+The search for the merge base alone, 50 commits behind, median of 15, each twice, took 3.7 and 5.6 ms before
+git's second pass and 6.1 and 5.2 ms with it in the small space, 4.1 and 3.7 ms and 3.9 and 3.6 ms in the big one. So no
+difference can be seen where the history has no crossings. What noting size and time and reading the
+server's answer cost was not measured; it is two more looks at one file, and no more traffic.
 
 **Memory and the size of files.** Made-up files, go-git, clones made twice (`TestLarge`):
 
@@ -220,12 +249,44 @@ fails and the own one works.
 **Space on disk.** The small space with pictures takes 0.8 GB, the big one 0.9 GB: about
 twice the repository.
 
+## Other ways
+
+Nothing here was tried or measured. What is said of Core is from its design
+([apps.md §9.4](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md),
+[server-spaces-offline.md §1 and §8](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/milestones/server-spaces-offline.md));
+what is said of libgit2 is general knowledge of it, to be checked before it is chosen.
+
+| | go-git, with own code | libgit2 | No Git on the phone: `/changes` and `/apply` |
+|---|---|---|---|
+| What it is | A library in Go, like Core's engine | A library in C, called from Go through cgo or from Swift | The phone gets files from the server and sends files back |
+| Read | Fetch | Fetch | `GET /api/app/spaces/{space}/changes?since=<commit>`: the files that differ. Reserved in the design, not built |
+| Write | Push | Push | `POST /api/app/spaces/{space}/apply`: the changed files on top of a commit the server knows. Core has the engine's side (`Space.Apply`) and the device's (`client/copies`) |
+| Merge | Own code, whole files only; five faults so far | Has a merge base and a three-way merge of its own | Core's `engine/merge`, on the phone and on the server: by page id, part by part, with a conflict copy. It knows no Git |
+| Whose rules a write passes | A push goes past the server's checks, which is why Core's design does not take pushes from devices | The same | The same as a save on the web |
+| History of a page without a connection | Yes, with an own walk | Yes; how fast is not known | No; the server's when there is a connection |
+| Pictures | All of them, twice | Probably the same: no partial clone known | Only those asked for |
+| Works for a space without a server | Yes | Yes | No |
+| Still to do | The list at the top | Build it for iOS, look at its licence, measure it | Build `/changes`, and the server's side of `/apply` (PetalBook-Server has no such route yet); keep files and the last common commit on the phone |
+
+**The maintainer's direction**, which is not a result of this measurement:
+
+- **Spaces of a server** take the last way: files through `/changes` and `/apply`, merged with
+  what Core has. No Git on the phone for them.
+- **Git stays for local spaces and personal repositories only.** Before that, Core's `gitstore` tests have to pass
+  with go-git behind the same interface. They have not been run on it yet.
+
+What this measurement adds to that: spaces of a server would then need no own push, merge or
+merge base, where four of the five faults were. Personal repositories still need all three, and
+local spaces the commit, the writes in one step and the walk for the history.
+
 ## Not covered
 
 - **iOS ending the app by itself**, for memory or after a long pause, and pauses in the big spaces: not tested.
 - **On the phone, pausing or ending the app during go-git's commit with `SkipStatus`**, and the push and
-  merge with their two checks: not tested. No phone ran the tool as it is now.
+  merge with their corrections: not tested. No phone ran the tool as it is now.
 - **Loss of power:** not tested, see above.
+- **A full disk:** not tested. Whether a write that finds no room leaves the repository in order is not known.
+- **Low Power Mode:** not tested. iOS slows the phone down in it, so times will be longer.
 - **The recommended way in the spaces with pictures:** not run. **In the others:** 3 runs, not 5.
 - **Older phones:** this is a new and fast one, with 12 GB of memory; iOS let the app
   use about 3.5 GB. iOS 18 also runs on phones with 3 GB, where both time and the
@@ -254,4 +315,5 @@ Then build `App/EngineTest.xcodeproj` and start it with `-space small`. For a re
 recommended way is `-atomic YES -runs 3 -ops clone,commit-skipstatus-atomic,commit-direct-atomic,history-walk,pull-merge-fast-atomic,push-direct,push-direct-several,push-several,whole`,
 the pauses `-mode suspend-commit` or `suspend-pull`; the first now uses go-git's commit with
 `SkipStatus`, so it does not repeat the runs above exactly. `OPS=push-direct go test -count=1 -v -run TestCost ./engine`
-times operations on the Mac. The raw results are not in the repository.
+times operations on the Mac. `go test ./engine` runs the tests for the faults
+named at the top. The raw results are not in the repository.
