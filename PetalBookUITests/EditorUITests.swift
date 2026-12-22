@@ -28,6 +28,12 @@ import XCTest
         add(shot)
     }
 
+    /// Another device wrote on the sample page since: the web's question covers the editor.
+    private func useTheServersDraft() {
+        let other = app.webViews.buttons["Use the draft on the server"]
+        if other.waitForExistence(timeout: 3) { other.tap() }
+    }
+
     /// Signs in and leaves the tour if they are in the way, then opens the sample page.
     private func openPage() {
         let web = app.webViews
@@ -89,6 +95,7 @@ import XCTest
     /// Puts the cursor on a new line after the body's first.
     private func startWriting() {
         openPage()
+        useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 20))
         sleep(2)
         body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
@@ -97,17 +104,27 @@ import XCTest
     }
 
     private func assertBarIsOnTheKeyboard(_ when: String) {
+        // `typeText` takes the keyboard off the screen while it types; it comes back by itself.
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard \(when)")
         // The bar moves from the top of the page to the keyboard when the keyboard has opened.
         for _ in 0..<10 where !bar.exists || bar.frame.maxY < app.frame.midY { usleep(300_000) }
         guard bar.exists else { return XCTFail("no bar \(when)") }
         let gap = keyboard.frame.minY - bar.frame.maxY
         print("NOTE: \(when): bar \(bar.frame), keyboard \(keyboard.frame), gap \(gap)")
-        // The keyboard's frame leaves out its row of suggestions, 44 to 50 pt high.
-        XCTAssertTrue((-1...8).contains(gap) || (40...55).contains(gap), "the bar is \(gap) pt above the keyboard \(when)")
+        // The keyboard's frame leaves out its row of suggestions: 44 to 50 pt high, on an iPad 60.
+        XCTAssertTrue((-1...8).contains(gap) || (40...61).contains(gap), "the bar is \(gap) pt above the keyboard \(when)")
     }
 
     private func assertVisible(_ text: String, _ when: String) {
-        guard let line = bodyRuns.first(where: { $0.text.contains(text) }) else { return XCTFail("\(text) is missing \(when)") }
+        // The page still moves while the keyboard comes back after `typeText`.
+        var line = bodyRuns.first { $0.text.contains(text) }
+        for _ in 0..<10 {
+            usleep(300_000)
+            let next = bodyRuns.first { $0.text.contains(text) }
+            if next?.frame == line?.frame { break }
+            line = next
+        }
+        guard let line else { return XCTFail("\(text) is missing \(when)") }
         print("NOTE: \(when): line \(line.frame)")
         XCTAssertLessThanOrEqual(line.frame.maxY, bar.exists ? bar.frame.minY : keyboard.frame.minY, "covered \(when)")
         XCTAssertGreaterThanOrEqual(line.frame.minY, app.webViews.firstMatch.frame.minY, "above the screen \(when)")
@@ -157,6 +174,7 @@ import XCTest
     /// iOS's own menu on a link shows the page again in a small window, and the server's address.
     func testLongPressOnALinkOpensNoPreview() throws {
         openPage()
+        useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 20))
         sleep(1)
         app.webViews.buttons["Show or hide the sidebar"].tap()
@@ -181,11 +199,7 @@ import XCTest
         let sidebar = app.webViews.buttons["Show or hide the sidebar"].frame
         print("NOTE: landscape: top bar from \(sidebar.minX), bar \(bar.frame)")
         // Both rows end in small paddings; only the safe area can put them far apart.
-        // An iPad has no side safe area, so nothing is wrong there.
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        XCTExpectFailure("Core 10 in docs/core-requests.md", enabled: phone) {
-            XCTAssertLessThan(sidebar.minX - bar.frame.minX, 16, "the bar is in the side safe area")
-        }
+        XCTAssertLessThan(sidebar.minX - bar.frame.minX, 16, "the bar is in the side safe area")
         assertVisible("before \(tag)", "in landscape")
         body.typeText(" across")
         try waitFor("before \(tag) across")
@@ -193,14 +207,51 @@ import XCTest
         sleep(2)
         body.typeText(" after")
         try waitFor("before \(tag) across after")
-        assertVisible("before \(tag) across after", "after rotation")
         assertBarIsOnTheKeyboard("after rotation")
+        assertVisible("before \(tag) across after", "after rotation")
         shot("s-rotated")
     }
 
     /// Needs the Simplified Chinese Pinyin keyboard (26 keys) among the device's keyboards.
-    func testPinyin() throws {
+    func testPinyin() throws { try writePinyin() }
+
+    func testPinyinInLandscape() throws {
+        try writePinyin(landscape: true)
+    }
+
+    /// A line that stays in view has no reason to move when the keyboard comes or goes.
+    func testTheKeyboardDoesNotMoveThePage() throws {
+        openPage()
+        useTheServersDraft()
+        XCTAssertTrue(body.waitForExistence(timeout: 20))
+        // The body's start into the upper half, where the keyboard does not reach.
+        let from = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 300 - body.frame.minY)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(1)
+        let first = body.frame.minY
+        XCTAssertTrue((120...400).contains(first), "the body starts at \(first)")
+        var moves: [CGFloat] = []
+        for _ in 1...3 {
+            body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            sleep(2)
+            moves.append(body.frame.minY - first)
+            app.webViews.buttons["Hide keyboard"].tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            sleep(2)
+            moves.append(body.frame.minY - first)
+        }
+        print("NOTE: the body started at \(first) and moved by \(moves), each time as the keyboard came and went")
+        for move in moves { XCTAssertEqual(move, 0, accuracy: 2, "the page moved with the keyboard") }
+    }
+
+    private func writePinyin(landscape: Bool = false) throws {
         startWriting()
+        // Turned with the keyboard open: the first line is far under a screen on its side.
+        if landscape {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(2)
+        }
         let space = app.keyboards.keys["空格"]
         for _ in 0..<5 where !space.exists {
             let next = app.buttons["Next keyboard"].firstMatch
@@ -269,6 +320,7 @@ import XCTest
         app.terminate()
         app.launch()
         openPage()
+        useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 20))
         sleep(3)
         XCTAssertEqual(count("kept \(tag) and ended"), 1, "lost by a restart")
