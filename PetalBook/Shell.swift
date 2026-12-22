@@ -19,11 +19,18 @@ struct NavEntry: Decodable {
     /// Opens something over the page, and never is the place the person is at.
     let action: String?
 
-    static let all: [NavEntry] = {
-        let file = Bundle.main.bundleURL.appending(path: "vendor-web/navEntries.json")
-        guard let data = try? Data(contentsOf: file) else { return [] }
+    @MainActor private(set) static var all = read(from: Bundle.main.bundleURL.appending(path: "vendor-web"))
+
+    /// Those of the interface that is shown, or the app's own where it has none.
+    @MainActor static func use(_ files: URL) {
+        let entries = read(from: files)
+        all = entries.isEmpty ? read(from: Bundle.main.bundleURL.appending(path: "vendor-web")) : entries
+    }
+
+    private static func read(from files: URL) -> [NavEntry] {
+        guard let data = try? Data(contentsOf: files.appending(path: "navEntries.json")) else { return [] }
         return ((try? JSONDecoder().decode([NavEntry].self, from: data)) ?? []).sorted { $0.order < $1.order }
-    }()
+    }
 
     var title: String {
         label[Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? "zh-CN" : "en-US"] ?? id
@@ -53,10 +60,10 @@ enum ShellRules {
     }
 }
 
-/// One web view for the whole window, never replaced, and the system's bar over it where the window is narrow.
+/// One web view for the whole window, replaced only when an update of the interface does not start, and the system's bar over it where the window is narrow.
 final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
-    private let bridge: ShellBridge
+    let bridge: ShellBridge
     let tabBar = UITabBar()
     private var bar = NavBar()
     private var barWasShown = false
@@ -74,6 +81,13 @@ final class ShellController: UIViewController, UITabBarDelegate {
         super.init(nibName: nil, bundle: nil)
         bridge.shell = self
         page.ended = { [weak self] in self?.documentStarts() }
+        page.replaced = { [weak self] old in
+            guard let self, isViewLoaded else { return }
+            old.removeFromSuperview()
+            takeEntries()
+            documentStarts()
+            showPage()
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -82,21 +96,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
         super.viewDidLoad()
         // Above the page, behind the clock: in the page's own color.
         view.backgroundColor = .page
-        strip = page.webView.observe(\.underPageBackgroundColor, options: .initial) { [weak self] web, _ in
-            MainActor.assumeIsolated { self?.view.backgroundColor = web.underPageBackgroundColor }
-        }
-        view.addSubview(page.webView)
         view.addSubview(tabBar)
+        showPage()
         tabBar.delegate = self
         tabBar.tintColor = .brand
         tabBar.itemPositioning = .fill
         // In a narrow window of an iPad too: the icon above the word.
         tabBar.traitOverrides.horizontalSizeClass = .compact
-        tabBar.items = NavEntry.all.enumerated().map { index, entry in
-            let item = UITabBarItem(title: entry.title, image: UIImage(systemName: entry.icon.ios), tag: index)
-            item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
-            return item
-        }
+        takeEntries()
         tabBar.isHidden = true
         if #unavailable(iOS 26) {
             // The bar has no scroll view to watch.
@@ -126,6 +133,23 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // The window can turn or change its size without a word from the keyboard.
         keyboard = isKeyboardDocked
         update(animated: false)
+    }
+
+    private func showPage() {
+        view.insertSubview(page.webView, belowSubview: tabBar)
+        strip = page.webView.observe(\.underPageBackgroundColor, options: .initial) { [weak self] web, _ in
+            MainActor.assumeIsolated { self?.view.backgroundColor = web.underPageBackgroundColor }
+        }
+        view.setNeedsLayout()
+    }
+
+    /// The entries of the interface that is shown.
+    func takeEntries() {
+        tabBar.items = NavEntry.all.enumerated().map { index, entry in
+            let item = UITabBarItem(title: entry.title, image: UIImage(systemName: entry.icon.ios), tag: index)
+            item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
+            return item
+        }
     }
 
     // MARK: The web's word

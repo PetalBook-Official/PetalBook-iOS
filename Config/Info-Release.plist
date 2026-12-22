@@ -12,5 +12,9 @@
 		<key>UIColorName</key>
 		<string>Page</string>
 	</dict>
+	<key>PBInterfaceUpdates</key>
+	<string>$(INTERFACE_UPDATES)</string>
+	<key>PBInterfaceKey</key>
+	<string>$(INTERFACE_KEY)</string>
 </dict>
 </plist>

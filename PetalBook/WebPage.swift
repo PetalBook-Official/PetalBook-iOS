@@ -6,7 +6,7 @@ final class EditorWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
 }
 
-/// Makes the one page of the window: the interface in the app's bundle, with its data from the server.
+/// Makes the one page of the window: the interface on the device, with its data from the server.
 @MainActor enum Shell {
     static func make() -> ShellController {
         let server = Origin.current.url
@@ -24,22 +24,50 @@ final class EditorWebView: WKWebView {
             return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
         }
         #endif
-        let scheme = AppScheme(server: server, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
+        let source = UpdateSource.current
+        let interfaces = Interfaces.current(source)
+        NavEntry.use(interfaces.files)
+        let scheme = AppScheme(server: server, files: interfaces.files)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
-        return ShellController(page: page, bridge: bridge)
+        let shell = ShellController(page: page, bridge: bridge)
+        if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
+        return shell
+    }
+
+    /// `docs/interface-updates.md`.
+    private static func keepUpToDate(_ shell: ShellController, _ bridge: ShellBridge, _ scheme: AppScheme, _ interfaces: Interfaces, _ updates: InterfaceUpdates) {
+        bridge.ready = {
+            interfaces.ready()
+            updates.begin()
+        }
+        // The app's own interface needs no trial. As long as the one in the package does not call `app.ready`, the end of
+        // loading stands for the first screen: this line goes when it does.
+        shell.page.loaded = { if !interfaces.isOnTrial { updates.begin() } }
+        guard interfaces.isOnTrial else { return }
+        Task { [weak shell] in
+            await interfaces.watch(isActive: { UIApplication.shared.applicationState == .active }, isServerSilent: { scheme.isServerSilent }) { files in
+                scheme.files = files
+                NavEntry.use(files)
+                shell?.page.startOver(at: AppScheme.start)
+            }
+        }
     }
 }
 
 @MainActor @Observable
 final class WebPageModel: NSObject {
     private(set) var failed = false
+    @ObservationIgnored var loaded: () -> Void = {}
     /// Its web process ended.
     @ObservationIgnored var ended: () -> Void = {}
-    @ObservationIgnored let webView: EditorWebView
+    /// The page has a new web view; this was the one before.
+    @ObservationIgnored var replaced: (EditorWebView) -> Void = { _ in }
+    @ObservationIgnored private(set) var webView: EditorWebView
     @ObservationIgnored private(set) var addressToRetry: URL
     @ObservationIgnored private let origin: Origin
+    @ObservationIgnored private let configuration: WKWebViewConfiguration
     @ObservationIgnored private let openExternal: (URL) -> Void
     @ObservationIgnored private var lastEnd: ContinuousClock.Instant?
     /// A file the page gave, to be kept by the person.
@@ -50,11 +78,27 @@ final class WebPageModel: NSObject {
          scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
         self.origin = origin
+        self.configuration = configuration
         self.openExternal = openExternal
         self.scheme = scheme
         addressToRetry = start ?? origin.url
         webView = EditorWebView(frame: .zero, configuration: configuration)
         super.init()
+        prepare()
+        load(addressToRetry)
+        #if DEBUG
+        let end = UserDefaults.standard.double(forKey: "PBEndWebAfter")
+        if end > 0 {
+            Task {
+                try? await Task.sleep(for: .seconds(end))
+                Measuring.report(["check": "start", "what": "web process ended", "ms": Int(Date.now.timeIntervalSince1970 * 1000 - Measuring.processStart)])
+                _ = DebugSceneDelegate.endWebProcess(of: webView)
+            }
+        }
+        #endif
+    }
+
+    private func prepare() {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -67,17 +111,17 @@ final class WebPageModel: NSObject {
         webView.isInspectable = true
         DebugActions.webView = webView
         #endif
-        load(addressToRetry)
-        #if DEBUG
-        let end = UserDefaults.standard.double(forKey: "PBEndWebAfter")
-        if end > 0 {
-            Task {
-                try? await Task.sleep(for: .seconds(end))
-                Measuring.report(["check": "start", "what": "web process ended", "ms": Int(Date.now.timeIntervalSince1970 * 1000 - Measuring.processStart)])
-                _ = DebugSceneDelegate.endWebProcess(of: webView)
-            }
-        }
-        #endif
+    }
+
+    /// In a web view of its own: the one before may hang, and must not come back by a swipe.
+    func startOver(at url: URL) {
+        let old = webView
+        old.navigationDelegate = nil
+        old.uiDelegate = nil
+        webView = EditorWebView(frame: old.frame, configuration: configuration)
+        prepare()
+        replaced(old)
+        load(url)
     }
 
     func load(_ url: URL) {
@@ -153,6 +197,8 @@ extension WebPageModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(error)

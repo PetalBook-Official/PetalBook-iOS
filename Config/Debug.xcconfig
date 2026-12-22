@@ -1,5 +1,7 @@
 // The address of the sample data (Core's `npm run dev:mock:accounts`).
 // `$()` keeps the two slashes from starting a comment.
 DEV_ORIGIN = http:/$()/localhost:5173
+// Updates of the interface, for the test server of docs/interface-updates.md, which names its key at the start.
+INTERFACE_UPDATES = YES
 #include "Base.xcconfig"
 INFOPLIST_FILE = Config/Info-Debug.plist
