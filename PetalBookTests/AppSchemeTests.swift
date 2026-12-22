@@ -55,6 +55,7 @@ import WebKit
     }
 
     /// Whether a page that says nothing may be waiting for the server.
+    /// Goes with Core PR 238.
     @Test func knowsWhenTheServerIsSilent() async throws {
         let server = try await TestServer()
         server.set("/api/slow", .never)

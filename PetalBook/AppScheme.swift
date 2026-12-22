@@ -21,6 +21,7 @@ import WebKit
     var files: URL
     private var byTransfer: [Int: Forwarded] = [:]
     private var byTask: [ObjectIdentifier: Int] = [:]
+    // UNTIL CORE PR 238 is in `vendor-web`: `unanswered`, `lastFailed` and `isServerSilent`, with their test.
     private var unanswered: Set<Int> = []
     private var lastFailed = false
     /// The page waits for an answer, or did not get the last one.

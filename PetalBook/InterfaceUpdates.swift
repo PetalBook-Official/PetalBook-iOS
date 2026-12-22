@@ -6,18 +6,21 @@ import os
 struct UpdateSource: Sendable {
     let server: URL
     let key: Curve25519.Signing.PublicKey
+    /// The list's `serial` has to be above this: older lists are from before this app.
+    let lowest: Int
 
-    init(server: URL, key: Curve25519.Signing.PublicKey) {
+    init(server: URL, key: Curve25519.Signing.PublicKey, lowest: Int = 0) {
         self.server = server
         self.key = key
+        self.lowest = lowest
     }
 
-    /// From the settings of the build: `INTERFACE_UPDATES` and `INTERFACE_KEY` in `Config/`.
-    init?(setting: String?, key: String?, server: URL) {
-        guard setting == "YES", let digits = key?.utf8, digits.count == 64 else { return nil }
+    /// From the settings of the build: `INTERFACE_UPDATES`, `INTERFACE_KEY` and `INTERFACE_LOWEST_SERIAL` in `Config/`.
+    init?(setting: String?, key: String?, lowest: String?, server: URL) {
+        guard setting == "YES", let digits = key?.utf8, digits.count == 64, let lowest = lowest.flatMap({ Int($0) }), lowest >= 0 else { return nil }
         let bytes = stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(decoding: digits.dropFirst($0).prefix(2), as: UTF8.self), radix: 16) }
         guard bytes.count == 32, let key = try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) else { return nil }
-        self.init(server: server, key: key)
+        self.init(server: server, key: key, lowest: lowest)
     }
 
     static var current: UpdateSource? {
@@ -27,7 +30,7 @@ struct UpdateSource: Sendable {
         // The key of the test server, which makes a new one at every start.
         if let test = UserDefaults.standard.string(forKey: "PBInterfaceKey") { key = test }
         #endif
-        return UpdateSource(setting: info["PBInterfaceUpdates"] as? String, key: key, server: Origin.current.url)
+        return UpdateSource(setting: info["PBInterfaceUpdates"] as? String, key: key, lowest: info["PBInterfaceLowestSerial"] as? String, server: Origin.current.url)
     }
 }
 
@@ -48,6 +51,8 @@ struct InterfaceList: Decodable {
     }
 
     let platform: String, serial: Int, interfaces: [Offer]
+
+    func offers(_ version: Version, for app: Version) -> Bool { interfaces.contains { $0.isFor(app) && Version($0.version) == version } }
 
     /// The newest that is for this version of the app.
     func choose(for app: Version) -> (version: Version, offer: Offer)? {
@@ -73,7 +78,19 @@ struct InterfaceList: Decodable {
 
     deinit { loop?.cancel() }
 
-    /// After the first screen, and then every 6 hours.
+    var hasBegun: Bool { loop != nil }
+
+    /// An interface that never says `app.ready` has to get its correction too: after so many seconds in front.
+    func begin(afterSeen seconds: Int = 25, tick: Duration = .seconds(1), isActive: () -> Bool) async {
+        var left = seconds
+        while !hasBegun, left > 0, !Task.isCancelled {
+            try? await Task.sleep(for: tick)
+            if isActive() { left -= 1 }
+        }
+        begin()
+    }
+
+    /// Now, and then every 6 hours.
     func begin() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
@@ -101,7 +118,7 @@ struct InterfaceList: Decodable {
         try? kept.setResourceValues(values)
 
         let list = try await list(in: work)
-        try interfaces.change { $0.serial = list.serial }
+        try interfaces.accept(list)
         guard let (version, offer) = list.choose(for: interfaces.app), version > interfaces.newest,
               !interfaces.state.failed.contains(where: { Version($0) == version }) else { return nil }
 
@@ -120,7 +137,7 @@ struct InterfaceList: Decodable {
         let place = folder.appending(path: version.text)
         try? FileManager.default.removeItem(at: place)
         try FileManager.default.moveItem(at: files, to: place)
-        do { try interfaces.change { ($0.next, $0.isOpen) = (version.text, false) } } catch {
+        do { try interfaces.change { ($0.next, $0.isOpen, $0.tries) = (version.text, false, 0) } } catch {
             try? FileManager.default.removeItem(at: place)
             throw error
         }
@@ -137,7 +154,7 @@ struct InterfaceList: Decodable {
         guard source.key.isValidSignature(try Data(contentsOf: signature), for: data) else { throw Refusal.signature }
         let list = try JSONDecoder().decode(InterfaceList.self, from: data)
         guard list.platform == "ios" else { throw Refusal.platform }
-        guard list.serial >= interfaces.state.serial else { throw Refusal.serial }
+        guard list.serial > source.lowest, list.serial >= interfaces.state.serial else { throw Refusal.serial }
         return list
     }
 

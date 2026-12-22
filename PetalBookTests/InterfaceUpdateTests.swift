@@ -22,20 +22,32 @@ import Testing
     // MARK: Aids
 
     /// As at a start of the app.
-    private func start(app: String = "1.3.0", build: String = "1", key other: Curve25519.Signing.PrivateKey? = nil, disk: Disk = Disk()) -> Interfaces {
-        Interfaces(app: Version(app)!, build: build, packaged: Self.packaged, folder: base, key: (other ?? key).publicKey, disk: disk)
+    private func start(app: String = "1.3.0", build: String = "1", own: String? = nil, key other: Curve25519.Signing.PrivateKey? = nil, disk: Disk = Disk()) -> Interfaces {
+        Interfaces(app: Version(app)!, build: build, own: Version(own ?? app)!, packaged: Self.packaged, folder: base, key: (other ?? key).publicKey, disk: disk)
     }
 
     private func startWithoutUpdates() -> Interfaces {
-        Interfaces(app: Version("1.3.0")!, build: "1", packaged: Self.packaged, folder: base, key: nil)
+        Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: base, key: nil)
     }
 
-    private func check(_ disk: Disk = Disk(), key other: Curve25519.Signing.PrivateKey? = nil) async throws -> Version? {
-        try await InterfaceUpdates(source: UpdateSource(server: server.url, key: (other ?? key).publicKey), interfaces: interfaces, disk: disk).check()
+    private func check(_ disk: Disk = Disk(), key other: Curve25519.Signing.PrivateKey? = nil, lowest: Int = 0) async throws -> Version? {
+        try await InterfaceUpdates(source: UpdateSource(server: server.url, key: (other ?? key).publicKey, lowest: lowest), interfaces: interfaces, disk: disk).check()
     }
 
     private func leave(_ interfaces: Interfaces, isServerSilent: Bool = false) async {
         await interfaces.watch(tick: .milliseconds(1), isActive: { true }, isServerSilent: { isServerSilent }) { _ in }
+    }
+
+    /// The present start shows it for so many seconds and is then closed.
+    private func close(afterSeen seconds: Int, isServerSilent: Bool = false) async {
+        await Task { [interfaces = interfaces!] in
+            var seen = 0
+            await interfaces.watch(tick: .milliseconds(1), isActive: {
+                if seen == seconds { withUnsafeCurrentTask { $0?.cancel() } }
+                seen += 1
+                return seen <= seconds
+            }, isServerSilent: { isServerSilent }) { _ in Issue.record("went back") }
+        }.value
     }
 
     private var fetched: Int { server.asked.filter { $0.hasSuffix(".zip") }.count }
@@ -182,6 +194,125 @@ import Testing
         #expect(try await check(key: real) == Version("1.3.1"))
     }
 
+    /// The interface in the package has a version of its own, which may be ahead of the app's.
+    @Test func onlyOneNewerThanTheInterfaceInThePackageIsTaken() async throws {
+        interfaces = start(own: "1.3.5")
+        for version in ["1.3.4", "1.3.5"] {
+            try offer([Offer(version: version)])
+            #expect(try await check() == nil)
+        }
+        #expect(fetched == 0)
+        try offer([Offer(version: "1.3.6")])
+        #expect(try await check() == Version("1.3.6"))
+        // Another package under the same version of the app, as while it is made.
+        interfaces = start(own: "1.3.7")
+        #expect(interfaces.files == Self.packaged && onDisk == ["state.json"])
+    }
+
+    /// Which app a list is for goes by the app's version all the same.
+    @Test func anOfferIsForTheVersionOfTheApp() async throws {
+        interfaces = start(own: "0.3.0.28")
+        try offer([Offer(version: "0.3.0.29", from: "1.3.0", before: "1.4.0")])
+        #expect(try await check() == Version("0.3.0.29"))
+    }
+
+    /// The lists from before this app was made, also after it was installed again and knows no `serial`.
+    @Test(arguments: [41, 42]) func aListFromBeforeTheAppIsRefused(_ serial: Int) async throws {
+        try offer(serial: serial)
+        await #expect(throws: InterfaceUpdates.Refusal.serial) { try await check(lowest: 42) }
+        #expect(fetched == 0 && interfaces.state.serial == 0)
+        try offer(serial: 43)
+        #expect(try await check(lowest: 42) == Version("1.3.1"))
+        #expect(try await check(lowest: 42) == nil)
+    }
+
+    // MARK: What is taken off the list
+
+    @Test func oneThatWasNotUsedYetGoesWhenItIsNoLongerOffered() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.9")], serial: 2)
+        _ = try await check()
+        try offer([Offer(version: "1.3.1")], serial: 3)
+        #expect(try await check() == nil)
+        #expect(onDisk == ["state.json", "1.3.1"], "at once")
+        expectUnchanged()
+        // A lower one can take its place.
+        try offer([Offer(version: "1.3.9")], serial: 4)
+        _ = try await check()
+        try offer([Offer(version: "1.3.8"), Offer(version: "1.3.9", from: "1.4.0")], serial: 5)
+        #expect(try await check() == Version("1.3.8"))
+        #expect(text(of: start()) == "1.3.8")
+    }
+
+    /// Also after a start that was cut short. A list that is refused takes nothing away.
+    @Test func oneWhoseTrialWasCutShortGoesToo() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.9")], serial: 2)
+        _ = try await check()
+        interfaces = start()
+        await close(afterSeen: 6)
+        interfaces = start()
+        try offer([], serial: 3, signedBy: Curve25519.Signing.PrivateKey())
+        await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
+        #expect(interfaces.state.next == "1.3.9")
+        try offer([], serial: 3)
+        #expect(try await check() == nil)
+        expectUnchanged()
+        #expect(interfaces.state.tries == 0 && !interfaces.state.isOpen)
+    }
+
+    /// One that is on trial stays on the screen, and what its starts counted is not held against the next version.
+    @Test func theStartsOfOneVersionAreNotThoseOfAnother() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")], serial: 2)
+        _ = try await check()
+        interfaces = start()
+        await close(afterSeen: 6)
+        try offer([], serial: 3)
+        _ = try await check()
+        #expect(text(of: interfaces) == "1.3.2" && interfaces.state.next == "1.3.2")
+        try offer([Offer(version: "1.3.2"), Offer(version: "1.3.3")], serial: 4)
+        #expect(try await check() == Version("1.3.3"))
+        #expect(interfaces.state.tries == 0)
+    }
+
+    @Test func oneInUseStaysWhenItIsNoLongerOffered() async throws {
+        try await use("1.3.1")
+        try offer([], serial: 2)
+        #expect(try await check() == nil)
+        expectUnchanged()
+    }
+
+    // MARK: When it is asked for
+
+    /// An interface that never says `app.ready` gets its correction too.
+    @Test func withoutAWordItAsksAfter25SecondsInFront() async throws {
+        try offer([])
+        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, key: key.publicKey), interfaces: interfaces)
+        var asked = 0, seen = 0
+        await updates.begin(tick: .milliseconds(1)) {
+            asked += 1
+            #expect(!updates.hasBegun)
+            if asked.isMultiple(of: 2) { return false }
+            seen += 1
+            return true
+        }
+        #expect(seen == 25 && updates.hasBegun)
+        try await until("asked") { server.asked.contains("/app/ui/ios.json") }
+    }
+
+    @Test func withTheWordItAsksAtOnce() async throws {
+        try offer([])
+        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, key: key.publicKey), interfaces: interfaces)
+        var seen = 0
+        await updates.begin(tick: .milliseconds(1)) {
+            seen += 1
+            if seen == 3 { updates.begin() }
+            return true
+        }
+        #expect(seen == 3 && updates.hasBegun)
+    }
+
     // MARK: What is written down
 
     /// As before the first unlock of the phone, or damaged.
@@ -284,7 +415,7 @@ import Testing
         #expect(!interfaces.isOnTrial)
     }
 
-    /// Closed before the 20 seconds are over, or started by iOS and never seen: that says nothing about the interface.
+    /// Closed before it was in front for 5 seconds: that says nothing about the interface.
     /// Every other start shows the last good one, in case it is the new one that ends the app.
     @Test func aStartThatEndsEarlyCondemnsNothing() async throws {
         try await use("1.3.1")
@@ -301,7 +432,68 @@ import Testing
         #expect(text(of: start()) == "1.3.2" && start().state.failed == [])
     }
 
-    /// It may have waited for an answer. The person gets the last good one, and this one another try.
+    /// Closed by the person each time before the 20 seconds are over. The third time says enough.
+    @Test func theThirdStartWithoutAWordIsAFailure() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        for time in 1...3 {
+            interfaces = start()
+            #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial)
+            await close(afterSeen: 5)
+            #expect(interfaces.state.tries == time)
+            interfaces = start()
+            #expect(text(of: interfaces) == "1.3.1" && !interfaces.isOnTrial)
+        }
+        #expect(interfaces.state.failed == ["1.3.2"])
+        #expect(try await check() == nil)
+        expectUnchanged()
+        try offer([Offer(version: "1.3.3")])
+        _ = try await check()
+        #expect(interfaces.state.tries == 0 && start().isOnTrial)
+    }
+
+    /// Three times 4 seconds, or in the background, are nothing; and a word at the third start is in time.
+    @Test func aShortLookOrALateWordIsNoFailure() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        for seconds in [0, 4, 4, 4, 5, 5] {
+            interfaces = start()
+            #expect(interfaces.isOnTrial)
+            await close(afterSeen: seconds)
+            interfaces = start()
+        }
+        interfaces = start()
+        var seen = 0
+        await interfaces.watch(tick: .milliseconds(1), isActive: {
+            seen += 1
+            if seen == 12 { self.interfaces.ready() }
+            return true
+        }) { _ in Issue.record("went back") }
+        #expect(text(of: start()) == "1.3.2" && start().state.failed == [] && start().state.tries == 0)
+    }
+
+    /// Goes with Core PR 238, like the next one.
+    @Test func aStartWithASilentServerIsNotCounted() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        for _ in 0..<4 {
+            interfaces = start()
+            await close(afterSeen: 6, isServerSilent: true)
+            _ = start()
+            // It answered for a while, and no longer at the end.
+            interfaces = start()
+            var seen = 0
+            await interfaces.watch(tick: .milliseconds(1), isActive: { seen += 1; return true }, isServerSilent: { seen > 10 }) { _ in }
+            #expect(interfaces.state.tries == 0)
+            _ = start()
+        }
+        #expect(start().isOnTrial)
+    }
+
+    /// Goes with Core PR 238. It may have waited for an answer. The person gets the last good one, and this one another try.
     @Test func aSilentServerCondemnsNothing() async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")])
@@ -554,7 +746,7 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PB_SMALL_DISK"] != nil)) func aDiskThatIsReallyFull() async throws {
         let disk = URL(filePath: ProcessInfo.processInfo.environment["PB_SMALL_DISK"]!).appending(path: "ui")
         defer { try? FileManager.default.removeItem(at: disk) }
-        func start() -> Interfaces { Interfaces(app: Version("1.3.0")!, build: "1", packaged: Self.packaged, folder: disk, key: key.publicKey) }
+        func start() -> Interfaces { Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: disk, key: key.publicKey) }
         interfaces = start()
         try offer()
         _ = try await check()
@@ -581,11 +773,13 @@ import Testing
 
     @Test func updatesAreOnOnlyWithTheSettingAndAKey() {
         let key = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
-        func on(_ setting: String?, _ key: String?) -> Bool { UpdateSource(setting: setting, key: key, server: server.url) != nil }
+        func on(_ setting: String?, _ key: String?, _ lowest: String? = "0") -> Bool { UpdateSource(setting: setting, key: key, lowest: lowest, server: server.url) != nil }
         #expect(on("YES", key))
         #expect(!on("NO", key) && !on(nil, key) && !on("", key))
         #expect(!on("YES", "") && !on("YES", nil) && !on("YES", "00") && !on("YES", String(repeating: "x", count: 64)))
-        #expect(UpdateSource(setting: "YES", key: key, server: server.url)?.key.rawRepresentation == self.key.publicKey.rawRepresentation)
+        #expect(!on("YES", key, nil) && !on("YES", key, "") && !on("YES", key, "-1") && !on("YES", key, "x"))
+        #expect(UpdateSource(setting: "YES", key: key, lowest: "42", server: server.url)?.lowest == 42)
+        #expect(UpdateSource(setting: "YES", key: key, lowest: "0", server: server.url)?.key.rawRepresentation == self.key.publicKey.rawRepresentation)
         #expect(UpdateSource.current == nil, "no key in the repository")
     }
 

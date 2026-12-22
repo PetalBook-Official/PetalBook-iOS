@@ -42,16 +42,16 @@ final class EditorWebView: WKWebView {
             interfaces.ready()
             updates.begin()
         }
-        // The app's own interface needs no trial. As long as the one in the package does not call `app.ready`, the end of
-        // loading stands for the first screen: this line goes when it does.
-        shell.page.loaded = { if !interfaces.isOnTrial { updates.begin() } }
-        guard interfaces.isOnTrial else { return }
+        let isActive = { UIApplication.shared.applicationState == .active }
         Task { [weak shell] in
-            await interfaces.watch(isActive: { UIApplication.shared.applicationState == .active }, isServerSilent: { scheme.isServerSilent }) { files in
+            // UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent`.
+            await interfaces.watch(isActive: isActive, isServerSilent: { scheme.isServerSilent }) { files in
                 scheme.files = files
                 NavEntry.use(files)
                 shell?.page.startOver(at: AppScheme.start)
             }
+            // Only once there is no trial, or no more.
+            await updates.begin(isActive: isActive)
         }
     }
 }
@@ -59,7 +59,6 @@ final class EditorWebView: WKWebView {
 @MainActor @Observable
 final class WebPageModel: NSObject {
     private(set) var failed = false
-    @ObservationIgnored var loaded: () -> Void = {}
     /// Its web process ended.
     @ObservationIgnored var ended: () -> Void = {}
     /// The page has a new web view; this was the one before.
@@ -199,7 +198,6 @@ extension WebPageModel: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(error)

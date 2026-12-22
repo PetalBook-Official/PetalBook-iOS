@@ -4,3 +4,6 @@ INTERFACE_UPDATES = NO
 INTERFACE_KEY =
 #include "Base.xcconfig"
 INFOPLIST_FILE = Config/Info-Release.plist
+// Lists of interfaces with this `serial` or a lower one are refused. Raise it with every release of the app: to the
+// `serial` of the last list that was published.
+INTERFACE_LOWEST_SERIAL = 0

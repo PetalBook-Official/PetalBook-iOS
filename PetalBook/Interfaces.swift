@@ -46,11 +46,15 @@ struct Disk: Sendable {
         var next: String?
         /// `next` was started, and it did not become known whether it is good.
         var isOpen = false
+        /// So many starts showed `next` for at least 5 seconds without `app.ready`.
+        var tries = 0
         /// Did not start, and is not tried again.
         var failed: [String] = []
     }
 
     let app: Version
+    /// The version of the interface in the package: not the app's, and it may be ahead of it.
+    private let own: Version
     private let packaged: URL
     private let disk: Disk
     /// Nil when nothing may be fetched: updates are off, or what is known of them cannot be read.
@@ -62,18 +66,26 @@ struct Disk: Sendable {
     /// Nil for the app's own.
     private(set) var running: Version?
     private(set) var isOnTrial = false
+    private static let mostTries = 3
 
     static func current(_ source: UpdateSource?) -> Interfaces {
-        let info = Bundle.main.infoDictionary ?? [:]
+        let info = Bundle.main.infoDictionary ?? [:], own = Self.own
         return Interfaces(app: (info["CFBundleShortVersionString"] as? String).flatMap(Version.init) ?? Version("0")!,
                           build: info["CFBundleVersion"] as? String ?? "",
-                          packaged: Bundle.main.bundleURL.appending(path: "vendor-web"),
-                          folder: URL.applicationSupportDirectory.appending(path: "Interfaces"), key: source?.key)
+                          own: own ?? Version("0")!, packaged: package,
+                          folder: URL.applicationSupportDirectory.appending(path: "Interfaces"), key: own == nil ? nil : source?.key)
+    }
+
+    private static let package = Bundle.main.bundleURL.appending(path: "vendor-web")
+    /// Written by `scripts/web.sh`. Without it nothing can be called newer, so there are no updates.
+    private static var own: Version? {
+        (try? String(contentsOf: package.appending(path: "version.txt"), encoding: .utf8)).flatMap { Version($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     /// Without a key updates are off.
-    init(app: Version, build: String, packaged: URL, folder: URL, key: Curve25519.Signing.PublicKey?, disk: Disk = Disk()) {
+    init(app: Version, build: String, own: Version, packaged: URL, folder: URL, key: Curve25519.Signing.PublicKey?, disk: Disk = Disk()) {
         self.app = app
+        self.own = own
         self.packaged = packaged
         self.disk = disk
         let new = State(key: key?.rawRepresentation.base64EncodedString() ?? "", app: "\(app.text) (\(build))")
@@ -95,7 +107,8 @@ struct Disk: Sendable {
         // What another key vouched for is nothing to this one.
         if let saved, saved.key == new.key { state = saved }
         // A new app has a newer interface of its own, and the ones fetched were for the app before.
-        if state.app != new.app { (state.app, state.good, state.next, state.isOpen) = (new.app, nil, nil, false) }
+        if state.app != new.app { (state.app, state.good, state.next, state.isOpen, state.tries) = (new.app, nil, nil, false, 0) }
+        if state.tries >= Self.mostTries, let next = state.next { (state.failed, state.next, state.isOpen, state.tries) = (state.failed + [next], nil, false, 0) }
         let next = usable(state.next)
         running = usable(state.good)
         (state.good, state.next) = (running?.text, next?.text)
@@ -114,7 +127,7 @@ struct Disk: Sendable {
     var files: URL { running.flatMap { version in folder?.appending(path: version.text) } ?? packaged }
 
     /// The newest that is there: only something newer is worth fetching.
-    var newest: Version { max(running ?? app, state.next.flatMap(Version.init) ?? app) }
+    var newest: Version { max(running ?? own, state.next.flatMap(Version.init) ?? own) }
 
     // MARK: The state
 
@@ -126,6 +139,17 @@ struct Disk: Sendable {
             state = old
             throw error
         }
+    }
+
+    /// Remembers its `serial`. What waits for its first good start and is no longer on offer goes at once: so a bad
+    /// version is withdrawn.
+    func accept(_ list: InterfaceList) throws {
+        let gone = isOnTrial ? nil : state.next.flatMap(Version.init).flatMap { list.offers($0, for: app) ? nil : $0 }
+        try change {
+            $0.serial = list.serial
+            if gone != nil { ($0.next, $0.isOpen, $0.tries) = (nil, false, 0) }
+        }
+        if let gone, let folder { try? FileManager.default.removeItem(at: folder.appending(path: gone.text)) }
     }
 
     /// The archive of this version has a fault of its own, and would have it again.
@@ -154,28 +178,38 @@ struct Disk: Sendable {
     func ready() {
         guard isOnTrial else { return }
         isOnTrial = false
-        settle { ($0.good, $0.next, $0.isOpen) = (running?.text, nil, false) }
+        settle { ($0.good, $0.next, $0.isOpen, $0.tries) = (running?.text, nil, false, 0) }
     }
 
     /// Waits for `ready`, only as long as the app is in front: iOS stops an app in the background.
+    /// A start that ends before that counts once the interface was in front for 5 seconds. The third is a failure.
     /// `isServerSilent`: the interface may be waiting for an answer that does not come. It is left all the same, but not for good.
+    /// UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent` goes with its tests and its row in `docs/interface-updates.md`.
     func watch(seconds: Int = 20, tick: Duration = .seconds(1), isActive: () -> Bool, isServerSilent: () -> Bool = { false }, goBack: (URL) -> Void) async {
-        var left = seconds
-        while isOnTrial, left > 0 {
+        var seen = 0, isCounted = false
+        while isOnTrial, seen < seconds {
             try? await Task.sleep(for: tick)
-            if isActive() { left -= 1 }
+            guard !Task.isCancelled else { return }
+            guard isActive(), isOnTrial else { continue }
+            seen += 1
+            if seen >= 5, !isCounted, !isServerSilent() {
+                isCounted = true
+                settle { $0.tries += 1 }
+            }
         }
         guard isOnTrial else { return }
         isOnTrial = false
         running = usable(state.good)
-        if !isServerSilent() { settle { ($0.failed, $0.next, $0.isOpen) = ($0.failed + [$0.next].compactMap(\.self), nil, false) } }
+        if !isServerSilent() {
+            settle { ($0.failed, $0.next, $0.isOpen, $0.tries) = ($0.failed + [$0.next].compactMap(\.self), nil, false, 0) }
+        } else if isCounted { settle { $0.tries -= 1 } }
         goBack(files)
     }
 
     // MARK: On the disk
 
     private func usable(_ text: String?) -> Version? {
-        guard let folder, let version = text.flatMap(Version.init), version > app,
+        guard let folder, let version = text.flatMap(Version.init), version > own,
               FileManager.default.fileExists(atPath: folder.appending(path: "\(version.text)/index.html").path(percentEncoded: false)) else { return nil }
         return version
     }
@@ -197,6 +231,7 @@ extension Interfaces.State {
         good = try values.decodeIfPresent(String.self, forKey: .good)
         next = try values.decodeIfPresent(String.self, forKey: .next)
         isOpen = try values.decodeIfPresent(Bool.self, forKey: .isOpen) ?? false
+        tries = try values.decodeIfPresent(Int.self, forKey: .tries) ?? 0
         failed = try values.decodeIfPresent([String].self, forKey: .failed) ?? []
     }
 }

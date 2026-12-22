@@ -5,7 +5,7 @@ import XCTest
 @MainActor final class InterfaceUpdateUITests: XCTestCase {
     private let server = URL(string: "http://localhost:8431")!
     private let app = XCUIApplication()
-    /// Every test is newer than the one before, as the app remembers what it had.
+    /// Every test is newer than the one before, as the app remembers what it had, and than what is in the package.
     private lazy var run = Int(Date.now.timeIntervalSince1970) - 1_700_000_000
 
     override func setUp() async throws { continueAfterFailure = false }
@@ -23,7 +23,8 @@ import XCTest
     }
 
     private func waitUntilFetched(_ version: String) async throws {
-        for _ in 0..<60 {
+        // The interface in the package does not call `app.ready` yet: then the app asks after 25 seconds in front.
+        for _ in 0..<180 {
             if try await ask("/test/asked").contains("/\(version).zip") { return try await Task.sleep(for: .seconds(2)) }
             try await Task.sleep(for: .milliseconds(500))
         }
@@ -56,7 +57,7 @@ import XCTest
     }
 
     func testAnUpdateIsUsedAtTheNextStartAndOneThatDoesNotStartIsLeft() async throws {
-        let key = try await key(), good = "0.1.\(run)", silent = "0.1.\(run + 1)"
+        let key = try await key(), good = "900.0.\(run)", silent = "900.0.\(run + 1)"
         try await use(good, "good", key)
         XCTAssertTrue(shows(good))
         shot("new")
@@ -86,7 +87,7 @@ import XCTest
 
     /// Its script never ends, so its web process answers nothing any more, not even a new load.
     func testOneThatHangsIsLeftToo() async throws {
-        let key = try await key(), good = "0.1.\(run)", hanging = "0.1.\(run + 1)"
+        let key = try await key(), good = "900.0.\(run)", hanging = "900.0.\(run + 1)"
         try await use(good, "good", key)
         XCTAssertTrue(shows(good))
         try await use(hanging, "hang", key)

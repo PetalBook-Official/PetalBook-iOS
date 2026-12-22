@@ -5,3 +5,4 @@ DEV_ORIGIN = http:/$()/localhost:5173
 INTERFACE_UPDATES = YES
 #include "Base.xcconfig"
 INFOPLIST_FILE = Config/Info-Debug.plist
+INTERFACE_LOWEST_SERIAL = 0
