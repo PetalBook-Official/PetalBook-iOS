@@ -56,7 +56,7 @@ merged after they were seen on a real iPhone.
   does the bar follow it smoothly) so that it can be watched.
 
 **Result:** the table of requests in the pull request's text, with the commit of Core.
-Do not change Core; describe what is wrong.
+The files of these fixes are taken by that branch: describe what is wrong, do not fix it beside it.
 
 ## 3. A Git library in Go, measured on the iPhone
 
