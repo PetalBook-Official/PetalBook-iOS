@@ -21,5 +21,11 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Loads the sample data from a development Mac.</string>
+	<key>PBInterfaceUpdates</key>
+	<string>$(INTERFACE_UPDATES)</string>
+	<key>PBInterfaceKey</key>
+	<string>$(INTERFACE_KEY)</string>
+	<key>PBInterfaceLowestSerial</key>
+	<string>$(INTERFACE_LOWEST_SERIAL)</string>
 </dict>
 </plist>

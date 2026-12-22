@@ -3,7 +3,8 @@
 [简体中文](shell-navigation.zh-CN.md)
 
 **There is one set of navigation at any time.** In a window narrower than 768 pt it is the system's bar at the bottom;
-from 768 pt it is the web's own sidebar, and the app adds nothing. The window has one web view, which is never replaced,
+from 768 pt it is the web's own sidebar, and the app adds nothing. The window has one web view, which is replaced only
+when an [update of the interface](interface-updates.md) does not start,
 so an open page and unsaved text stay when the window changes its size.
 
 Made against Core's branch `ui/bottom-bar` (`1ae9daf7`), unchanged. It is not in Core's `main` yet; with a version

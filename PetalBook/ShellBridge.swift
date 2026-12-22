@@ -6,13 +6,15 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
     nonisolated static let events = ["nav.select", "insets"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
 
     weak var shell: ShellController?
+    /// The first screen of the interface is there.
+    var ready: () -> Void = {}
     private var inset: CGFloat?
 
     private static let script = """
@@ -55,7 +57,8 @@ import WebKit
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         let frame = message.frameInfo
         do {
-            guard Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
+            // A page that was left may still speak.
+            guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
             return (["result": try answer(name, payload)], nil)
         } catch {
@@ -88,6 +91,8 @@ import WebKit
         case "theme.set":
             guard let theme = (payload["mode"] as? String).flatMap(Theme.init) else { throw Refusal.denied }
             shell?.set(theme)
+        case "app.ready":
+            ready()
         case Self.starts:
             shell?.documentStarts()
             inset = shell?.bottomInset

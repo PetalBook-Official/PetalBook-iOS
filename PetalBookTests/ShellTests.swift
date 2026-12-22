@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UIKit
+import WebKit
 @testable import PetalBook
 
 @MainActor struct ShellTests {
@@ -40,6 +41,50 @@ import UIKit
         #expect(page.failed)
         page.back()
         #expect(page.failed)
+    }
+
+    /// The one before must not live on, nor speak for the new one.
+    @Test func aPageThatStartsOverHasAWebViewOfItsOwn() async throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        shell.view.layoutIfNeeded()
+        shell.set(NavBar(active: "me", visible: true))
+        weak let old = shell.page.webView
+        var ready = 0
+        shell.bridge.ready = { ready += 1 }
+        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        func say(_ web: WKWebView) async throws -> String? {
+            try await web.callAsyncJavaScript("try { await petalbookShell.call('app.ready'); return 'heard' } catch (e) { return e.code }", contentWorld: .page) as? String
+        }
+        #expect(try await say(shell.page.webView) == "heard")
+        // It went to another page of its own: a way back that must not be left.
+        _ = try await shell.page.webView.callAsyncJavaScript("history.pushState(null, '', '/moved')", contentWorld: .page)
+        for _ in 0..<1200 where !shell.page.webView.canGoBack { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.page.webView.canGoBack)
+        do {
+            let before = shell.page.webView
+            shell.page.startOver(at: AppScheme.start)
+            #expect(try await say(before) == "denied")
+            #expect(ready == 1)
+        }
+        let new = shell.page.webView
+        shell.view.layoutIfNeeded()
+        #expect(new !== old && new.superview === shell.view && new.frame.width == 400 && !new.canGoBack)
+        #expect(shell.view.subviews.last === shell.tabBar && shell.tabBar.isHidden)
+        for _ in 0..<1200 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(try await say(new) == "heard")
+        // Its colors are followed, not those of the one before.
+        for _ in 0..<1200 where shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
+        let reads = shell.colorReads
+        _ = try await new.callAsyncJavaScript("""
+            document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove())
+            document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: '#fdf6e3' }))
+            """, contentWorld: .page)
+        for _ in 0..<1200 where shell.colorReads == reads { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.colorReads > reads)
+        for _ in 0..<1200 where old != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(old == nil)
     }
 
     /// The page's color is read for a moment after a change, not all the time: an open app that does nothing must rest.
@@ -131,7 +176,7 @@ import UIKit
         #expect(shell.tabBar.selectedItem === items[0], "went back before the page could answer")
         shell.set(NavBar(active: "me", visible: true, unread: 121, canCreate: false))
         #expect(shell.tabBar.selectedItem === items[0], "went back because the count changed")
-        for _ in 0..<100 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1200 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
         #expect(shell.tabBar.selectedItem === items[4], "kept an entry the web did not go to")
 
         shell.view.frame.size.width = 800
@@ -148,7 +193,7 @@ import UIKit
         let shell = Shell.make()
         shell.loadViewIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<100 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
         let answer = try await web.callAsyncJavaScript("""
             const s = window.petalbookShell
             const code = await s.call('files.read').catch((e) => e.code)

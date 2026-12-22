@@ -6,7 +6,7 @@ final class EditorWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
 }
 
-/// Makes the one page of the window: the interface in the app's bundle, with its data from the server.
+/// Makes the one page of the window: the interface on the device, with its data from the server.
 @MainActor enum Shell {
     static func make() -> ShellController {
         let server = Origin.current.url
@@ -24,11 +24,35 @@ final class EditorWebView: WKWebView {
             return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
         }
         #endif
-        let scheme = AppScheme(server: server, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
+        let source = UpdateSource.current
+        let interfaces = Interfaces.current(source)
+        NavEntry.use(interfaces.files)
+        let scheme = AppScheme(server: server, files: interfaces.files)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
-        return ShellController(page: page, bridge: bridge)
+        let shell = ShellController(page: page, bridge: bridge)
+        if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
+        return shell
+    }
+
+    /// `docs/interface-updates.md`.
+    private static func keepUpToDate(_ shell: ShellController, _ bridge: ShellBridge, _ scheme: AppScheme, _ interfaces: Interfaces, _ updates: InterfaceUpdates) {
+        bridge.ready = {
+            interfaces.ready()
+            updates.begin()
+        }
+        let isActive = { UIApplication.shared.applicationState == .active }
+        Task { [weak shell] in
+            // UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent`.
+            await interfaces.watch(isActive: isActive, isServerSilent: { scheme.isServerSilent }) { files in
+                scheme.files = files
+                NavEntry.use(files)
+                shell?.page.startOver(at: AppScheme.start)
+            }
+            // Only once there is no trial, or no more.
+            await updates.begin(isActive: isActive)
+        }
     }
 }
 
@@ -37,9 +61,12 @@ final class WebPageModel: NSObject {
     private(set) var failed = false
     /// Its web process ended.
     @ObservationIgnored var ended: () -> Void = {}
-    @ObservationIgnored let webView: EditorWebView
+    /// The page has a new web view; this was the one before.
+    @ObservationIgnored var replaced: (EditorWebView) -> Void = { _ in }
+    @ObservationIgnored private(set) var webView: EditorWebView
     @ObservationIgnored private(set) var addressToRetry: URL
     @ObservationIgnored private let origin: Origin
+    @ObservationIgnored private let configuration: WKWebViewConfiguration
     @ObservationIgnored private let openExternal: (URL) -> Void
     @ObservationIgnored private var lastEnd: ContinuousClock.Instant?
     /// A file the page gave, to be kept by the person.
@@ -50,23 +77,13 @@ final class WebPageModel: NSObject {
          scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
         self.origin = origin
+        self.configuration = configuration
         self.openExternal = openExternal
         self.scheme = scheme
         addressToRetry = start ?? origin.url
         webView = EditorWebView(frame: .zero, configuration: configuration)
         super.init()
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
-        webView.allowsBackForwardNavigationGestures = true
-        // Until the page is drawn: not white in the dark.
-        webView.isOpaque = false
-        webView.backgroundColor = .page
-        // iOS's own menu on a link loads the address in a small window, also one outside our origin.
-        webView.allowsLinkPreview = false
-        #if DEBUG
-        webView.isInspectable = true
-        DebugActions.webView = webView
-        #endif
+        prepare()
         load(addressToRetry)
         #if DEBUG
         UploadCheck.startIfAsked(webView)
@@ -79,6 +96,32 @@ final class WebPageModel: NSObject {
             }
         }
         #endif
+    }
+
+    private func prepare() {
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        // Until the page is drawn: not white in the dark.
+        webView.isOpaque = false
+        webView.backgroundColor = .page
+        // iOS's own menu on a link loads the address in a small window, also one outside our origin.
+        webView.allowsLinkPreview = false
+        #if DEBUG
+        webView.isInspectable = true
+        DebugActions.webView = webView
+        #endif
+    }
+
+    /// In a web view of its own: the one before may hang, and must not come back by a swipe.
+    func startOver(at url: URL) {
+        let old = webView
+        old.navigationDelegate = nil
+        old.uiDelegate = nil
+        webView = EditorWebView(frame: old.frame, configuration: configuration)
+        prepare()
+        replaced(old)
+        load(url)
     }
 
     func load(_ url: URL) {
@@ -154,6 +197,7 @@ extension WebPageModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(error)
