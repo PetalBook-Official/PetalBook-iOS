@@ -3,7 +3,7 @@
 [简体中文](plan.zh-CN.md)
 
 How the app is to behave is in [`shell.md`](shell.md), the working rules are in
-[`CONTRIBUTING.md`](../CONTRIBUTING.md). Tasks 1 to 4 do not depend on each other:
+[`CONTRIBUTING.md`](../CONTRIBUTING.md). Tasks 1 to 6 do not depend on each other:
 begin with 1, and take another one while something builds or runs. Each gets its own
 branch from `main` and its own pull request.
 
@@ -88,9 +88,38 @@ download needs a message. Add the results to [`packaged-web.md`](packaged-web.md
 
 `https` and a real server follow with sign-in.
 
+## 5. Updates of the interface, chosen by the app's version
+
+No hurry; after task 1. The rules are §10 of Core's
+[`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md#10-updates-and-compatibility):
+one signed list with an interface for each line of app versions, and the app takes the
+newest that is for its own version.
+
+- Build the app's half against a small test server and a key made for the test: fetching
+  the list, the signature (Ed25519, CryptoKit), `serial`, the choice, size and hash,
+  unpacking into a new folder, use at the next start, and the way back to the last good
+  interface when `app.ready` does not come within 20 seconds.
+- It must refuse: a wrong signature, a lower `serial`, a list for another platform, an
+  interface that is not for this app version, a wrong hash, and an archive that writes
+  outside its folder. A broken download or a full disk leaves the present interface as
+  it is. Each has a test.
+- The app works fully without updates, and one setting in the build turns them off.
+- Real keys and the real address come later, from the maintainer.
+
+## 6. The desktop app on the Mac, what the first test left open
+
+Beside the other tasks, with the package of the first test and a new empty space: typing
+Chinese with an input method (without a pause, pausing while choosing, changing the page
+in the middle); the interface in Chinese (English left over, words cut off); pasting from
+Pages and Word (headings, bold, lists, tables, pictures). Known already: text saved late
+while typing without a pause, the question about an old draft, the vanishing drag handle,
+the white window at a download, the tour that comes back.
+
+**Result:** a report for the maintainer, not in this repository: passed, wrong or not
+tested, with the steps for what is wrong.
+
 ## After that
 
 - **Sign-in** joins when Core has the shared views and the server has sign-in for
   apps.
-- **Signed updates of the interface** come before the first App Store version.
 - **An engine on the phone** is designed when task 3 has its numbers.
