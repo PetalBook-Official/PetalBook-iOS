@@ -6,6 +6,9 @@ App 应有的行为见 [`shell.zh-CN.md`](shell.zh-CN.md)，工作规则见 [`CO
 先做任务 1 和 2，编译或运行时可以穿插做其他任务。需要等待的任务会写明，其余任务互不依赖。
 每个任务从 `main` 新建分支，在所改文件的仓库中单独提交 PR。
 
+Core、Server 和 Desktop 中还有其他可以领取的任务，任何机器都能做：见 Core 的
+[`docs/next-work.zh-CN.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.zh-CN.md)。
+
 **已完成**：界面包含在 App 中，在真 iPhone 上有条件可行（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）。
 
 ## 1. 原生导航
@@ -90,7 +93,7 @@ iPad；iPhone 完全没有网络且不接数据线；在选择文件时“拍摄
 Core 的 `main` 已包含窄屏的新样式、断网提示和登录的过渡动画，目前只在 Chrome 中看过。
 使用 Core 的模拟服务器（在 `web/` 中运行 `npm run dev:mock:accounts`）。
 
-- **环境**：Mac 上的 Safari，宽度 375、768 和 1280 px；iPhone；iPad 全屏和二分之一；Mac 上的 Firefox。
+- **环境**：Mac 上的 Safari，宽度 375、768 和 1280 px；iPhone；iPad 全屏和二分之一。
 - **内容**：返回后列表仍在原来的位置；底部栏给键盘让位，与屏幕底部横条的距离合适；勾选框和单选框选中时的样子；
   再次点按当前标签；大字号；登录的文案和过渡动画；网络断开和恢复时的提示。
 - 有问题时，只要文件没有被占用，就直接在 Core 中修复，每个问题一个 PR。

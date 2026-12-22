@@ -8,6 +8,9 @@ something builds or runs. A task that waits for something says so; the others do
 depend on each other. Each gets its own branch from `main` and its own pull request, in
 the repository whose files it changes.
 
+There is more to take in Core, Server and Desktop, for any machine: Core's
+[`docs/next-work.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.md).
+
 **Done:** the interface in the package works on a real iPhone, with conditions
 ([`packaged-web.md`](packaged-web.md)).
 
@@ -126,7 +129,7 @@ the motion at sign-in. It was seen in Chrome only. Use Core's mock server
 (`npm run dev:mock:accounts` in `web/`).
 
 - **Where:** Safari on the Mac at 375, 768 and 1280 px; the iPhone; an iPad, whole and
-  in half; Firefox on the Mac.
+  in half.
 - **What:** going back finds the same place in a list; the bottom bar gives way to the
   keyboard and stands right above the home indicator; checkboxes and radios when
   ticked; a tap on the tab that is open; large system text; the words and motion of
