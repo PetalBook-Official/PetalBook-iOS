@@ -1,0 +1,137 @@
+import Foundation
+import Testing
+import UIKit
+@testable import PetalBook
+
+@MainActor struct ShellTests {
+    @Test(arguments: [(true, 767, false, true), (true, 768, false, false), (true, 400, true, false), (false, 400, false, false)])
+    func bar(_ visible: Bool, _ width: CGFloat, _ keyboard: Bool, _ shown: Bool) {
+        #expect(ShellRules.showsBar(NavBar(visible: visible), width: width, keyboard: keyboard) == shown)
+    }
+
+    @Test func whatTheShellCoversAtTheBottom() {
+        func inset(_ width: CGFloat, keyboard: Bool = false, shown: Bool = true) -> CGFloat {
+            ShellRules.bottomInset(width: width, bar: 83, safe: 34, keyboard: keyboard, barWasShown: shown)
+        }
+        #expect(inset(400) == 83)
+        #expect(inset(400, shown: false) == 34)
+        #expect(inset(400, keyboard: true) == 0)
+        #expect(inset(768) == 34)
+    }
+
+    @Test(arguments: [(CGRect(x: 0, y: 500, width: 400, height: 300), true), (CGRect(x: 0, y: 740, width: 400, height: 60), false),
+                      (CGRect(x: 40, y: 300, width: 320, height: 260), false), (CGRect(x: 0, y: 800, width: 400, height: 300), false),
+                      (CGRect.zero, false)])
+    func dockedKeyboard(_ keyboard: CGRect, _ docked: Bool) {
+        #expect(ShellRules.isDocked(keyboard, in: CGRect(x: 0, y: 0, width: 400, height: 800)) == docked)
+    }
+
+    /// A keyboard that went is under the screen it was on, which can be the middle of the screen once that is turned.
+    @Test func aHiddenKeyboardIsForgotten() {
+        let screen = CGRect(x: 0, y: 0, width: 1210, height: 834)
+        let shown = CGRect(x: 0, y: 406, width: 1210, height: 428), hidden = shown.offsetBy(dx: 0, dy: 428)
+        #expect(ShellRules.kept(shown, on: screen) == shown)
+        #expect(!ShellRules.isDocked(ShellRules.kept(hidden, on: screen), in: CGRect(x: 0, y: 0, width: 834, height: 1210)))
+    }
+
+    @Test func backKeepsAFailureWithNothingBehindIt() {
+        let page = Shell.make().page
+        page.webView(page.webView, didFail: nil, withError: URLError(.cannotConnectToHost))
+        #expect(page.failed)
+        page.back()
+        #expect(page.failed)
+    }
+
+    @Test func theEntriesAreCores() {
+        #expect(NavEntry.all.map(\.id) == ["home", "search", "new", "notifications", "me"])
+        for entry in NavEntry.all { #expect(UIImage(systemName: entry.icon.ios) != nil && !entry.title.isEmpty) }
+    }
+
+    @Test func onlyTheInterfaceInTheAppMayCall() {
+        #expect(ShellBridge.mayCall(isMainFrame: true, scheme: "petalbook", host: "app"))
+        #expect(!ShellBridge.mayCall(isMainFrame: false, scheme: "petalbook", host: "app"))
+        #expect(!ShellBridge.mayCall(isMainFrame: true, scheme: "https", host: "app"))
+        #expect(!ShellBridge.mayCall(isMainFrame: true, scheme: "petalbook", host: "elsewhere"))
+    }
+
+    @Test func theBridgeRefusesWhatIsNotAllowed() throws {
+        let bridge = ShellBridge()
+        let bar: [String: Any] = ["active": "me", "visible": true, "unread": 3, "canCreate": true]
+        func but(_ key: String, _ value: Any) -> [String: Any] { bar.merging([key: value]) { $1 } }
+        let refused: [(String, [String: Any])] = [
+            ("nav.bar", [:]), ("nav.bar", but("active", "elsewhere")), ("nav.bar", but("visible", 1)),
+            ("nav.bar", but("unread", -1)), ("nav.bar", but("unread", NSNumber(value: true))), ("nav.bar", but("unread", 1.5)), ("theme.set", ["mode": "blue"]),
+            ("link.openExternal", ["url": "file:///etc/hosts"]), ("link.openExternal", [:]),
+        ]
+        let shell = Shell.make()
+        bridge.shell = shell
+        for (name, payload) in refused {
+            #expect(throws: ShellBridge.Refusal.denied, "\(name) \(payload)") { try bridge.answer(name, payload) }
+        }
+        #expect(throws: ShellBridge.Refusal.unsupported) { try bridge.answer("files.read", [:]) }
+        shell.loadViewIfNeeded()
+        _ = try bridge.answer("nav.bar", bar)
+        #expect(shell.tabBar.selectedItem?.tag == 4)
+        #expect(shell.tabBar.items?[3].badgeValue == "3")
+    }
+
+    @Test func theBarShowsWhatTheWebSays() async throws {
+        let shell = Shell.make()
+        // Not the real page: it would say its own.
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        shell.loadViewIfNeeded()
+        shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        shell.view.layoutIfNeeded()
+        #expect(shell.tabBar.isHidden)
+        shell.set(NavBar(active: "me", visible: true, unread: 120, canCreate: false))
+        #expect(!shell.tabBar.isHidden)
+        #expect(shell.tabBar.selectedItem?.tag == 4)
+        let items = try #require(shell.tabBar.items)
+        #expect(items[3].badgeValue == "99+")
+        #expect(items[2].accessibilityValue != nil && items[2].isEnabled)
+        // An action is not a place: the selection stays.
+        shell.tabBar.selectedItem = items[1]
+        shell.tabBar(shell.tabBar, didSelect: items[1])
+        #expect(shell.tabBar.selectedItem === items[4])
+
+        // A slow page is not one that stays where it is.
+        shell.tabBar.selectedItem = items[0]
+        shell.tabBar(shell.tabBar, didSelect: items[0])
+        try await Task.sleep(for: .seconds(2))
+        #expect(shell.tabBar.selectedItem === items[0], "went back before the page could answer")
+        shell.set(NavBar(active: "me", visible: true, unread: 121, canCreate: false))
+        #expect(shell.tabBar.selectedItem === items[0], "went back because the count changed")
+        for _ in 0..<100 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(shell.tabBar.selectedItem === items[4], "kept an entry the web did not go to")
+
+        shell.view.frame.size.width = 800
+        shell.view.layoutIfNeeded()
+        #expect(shell.tabBar.isHidden, "the web's sidebar is the navigation of a wide window")
+        shell.view.frame.size.width = 400
+        shell.view.layoutIfNeeded()
+        #expect(!shell.tabBar.isHidden)
+        shell.documentStarts()
+        #expect(shell.tabBar.isHidden)
+    }
+
+    @Test func thePageSeesTheBridge() async throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        let web = shell.page.webView
+        for _ in 0..<100 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let answer = try await web.callAsyncJavaScript("""
+            const s = window.petalbookShell
+            const code = await s.call('files.read').catch((e) => e.code)
+            const inset = await new Promise((done) => s.on('insets', done))
+            window.pressed = []
+            window.stop = s.on('nav.select', (p) => window.pressed.push(p.id))
+            return [s.platform, (await s.call('shell.info')).os, code, typeof inset.bottom].join()
+            """, contentWorld: .page) as? String
+        #expect(answer == "ios,ios,unsupported,number")
+        let items = try #require(shell.tabBar.items)
+        shell.tabBar(shell.tabBar, didSelect: items[3])
+        _ = try await web.callAsyncJavaScript("window.stop()", contentWorld: .page)
+        shell.tabBar(shell.tabBar, didSelect: items[4])
+        #expect(try await web.callAsyncJavaScript("return window.pressed.join()", contentWorld: .page) as? String == "notifications")
+    }
+}

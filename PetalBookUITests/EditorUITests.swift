@@ -28,32 +28,9 @@ import XCTest
         add(shot)
     }
 
-    /// Signs in and leaves the tour if they are in the way, then opens the sample page.
     private func openPage() {
-        let web = app.webViews
-        let name = web.textFields["Email or username"]
-        let page = web.links.containing(NSPredicate(format: "label CONTAINS '搬家准备'")).firstMatch
-        let skip = web.buttons["Skip"]
-        let deadline = Date.now.addingTimeInterval(45)
-        while Date.now < deadline {
-            if skip.exists {
-                skip.tap()
-            } else if name.exists {
-                name.tap()
-                name.typeText("admin\n")
-                let password = web.secureTextFields.firstMatch
-                XCTAssertTrue(password.waitForExistence(timeout: 10))
-                password.tap()
-                password.typeText("petalbook-admin\n")
-                _ = password.waitForNonExistence(timeout: 10)
-            } else if page.exists {
-                // The tour may still be about to open over the page.
-                if !skip.waitForExistence(timeout: 2) { return page.tap() }
-            } else {
-                sleep(1)
-            }
-        }
-        XCTFail("the sample page did not appear")
+        app.signIn().tap()
+        app.useTheServersDraft()
     }
 
     private var body: XCUIElement { app.webViews.textViews["Body"] }
@@ -136,10 +113,10 @@ import XCTest
         app.webViews.firstMatch.swipeUp()
         sleep(1)
         let title = app.webViews.textViews["Untitled"]
-        XCTAssertLessThan(title.frame.minY, 0, "the page did not scroll down")
+        XCTAssertLessThan(title.frame.minY, app.webViews.firstMatch.frame.minY, "the page did not scroll down")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.025)).tap()
         sleep(2)
-        XCTAssertGreaterThan(title.frame.minY, 0, "a tap on the status bar did not scroll to the top")
+        XCTAssertGreaterThan(title.frame.minY, app.webViews.firstMatch.frame.minY, "a tap on the status bar did not scroll to the top")
 
         // A tap on a line the keyboard is about to cover.
         app.webViews.firstMatch.swipeUp()

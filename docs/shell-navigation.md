@@ -1,0 +1,76 @@
+# Navigation
+
+[简体中文](shell-navigation.zh-CN.md)
+
+**There is one set of navigation at any time.** In a window narrower than 768 pt it is the system's bar at the bottom;
+from 768 pt it is the web's own sidebar, and the app adds nothing. The window has one web view, which is never replaced,
+so an open page and unsaved text stay when the window changes its size.
+
+Made against Core's branch `ui/bottom-bar` (`1ae9daf7`), unchanged. It is not in Core's `main` yet; with a version
+without it, no bar is shown.
+
+## Who does what
+
+| | |
+|---|---|
+| The web decides | whether the bar shows, which entry is selected, how many are unread, whether something can be made; what each entry opens, and its place |
+| The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom, and gives way to the keyboard |
+
+The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
+Search and New open something over the page and are no place to be at, so the selection stays.
+
+## What differs from `shell.md`
+
+Decided by the project's owner after seeing it on devices; `shell.md` has to follow:
+
+- **No native top bar.** With the web's top bar and the formatting row it made three rows, with the title twice. The
+  back button is to come from the web's top bar ([request 25](core-requests.md)). **Until then the only way back on a
+  phone is the swipe from the left edge**, or Command-[.
+- **No native sidebar on a wide iPad.** The web's sidebar has the spaces, folders and tags; another one is a second set.
+
+One web view per entry was tried and dropped: four took about 530 MB on the simulator, and after a change of account the
+other entries still showed the pages of the person before.
+
+## Results
+
+| Check | Result | Device |
+|---|---|---|
+| The five entries; Home keeps its open page and a second press goes to the first; still at Me after the settings | Works | iPhone 18 Pro Max, iOS 27.2.1; iPhone 17e, 18 Pro and 18 Pro Max simulators, iOS 27.2 |
+| The bar gives way to the keyboard, settings, search and quick note, and comes back | Works | The same |
+| Landscape: only the web's sidebar | Works | iPad Pro 11-inch, iPadOS 27.2.1 |
+| Window becomes narrow (375 pt): the bar appears, the page and the text just typed stay | Works | The same, with Windowed Apps, by turning it. By dragging with the build before the last changes |
+| The place in the page after a change of size | **Fails**: back at the top | The same |
+| Dark; the bar in Chinese | Works | iPhone 17e simulator, iOS 27.2 |
+| Larger text | **No effect**, on the web or the bar | The same |
+| iPad: full width in portrait with this build; light; the smallest and largest | **Not tested** | |
+| An iPhone on its side | **Not tested** | |
+| The swipe from the left edge with a finger | **Not tested** | |
+| Split View (half, third); floating keyboard; hardware keyboard | **Not tested** | |
+| VoiceOver reads each button; Reduce Motion | **Not tested** | |
+
+## Known faults
+
+- The scroll position is lost when a window changes its width (request 27).
+- The system's text size changes nothing: the web does not follow it (request 29).
+- In a window 375 pt wide the label "Notifications" is cut off.
+- **The text vanishes when the keyboard opens.** Core's `ui/bottom-bar` is still without `fix/phone-editor`
+  ([request 26](core-requests.md)).
+- At Me, a window that becomes wide goes to Home (request 27).
+- Dark or Light chosen in the web does not reach the bar, as Core does not tell the app yet (request 29). Following the
+  system works.
+- The bar is in the system's language and the web in the account's; they can differ (request 29).
+- Most iPhones on their side are wider than 768 pt, so by the rule above they show the web's sidebar, without a bar.
+
+## Pictures
+
+Recordings on the iPhone: [the entries](navigation/entries.mp4), [the keyboard](navigation/keyboard.mp4) (the empty page is
+the known fault with the keyboard). Neither shows going back, and there is no picture yet of an iPad in portrait
+or an iPhone on its side.
+
+| Home | A page | Me | Dark, the bar in Chinese |
+|---|---|---|---|
+| ![Home](navigation/home.png) | ![A page](navigation/page.png) | ![Me](navigation/me.png) | ![Dark](navigation/dark.png) |
+
+| iPad, landscape | iPad, narrow window |
+|---|---|
+| ![Landscape](navigation/ipad-wide.png) | ![Narrow window](navigation/ipad-narrow.png) |

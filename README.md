@@ -4,7 +4,8 @@
 
 The PetalBook app for iPhone and iPad.
 
-**Status: testing the web editor in a web view, see [`docs/m0-editor.md`](docs/m0-editor.md).**
+**Status: the web interface inside the app, with native navigation, see
+[`docs/shell-navigation.md`](docs/shell-navigation.md). Sample data only.**
 
 ## What this repository holds
 
@@ -12,8 +13,8 @@ A thin native shell around PetalBook's own web interface, which comes from
 [PetalBook Core](https://github.com/PetalBook-Official/PetalBook-Core) and is
 packed into the app. Only data comes from the server.
 
-- **Native:** the bottom navigation, the top bar and back, notifications, the
-  share sheet, quick capture and the app lock.
+- **Native:** the bottom bar of a narrow window, back, notifications, the share
+  sheet, quick capture and the app lock.
 - **Web:** everything else: sign-in, pages and the editor, page lists, search,
   calendar, settings. A new feature is written once, for the web, and every
   platform has it. A screen becomes native later only if it is not good enough
