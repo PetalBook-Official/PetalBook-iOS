@@ -14,7 +14,7 @@ what is not proven; the next work is in [`plan.md`](plan.md).
 |---|---|
 | Welcome, sign-in, and the transition before a provider's page | The system's sign-in sheet, passkeys, Sign in with Apple |
 | Loading, no connection, errors, "sign in again", "update the app" | One message, for the case that the interface does not start |
-| Pages, editor, lists, search, settings | Bottom bar, top bar, back, sidebar on a wide iPad |
+| Pages, editor, lists, search, settings, the top bar with its back button, the sidebar of a wide window | Bottom bar, the swipe back |
 | The rules for what counts as connected, and time limits | Carrying requests, and reporting how one failed |
 | All words, colors and motion times | Keeping and renewing the sign-in; notifications, share sheet, quick capture, app lock |
 
@@ -107,28 +107,25 @@ without Git.
 
 - **Bottom bar (iPhone):** Home, Search, New (quick capture), Notifications, Me.
   Calendar and to-dos open from Home, so a new feature does not change the bar.
-- **Back:** a native button at the top left, and the swipe from the left edge.
-  Both go back one page within the tab, and at the tab's first page there is no
-  button. A dialog or menu that is open in the page closes first.
-- **Top bar:** native, with the back button and the page's title. The page's
-  own actions stay in the web app at first.
+- **Back:** a button at the start of the web's top bar ([request 25](core-requests.md)),
+  and the swipe from the left edge. Both go back one page within the tab, and at the
+  tab's first page there is no button. A dialog or menu that is open in the page closes
+  first.
+- **No native top bar.** Above the web's own top bar and its editing bar it made three
+  rows and showed the title twice.
 - **Each tab keeps its place** when another tab is opened.
 - **While writing,** the bottom bar gives way to the editor's bar above the
   keyboard.
-- **One navigation only:** inside the app the web hides its own sidebar button
-  and its own bell.
+- **One navigation only:** inside the app the web hides its own bottom bar, its sidebar
+  button and its bell.
 - **Loading, no connection and errors** are Core's views, never an empty web view.
-- **Open:** Core shows the state of the connection ("Offline") in the web's top
-  row. How it is shown beside a native top bar is not settled.
 
 ## iPad
 
 - The layout follows the width of the window, not the device: Split View, Stage
   Manager and rotation change it while the app runs.
-- Wide: a sidebar instead of the bottom bar, the page beside it, and a page's
-  text kept to a readable width. Narrow: the iPhone layout.
-- **Open:** how the list of spaces and pages, today in the web's own sidebar, is
-  reached beside the native one.
+- From 768 pt: the web's own sidebar with spaces, folders and tags, and no bar from the
+  app. A page's text keeps a readable width. Narrower: the iPhone layout.
 - Changing the size keeps the page, the place in it and unsaved text.
 - Hardware keyboard shortcuts, the pointer, and drag and drop of files work.
 - Checked at full screen, half and one third, in both orientations, on the

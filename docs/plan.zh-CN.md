@@ -9,40 +9,27 @@ App 应有的行为见 [`shell.zh-CN.md`](shell.zh-CN.md)，工作规则见 [`CO
 Core、Server 和 Desktop 中还有其他可以领取的任务，任何机器都能做：见 Core 的
 [`docs/next-work.zh-CN.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.zh-CN.md)。
 
-**已完成**：界面包含在 App 中，在真 iPhone 上有条件可行（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）。
+**已完成**：界面包含在 App 中，在真 iPhone 上有条件可行（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）；底部栏；Core 的键盘修复在 iPhone 上全部正确。
 
-## 1. 原生导航
+## 1. 导航的剩余部分
 
-分支 `feat/shell-navigation`。实现 [`shell.zh-CN.md`](shell.zh-CN.md) 中不依赖登录的部分：
+底部栏已完成（[`shell-navigation.zh-CN.md`](shell-navigation.zh-CN.md)）。
 
-- **iPhone**：底部栏包含首页、搜索、新建、通知、我的。每个标签保留自己的位置；编辑时，底部栏让位给编辑工具栏。
-- **顶部栏和返回**：原生，包括左上角的按钮和从左边缘右滑。页面中有打开的对话框时，先关闭它。
-- **iPad**：取决于窗口宽度，宽时用侧边栏，窄时用 iPhone 布局。改变大小时保留页面、阅读位置和未保存的文字。
-- **只有一套导航**：网页版的所有窄屏幕也将使用同样的底部栏（首页、搜索、新建、通知、我的）。在 App 内，网页会隐藏自己的底部栏；
-  两边的名称和顺序保持一致。
-- **过渡动画**使用系统自带的，并遵循“减弱动态效果”。
+- **先做**：与键盘测试合并之后，构建一次并运行单元测试和界面测试；这处冲突是在没有 Xcode 的机器上处理的。
+- 尚未测试的内容：用手指右滑返回；分屏；iPad 全宽竖屏和浅色；最小和最大的 iPad；悬浮键盘和外接键盘；
+  iPhone 横屏；VoiceOver；“减弱动态效果”。
+- iPhone 横屏时宽于 768 pt，会显示网页的侧边栏。请录屏，由所有者决定。
 
-与网页的约定见 Core 的
-[`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md) §7。
-网页还缺少的部分，先在 App 中留好位置，并写入 [`core-requests.zh-CN.md`](core-requests.zh-CN.md)。
+## 2. 导航对 Core 的需求（第 25、27、28、29 项）
 
-**暂不包括**：登录、推送通知、分享扩展、快速记录（“新建”按钮先占好位置）、应用锁。
+在 Core 中完成，每项一个 PR；约定有变化时，同时修改 `docs/design/apps.md` §7。在 iPhone 和 iPad 的 App 中试过。
 
-**检查**：最小和最大的 iPhone 与 iPad；iPad 全屏、二分之一、三分之一，横屏和竖屏；浅色和深色；大字号；
-VoiceOver 能读出每个按钮。
+- **先做第 25 项，返回按钮**：在它完成之前，手机上看不到返回的入口。
+- 第 27 项：窗口宽度改变时，保留页面和位置。
+- 第 28 项：安全区；完成后网页铺满整个窗口。
+- 第 29 项：底部栏的语言和主题、系统字体大小、右滑返回后不再重复淡入、设置只保留一种关闭方式、覆盖层的标记。
 
-**交付**：分支、检查结果、各种尺寸的截图，以及一段真机录屏：切换标签、返回、打开键盘。
-
-## 2. 在 iPhone 上验证 Core 的键盘修复
-
-Core 的分支 `fix/phone-editor` 包含[需求](core-requests.zh-CN.md)第 1 至 5、9 至 12、17 和 20 项的修复。
-它们只在浏览器中测试过，在真 iPhone 上确认之后才会合并。
-
-- 把该分支原样构建到 App 中（`scripts/web.sh`），不使用 `docs/m0/core-fixes.patch`。运行 `PetalBookUITests` 中的全部编辑器测试。
-- 然后在 iPhone 上逐项检查：正确、有问题或未测，并附截图或录屏。覆盖竖屏和横屏、英文和拼音、短页面和长页面。
-- 只有人能判断的内容（键盘弹出时页面是否跳动、工具栏是否平稳跟随）请录屏，方便查看。
-
-**交付**：在 PR 说明中列出各项结果，并写明 Core 的提交。这些文件正由该分支修改：有问题时写清楚现象，不要另行修复。
+**需要等待** Core 的 `fix/phone-editor` 和 `feat/loading-motion` 合并，因为它们修改同一个顶部栏。第 26 项随之完成。
 
 ## 3. 在 iPhone 上测量纯 Go 的 Git 库
 

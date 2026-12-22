@@ -12,55 +12,34 @@ There is more to take in Core, Server and Desktop, for any machine: Core's
 [`docs/next-work.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.md).
 
 **Done:** the interface in the package works on a real iPhone, with conditions
-([`packaged-web.md`](packaged-web.md)).
+([`packaged-web.md`](packaged-web.md)); the bar at the bottom; Core's keyboard fixes are
+right on the iPhone.
 
-## 1. The native navigation
+## 1. The navigation: the rest
 
-Branch `feat/shell-navigation`. The parts of [`shell.md`](shell.md) that do not
-depend on sign-in:
+The bar is in ([`shell-navigation.md`](shell-navigation.md)).
 
-- **iPhone:** the bottom bar with Home, Search, New, Notifications and Me. Each tab
-  keeps its place, and the bar gives way to the editor's bar while writing.
-- **Top bar and back:** native, with the button at the top left and the swipe from the
-  left edge. A dialog that is open in the page closes first.
-- **iPad:** by the width of the window, a sidebar when wide and the iPhone layout when
-  narrow. A change of size keeps the page, the place in it and unsaved text.
-- **One navigation only.** The web is getting the same bottom bar on every narrow
-  screen (Home, Search, New, Notifications, Me). Inside the app it will hide its own;
-  keep the names and the order the same as there.
-- **Transitions** are the system's own and follow Reduce Motion.
+- **First:** after the merge with the keyboard tests, build once and run the unit and
+  interface tests; the conflict was settled on a machine without Xcode.
+- What was not tested: the swipe back with a finger; Split View; an iPad upright at full
+  width and in light; the smallest and the largest iPad; a floating and a hardware
+  keyboard; an iPhone on its side; VoiceOver; Reduce Motion.
+- An iPhone on its side is wider than 768 pt and gets the web's sidebar. Show it in a
+  recording; the owner decides.
 
-The contract with the web is §7 of Core's
-[`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md).
-Where the web lacks something, leave the place for it in the app and add an entry to
-[`core-requests.md`](core-requests.md).
+## 2. What the navigation asks of Core (requests 25, 27, 28 and 29)
 
-**Not yet:** sign-in, push notifications, the share extension, quick capture (the
-button New has its place already) and the app lock.
+In Core, one pull request for each request, with the contract in `docs/design/apps.md` §7
+where it changes. Tried in the app on the iPhone and the iPad.
 
-**Check:** the smallest and the largest iPhone and iPad; on the iPad full screen, half
-and one third, in both orientations; light and dark; large text; VoiceOver reads every
-button.
+- **25, the back button, first:** until it is there a phone shows no way back.
+- 27, the place and the page stay when a window changes its width.
+- 28, the safe areas; afterwards the page fills the whole window.
+- 29, language and theme for the bar, the system's text size, no second fade after a
+  swipe back, one way to close Settings, and the slots of overlays.
 
-**Result:** the branch, the results of the checks, screenshots of each size, and a
-recording from a real device: changing tabs, going back, opening the keyboard.
-
-## 2. The keyboard fixes of Core, tried on the iPhone
-
-Core's branch `fix/phone-editor` holds the fixes of requests 1 to 5, 9 to 12, 17 and 20
-in [`core-requests.md`](core-requests.md). They were tested in browsers only, and are
-merged after they were seen on a real iPhone.
-
-- Build that branch unchanged into the app (`scripts/web.sh`), without
-  `docs/m0/core-fixes.patch`. Run every editor test of `PetalBookUITests`.
-- Then, on the iPhone, for each of these requests: right, wrong or not tested, with a
-  picture or a recording. Upright and on its side; English and Pinyin; a short page
-  and a long one.
-- Record what only a person can judge (does the page jump when the keyboard opens,
-  does the bar follow it smoothly) so that it can be watched.
-
-**Result:** the table of requests in the pull request's text, with the commit of Core.
-The files of these fixes are taken by that branch: describe what is wrong, do not fix it beside it.
+**Waits for** `fix/phone-editor` and `feat/loading-motion` in Core, which change the same
+top bar. 26 is done with them.
 
 ## 3. A Git library in Go, measured on the iPhone
 
