@@ -75,23 +75,29 @@ from Core `170775e1`, the server with the Core it names, `ffe25cde`.
 | Video, 23 MB | Stored with the same bytes | 93 MB | 346 MB |
 | File, 150 MB | Stored with the same bytes, in 3 s | 337 MB | 513 MB |
 
-Before each upload the app held 36 MB and the web process, which already held the
-file, about 210 MB. One upload of each.
+Before each upload the app held 36 MB and the web process about 210 MB, whatever the
+file. WebKit's network process already held the file: 148, 10 and 27 MB for the three.
+One upload of each.
 
 **Leaving the app** during the upload of the 150 MB file, slowed to 1.5 MB/s, by
 opening Settings:
 
 | Away for | What happened |
 |---|---|
-| 55 s | It went on for 18 s, stood still, and went on by itself on return. Stored with the same bytes |
-| 127 s | It went on for 18 s and stood still. Cut off at the return; nothing of it was stored |
-| About 2 min | It went on for 18 s and stood still. Cut off 117 s after leaving, before the return |
+| 55 s | It went on for 18 s, stood still for 37 s, and went on by itself on return. Stored with the same bytes |
+| 127 s | It went on for 18 s and stood still. Cut off 0.3 s after the return |
+| Return not recorded | It went on for 18 s and stood still. Cut off 117 s after leaving |
 
-In the last run the app reported no return, so iOS had most likely ended it; no record
-of that was found on the phone, and it is not proven. In the second either the app or the
-page may have given up: `URLSession` waits 60 s when nothing moves, and Core ends what
-is under way when it finds that the device slept. What the page said after either was
-not seen. See [requests 31 and 32](core-requests.md).
+**What became of the two that were cut off is open.** Core sends an upload once more by
+itself when its answer is lost and the same server still answers. In the 127 s run no
+second attempt and no outcome were seen in the half minute until the app was started
+for another check; what the page said was not looked at. In the last run the app
+reported nothing after it was left; iOS may have ended it, but no record of that was
+found.
+
+**Why they were cut off is open too.** `URLSession` gives up after 60 s in which nothing
+moves; Core ends what is under way when it finds that the device slept. That rule did
+not end the 55 s run. See [requests 31 and 32](core-requests.md).
 
 The file is not chosen in the system's window: the test app hands it to the page's file
 input, as that window would show the files of the person whose phone it is.
@@ -123,7 +129,9 @@ it afterwards. Set `DEV_ORIGIN` to port 5180 of the Mac. Start the app with
 reports the start. All of this is in Debug builds only.
 
 The uploads need a PetalBook server and a test account on it. Their server listens on
-the Mac only; the proxy in front of it answers one device:
+the Mac only; the proxy in front of it answers one device. The line between them is
+plain `http`, so the password and the session can be read on the network: use an account
+made for this alone, on a network you trust.
 
 ```sh
 tools/uploads/files.sh ../files
@@ -148,7 +156,7 @@ xcrun devicectl device process launch --device <id> app.petalbook.ios       # co
 - `https`, `Secure` cookies and the internet: everything ran over plain `http` on a
   local network. Against a real PetalBook server only signing in, making a page and
   uploading were tried; editing ran against Core's sample data.
-- Choosing a file in the system's window or from the photo library, and what the page
-  says when an upload was cut off in the background.
+- Choosing a file in the system's window or from the photo library, and what becomes
+  of an upload that was cut off in the background, and what the page says then.
 - iPad.
 - The rows above that say "not tested".

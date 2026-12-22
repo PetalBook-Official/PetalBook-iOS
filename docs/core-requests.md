@@ -320,26 +320,28 @@ Found with Core `76b5d95`, by reading the code.
 ### 30. Pictures are not made smaller on an iPhone
 
 - **Where**: `web/src/lib/imageCompress.ts`, `prepareImage`.
-- **Why**: a large picture is written as WebP. WebKit's canvas writes no WebP and gives a PNG instead, so the original
-  goes up: 5.5 MB sent as 5.5 MB on an iPhone ([`packaged-web.md`](packaged-web.md)). Safari should do the same, not checked.
+- **Why**: a picture of 5.5 MB went up unchanged on an iPhone ([`packaged-web.md`](packaged-web.md)), though Core writes
+  a large one as WebP. The likely cause, not checked on the device: WebKit's canvas writes no WebP and gives a PNG
+  instead, and then Core sends the original. Safari probably does the same.
   The original should also keep what the camera wrote into it, such as the place; not checked either.
 - **Wish**: where no WebP comes back, JPEG for a JPEG. A PNG stays as it is, as it may have transparent parts.
 
-### 31. An upload that is cut off starts from nothing
+### 31. An upload that is cut off cannot be taken up again
 
 - **Where**: `web/src/api/exchange.ts`, and the server's `POST …/assets`.
-- **Why**: iOS pauses the app about 18 s after a person leaves it. After 55 s away an upload went on, after two minutes
-  it was lost, both times ([`packaged-web.md`](packaged-web.md)). A video on a slow line takes longer than that.
+- **Why**: about 18 s after a person leaves the app an upload stands still. After 55 s away it went on; two that were
+  left for about two minutes were cut off ([`packaged-web.md`](packaged-web.md)). Core sends such an upload once more,
+  from its start; that was not seen here, and what became of them is open. A video on a slow line takes longer than 18 s.
 - **Wish**: uploads in parts that can be taken up again, on every platform. The other way is the app alone: a background
   `URLSession` that sends a file while the app is paused, which needs a new call in the contract. This is for Core and
-  the owner to decide. Until then, Core's rule to end what is under way after a sleep (`connection.onSleep`) could leave
-  out an upload that still moves.
+  the owner to decide.
 
 ### 32. The memory a large upload takes
 
 - **Where**: `web/src/api/client.ts`: the whole file becomes one `ArrayBuffer`.
-- **Why**: for 150 MB the app went from 36 to 337 MB, twice the file, and the web process to 513 MB. iOS ends an app
-  that takes much memory sooner when it is in the background.
+- **Why**: for 150 MB the app went from 36 to 337 MB, twice the file, and the web process to 513 MB.
+  WebKit's network process held another 148 MB, from before the upload, as the test had just fetched the file. iOS ends
+  an app that takes much memory sooner when it is in the background.
 - **Wish**: parts, as in item 31, would solve this too. In the app alone, `AppScheme.swift` could write the body to a
   file and send it from there, which may save one of the two copies; the other is WebKit's for as long as the request
   runs. Not tried.

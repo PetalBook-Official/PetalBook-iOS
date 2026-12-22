@@ -8,7 +8,9 @@
 // files and takes what it reports; both are written to <results folder>/results.jsonl.
 //
 // It listens on this computer only. For a device give `--listen` the Mac's address and `--only` the device's: nobody
-// else is answered. The server itself stays on this computer either way.
+// else is answered, and without `--only` it does not start there. The server itself stays on this computer either way.
+// The line to the device is plain http: the password and the session can be read on the network. Use an account made
+// for this alone, on a network you trust.
 import { createHash } from 'node:crypto'
 import { appendFileSync, createReadStream, mkdirSync, statSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -27,6 +29,9 @@ const { values, positionals } = parseArgs({
 })
 const [results, files] = positionals
 if (!results || !files) throw new Error('usage: server.mjs <results folder> <files folder>')
+if (!values.only && !['127.0.0.1', '::1', 'localhost'].includes(values.listen)) {
+  throw new Error('--listen with an address of the network needs --only, the one device to answer')
+}
 mkdirSync(results, { recursive: true })
 const upstream = new URL(values.server)
 
@@ -65,10 +70,11 @@ const slowed = (upload, hash) => {
   })
 }
 
-function forward(req, res) {
+function forward(req, res, { pathname, search, searchParams }) {
   const headers = { ...req.headers, host: upstream.host }
   if (headers.origin) headers.origin = upstream.origin
-  const to = request(new URL(req.url, upstream), { method: req.method, headers }, (answer) => {
+  // Never the host a request names: only its path and query, at the one server.
+  const to = request(upstream.origin + pathname + search, { method: req.method, headers }, (answer) => {
     res.writeHead(answer.statusCode, answer.headers)
     answer.pipe(res)
     if (upload) {
@@ -82,7 +88,6 @@ function forward(req, res) {
     if (upload) upload.error = error.message
     res.destroy()
   })
-  const { pathname, searchParams } = new URL(req.url, upstream)
   let upload
   if (req.method === 'POST' && /^\/api\/spaces\/[^/]+\/pages\/[^/]+\/assets$/.test(pathname)) {
     const hash = createHash('sha256')
@@ -123,8 +128,11 @@ const server = createServer(async (req, res) => {
     record({ check: 'refused', from: 'another address' })
     return req.socket.destroy()
   }
-  const { pathname } = new URL(req.url, 'http://x')
-  if (pathname.startsWith('/api/')) return forward(req, res)
+  // An address with a host of its own, `http://…`, `//…` or `/\\…`, is not for this server.
+  const url = /^\/(?![/\\])/.test(req.url) && URL.canParse(req.url, 'http://x') ? new URL(req.url, 'http://x') : null
+  if (!url) return res.writeHead(400).end()
+  const { pathname } = url
+  if (pathname.startsWith('/api/')) return forward(req, res, url)
   const json = (value) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
   try {
     if (pathname === '/probe/status') return json(state())
