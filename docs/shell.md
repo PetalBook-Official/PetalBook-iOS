@@ -126,6 +126,8 @@ without Git.
   Manager and rotation change it while the app runs.
 - Wide: a sidebar instead of the bottom bar, the page beside it, and a page's
   text kept to a readable width. Narrow: the iPhone layout.
+- **Open:** how the list of spaces and pages, today in the web's own sidebar, is
+  reached beside the native one.
 - Changing the size keeps the page, the place in it and unsaved text.
 - Hardware keyboard shortcuts, the pointer, and drag and drop of files work.
 - Checked at full screen, half and one third, in both orientations, on the

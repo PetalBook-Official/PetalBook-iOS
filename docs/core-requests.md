@@ -31,7 +31,7 @@ from `76b5d95`, for reference.
   shrinks `innerHeight` in the same way on a test page (714 to 348), so the
   website is probably affected too. No setting of the web view avoids it.
 - **Wanted**: compare with the larger of `innerHeight` and `clientHeight`.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 2. With the bar up, the page is squeezed to no width (blocks editing)
 
@@ -39,7 +39,7 @@ from `76b5d95`, for reference.
 - **Why**: the width comes from the shell's parent, which is now a
   `display: contents` element and measures 0. Hidden until 1 is fixed.
 - **Wanted**: take the nearest ancestor that has a box.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 3. Date fields are too wide and too tall
 
@@ -48,7 +48,7 @@ from `76b5d95`, for reference.
 - **Why**: with its native appearance iOS lays the field out as `content-box`,
   so padding and border are added: 358 by 46 instead of 336 by 36.
 - **Wanted**: `appearance: none`, best in the shared `Input`.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 4. Property labels sit nearer the field above than their own
 
@@ -56,7 +56,7 @@ from `76b5d95`, for reference.
 - **Why**: the label is at the top of a 24 px row whose pencil is centered, and
   the space between two properties is the same 4 px as within one.
 - **Wanted**: center the label in its row; 4 px within a property, 12 px between.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 5. The breadcrumb's name is above the middle of the bar
 
@@ -64,7 +64,7 @@ from `76b5d95`, for reference.
 - **Why**: touch gives links a least height of 44 px, and the text of this
   block link stays at its top.
 - **Wanted**: center the text (the patch raises the line height on touch).
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 6. Text typed without a pause is not kept until the pause
 
@@ -84,7 +84,7 @@ from `76b5d95`, for reference.
 - **Wanted**: no bubble while the bar above the keyboard is up. While the keyboard
   is up only the bubble offers strikethrough and inline code, so add them to the
   bar first. Not in the patch.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 Items 10 to 21, except 17, are from use on an iPhone. Their causes are from reading the
 code, not proven by a fix, and none is in the patch. The sample data runs on a
@@ -98,7 +98,7 @@ release build.
   bar. On an iPhone "+" starts 4 px from the edge, beside the Dynamic Island.
 - **Wanted**: the same side padding as the top bar. A UI test of the app
   expects this fault, and says so when it is gone.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 11. The page jumps each time the keyboard opens
 
@@ -113,7 +113,7 @@ release build.
   brings it back, so the two bars change places twice and the turn looks broken
   up. Wanted: keep the writing layout through the turn, and change it only when
   the keyboard stays closed.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 12. The button that closes the keyboard looks like iOS's own
 
@@ -122,7 +122,7 @@ release build.
   below, for more candidates.
 - **Wanted**: another sign, for example a keyboard with a small downward arrow
   (iOS's `keyboard.chevron.compact.down`).
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 13. Some taps show nothing
 
@@ -169,7 +169,7 @@ release build.
 - **Wanted**: a smaller line height on a phone, for example 1.6, which also
   shows more of the page; or another way to keep the cursor near the text's
   height. Seen on the simulator; not tried.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 18. Many changes have no transition
 
@@ -214,7 +214,7 @@ release build.
   example floating-ui's `autoUpdate`), or fade out while scrolling and come back
   after.
   With item 9 it is no longer needed on a phone while the keyboard is up.
-- **State**: being worked on in Core, branch `fix/phone-editor`; not merged yet.
+- **State**: being worked on in Core; not merged yet.
 
 ### 21. In the app it still feels like a web page
 
@@ -224,7 +224,8 @@ release build.
   (item 13); a long press on buttons, rows and labels selects no text, while
   text in pages stays selectable; the transitions of item 18.
 - **The shell's part, in M1**: a native bottom bar, top bar, swipe back and page
-  change; native loading and errors. The web then hides its own.
+  change. The web then hides its own. Loading and errors stay Core's views
+  ([`shell.md`](shell.md)).
 
 ### 22. One first launch for all the apps (design)
 
