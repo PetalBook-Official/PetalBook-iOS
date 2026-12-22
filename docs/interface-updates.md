@@ -70,7 +70,7 @@ The app takes the careful reading. Each of these is for the owner to confirm.
 | The server is silent: when the 20 seconds end, an `/api` request waits for its answer, or the last one failed | The last good one comes back, but the version gets another try, as above. The cost: a broken version comes back for 20 seconds at every other start for as long as the server is silent, for example without a network. §10 says "does not try that version again" without this exception. Its reason goes once Core's branch is merged, as a healthy interface then reports without the server; the exception can go with it |
 | The end of the trial cannot be written down (full disk) | Tried again every 2 seconds while the app runs. If it ends before that, it counts as a start that ended early |
 | The state on the disk is damaged for good | The app's own interface, nothing deleted, and no updates until the app is installed again; to begin anew would forget `serial` |
-| The app is in the background | That time does not count for the app. It does count for Core's own limit of 60 seconds, after which it no longer reports: a healthy version could then be refused after a start that was left for a minute. This is being corrected in Core |
+| The app is in the background | That time does not count for the app. It does count for Core's wait of 10 seconds for the first data, which only makes the report come sooner |
 | A good interface that later does not start | Not watched: §10 speaks of a new version only |
 | A version that is taken off the list after it was fetched | Still used at the next start |
 | Where archives may lie | Below `/app/ui/` of the same server |

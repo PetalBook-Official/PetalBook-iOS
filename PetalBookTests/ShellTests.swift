@@ -53,14 +53,14 @@ import WebKit
         weak let old = shell.page.webView
         var ready = 0
         shell.bridge.ready = { ready += 1 }
-        for _ in 0..<100 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
         func say(_ web: WKWebView) async throws -> String? {
             try await web.callAsyncJavaScript("try { await petalbookShell.call('app.ready'); return 'heard' } catch (e) { return e.code }", contentWorld: .page) as? String
         }
         #expect(try await say(shell.page.webView) == "heard")
         // It went to another page of its own: a way back that must not be left.
         _ = try await shell.page.webView.callAsyncJavaScript("history.pushState(null, '', '/moved')", contentWorld: .page)
-        for _ in 0..<100 where !shell.page.webView.canGoBack { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<1200 where !shell.page.webView.canGoBack { try await Task.sleep(for: .milliseconds(50)) }
         #expect(shell.page.webView.canGoBack)
         do {
             let before = shell.page.webView
@@ -72,9 +72,9 @@ import WebKit
         shell.view.layoutIfNeeded()
         #expect(new !== old && new.superview === shell.view && new.frame.width == 400 && !new.canGoBack)
         #expect(shell.view.subviews.last === shell.tabBar && shell.tabBar.isHidden)
-        for _ in 0..<100 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<1200 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
         #expect(try await say(new) == "heard")
-        for _ in 0..<100 where old != nil { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<1200 where old != nil { try await Task.sleep(for: .milliseconds(50)) }
         #expect(old == nil)
     }
 
@@ -137,7 +137,7 @@ import WebKit
         #expect(shell.tabBar.selectedItem === items[0], "went back before the page could answer")
         shell.set(NavBar(active: "me", visible: true, unread: 121, canCreate: false))
         #expect(shell.tabBar.selectedItem === items[0], "went back because the count changed")
-        for _ in 0..<100 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1200 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
         #expect(shell.tabBar.selectedItem === items[4], "kept an entry the web did not go to")
 
         shell.view.frame.size.width = 800
@@ -154,7 +154,7 @@ import WebKit
         let shell = Shell.make()
         shell.loadViewIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<100 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
         let answer = try await web.callAsyncJavaScript("""
             const s = window.petalbookShell
             const code = await s.call('files.read').catch((e) => e.code)

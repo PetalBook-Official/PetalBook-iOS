@@ -51,6 +51,17 @@ import XCTest
         }
     }
 
+    /// A web address: iOS has no menu of its own for the app's own addresses.
+    func testLongPressOnALinkOpensNoPreview() {
+        launch("/probe/")
+        let link = web.links["Web address"]
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        sleep(1)
+        link.press(forDuration: 1.5)
+        let menu = app.buttons.matching(NSPredicate(format: "label IN {'Copy Link', 'Open Link', 'Share…', 'Hide preview', 'Add to Reading List'}")).firstMatch
+        XCTAssertFalse(menu.waitForExistence(timeout: 3), "iOS's link menu opened")
+    }
+
     /// What the server answers is never shown as a page: it becomes a file.
     func testAnswerIsNotShownAsAPage() {
         launch("/probe/")
@@ -100,8 +111,7 @@ import XCTest
         let body = web.textViews["Body"]
         XCTAssertTrue(body.waitForExistence(timeout: 20))
         sleep(2)
-        body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.tapFirstLine()
         body.typeText("\n\(tag)")
         let written = web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", tag)).firstMatch
         XCTAssertTrue(written.waitForExistence(timeout: 5), "typed, but not there")

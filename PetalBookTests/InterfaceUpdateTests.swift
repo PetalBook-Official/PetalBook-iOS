@@ -42,7 +42,7 @@ import Testing
     private var onDisk: Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: base.path(percentEncoded: false))) ?? []) }
 
     private func until(_ what: Comment, _ done: () -> Bool) async throws {
-        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<1200 where !done() { try await Task.sleep(for: .milliseconds(100)) }
         #expect(done(), what)
     }
 

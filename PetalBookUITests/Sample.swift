@@ -35,4 +35,23 @@ extension XCUIApplication {
         let other = webViews.buttons["Use the draft on the server"]
         if other.waitForExistence(timeout: 3) { other.tap() }
     }
+
+    /// Puts the cursor at the end of the body's first line: its middle can be far under the screen.
+    func tapFirstLine(file: StaticString = #filePath, line: UInt = #line) {
+        // On a phone the bar at the bottom covers that line.
+        if tabBars.firstMatch.exists { swipeUp(velocity: .slow) }
+        webViews.textViews["Body"].coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
+        waitForKeyboard(file: file, line: line)
+    }
+
+    /// Waits for the software keyboard on the screen. With a hardware keyboard it is there too, but below the screen.
+    func waitForKeyboard(_ seconds: Double = 10, _ why: String = "no keyboard on the screen: is a hardware keyboard connected?",
+                         file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date.now.addingTimeInterval(seconds)
+        var shown: Bool { keyboards.firstMatch.exists && keyboards.firstMatch.frame.minY < frame.maxY - 100 }
+        while !shown {
+            if Date.now > deadline { return XCTFail(why, file: file, line: line) }
+            usleep(200_000)
+        }
+    }
 }
