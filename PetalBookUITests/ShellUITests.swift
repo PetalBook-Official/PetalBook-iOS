@@ -34,12 +34,6 @@ import XCTest
         try XCTSkipIf(app.windows.firstMatch.frame.width >= 768)
     }
 
-    /// The body's first line: its middle can be far under the screen.
-    private func write() {
-        body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: 14)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard")
-    }
-
     private func closeWhatIsOver() {
         let close = app.webViews.buttons.matching(NSPredicate(format: "label IN {'Close', 'Cancel', 'Back'}")).firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5), "no way out")
@@ -98,9 +92,7 @@ import XCTest
         app.useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         waitForBar(true, "no bar on a page")
-        // Above the bar, which covers the first line on a phone.
-        app.swipeUp(velocity: .slow)
-        write()
+        app.tapFirstLine()
         waitForBar(false, "the bar is over the keyboard")
         shot("keyboard")
         app.webViews.buttons["Hide keyboard"].tap()
@@ -115,7 +107,7 @@ import XCTest
         app.useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         let tag = "w\(Int.random(in: 10000...99999))"
-        write()
+        app.tapFirstLine()
         app.typeText("\n\(tag)")
         let typed = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", tag)).firstMatch
         XCTAssertTrue(typed.waitForExistence(timeout: 10))

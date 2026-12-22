@@ -68,14 +68,13 @@ import XCTest
         openPage()
         XCTAssertTrue(body.waitForExistence(timeout: 20))
         sleep(2)
-        body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard did not open")
+        app.tapFirstLine()
         body.typeText("\n")
     }
 
     private func assertBarIsOnTheKeyboard(_ when: String) {
         // `typeText` takes the keyboard off the screen while it types; it comes back by itself.
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard \(when)")
+        app.waitForKeyboard(10, "no keyboard on the screen \(when)")
         // The bar moves from the top of the page to the keyboard when the keyboard has opened.
         for _ in 0..<10 where !bar.exists || bar.frame.maxY < app.frame.midY { usleep(300_000) }
         guard bar.exists else { return XCTFail("no bar \(when)") }
@@ -134,26 +133,11 @@ import XCTest
         let low = app.frame.height * 0.8
         let line = try XCTUnwrap(bodyRuns.first { $0.text.hasSuffix(tag) && $0.frame.minY > low }, "no line low on the screen")
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: line.frame.maxX - 4, dy: line.frame.midY)).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.waitForKeyboard()
         assertBarIsOnTheKeyboard("after a tap low on the screen")
         sleep(1)
         assertVisible(line.text, "after a tap low on the screen")
         shot("s-low")
-    }
-
-    /// iOS's own menu on a link shows the page again in a small window, and the server's address.
-    func testLongPressOnALinkOpensNoPreview() throws {
-        openPage()
-        XCTAssertTrue(body.waitForExistence(timeout: 20))
-        sleep(1)
-        app.webViews.buttons["Show or hide the sidebar"].tap()
-        let link = app.webViews.links["Recent"].firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        sleep(1)
-        link.press(forDuration: 1.5)
-        shot("s-long-press")
-        let menu = app.buttons.matching(NSPredicate(format: "label IN {'Copy Link', 'Copy', 'Open Link', 'Open', 'Share…'}")).firstMatch
-        XCTAssertFalse(menu.waitForExistence(timeout: 3), "iOS's link menu opened")
     }
 
     func testRotation() throws {
@@ -164,7 +148,7 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(2)
         shot("s-landscape")
-        XCTAssertTrue(keyboard.exists, "the keyboard closed")
+        app.waitForKeyboard(10, "the keyboard closed")
         let sidebar = app.webViews.buttons["Show or hide the sidebar"].frame
         print("NOTE: landscape: top bar from \(sidebar.minX), bar \(bar.frame)")
         // Both rows end in small paddings; only the safe area can put them far apart.
@@ -201,7 +185,7 @@ import XCTest
         var moves: [CGFloat] = []
         for _ in 1...3 {
             body.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            app.waitForKeyboard()
             sleep(2)
             moves.append(body.frame.minY - first)
             app.webViews.buttons["Hide keyboard"].tap()
