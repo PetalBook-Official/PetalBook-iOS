@@ -66,7 +66,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var keyboard = false
     private var slide: UIViewPropertyAnimator?
     private var settling: Task<Void, Never>?
-    private var strip: NSKeyValueObservation?
+    private var colorSources: [NSKeyValueObservation] = []
+    private var colorLink: CADisplayLink?
+    private var colorEnd: CFTimeInterval?
+    private var colorSettled: CFTimeInterval?
+    private(set) var colorReads = 0
+    var followsColor: Bool { colorLink != nil }
 
     init(page: WebPageModel, bridge: ShellBridge) {
         self.page = page
@@ -82,9 +87,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
         super.viewDidLoad()
         // Above the page, behind the clock: in the page's own color.
         view.backgroundColor = .page
-        strip = page.webView.observe(\.underPageBackgroundColor, options: .initial) { [weak self] web, _ in
-            MainActor.assumeIsolated { self?.view.backgroundColor = web.underPageBackgroundColor }
-        }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
+        colorSources = [
+            page.webView.observe(\.isLoading, options: .initial) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.followPageColor() }
+            },
+            page.webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
+                MainActor.assumeIsolated { _ = self?.readPageColor() }
+            },
+            // For colors that the web changes alone. Its palettes do not set `theme-color` yet: until they do, the strip
+            // follows them at the next load or change of the look.
+            page.webView.observe(\.themeColor) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.followPageColor() }
+            },
+        ]
         view.addSubview(page.webView)
         view.addSubview(tabBar)
         tabBar.delegate = self
@@ -106,6 +122,37 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.scrollEdgeAppearance = look
         }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    /// The page takes a new color some frames after the app does, and WebKit did not tell the observers of
+    /// `underPageBackgroundColor` (seen on iPadOS 27.2). So it is read in each frame until it has changed and stayed
+    /// for a third of a second, or for two seconds, and then no more.
+    private func followPageColor() {
+        colorEnd = nil
+        colorSettled = nil
+        guard colorLink == nil else { return }
+        colorLink = CADisplayLink(target: self, selector: #selector(colorFrame))
+        colorLink?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func colorFrame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let end = colorEnd ?? now + 2
+        colorEnd = end
+        // While it loads, the first color may be another than the page's.
+        if readPageColor(), !page.webView.isLoading { colorSettled = now + 0.35 }
+        guard now >= min(end, colorSettled ?? end) else { return }
+        link.invalidate()
+        colorLink = nil
+    }
+
+    /// Whether it was a new one.
+    private func readPageColor() -> Bool {
+        colorReads += 1
+        let color = page.webView.underPageBackgroundColor
+        guard view.backgroundColor != color else { return false }
+        view.backgroundColor = color
+        return true
     }
 
     override func viewIsAppearing(_ animated: Bool) {

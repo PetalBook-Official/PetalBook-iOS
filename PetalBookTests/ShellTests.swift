@@ -42,6 +42,36 @@ import UIKit
         #expect(page.failed)
     }
 
+    /// The page's color is read for a moment after a change, not all the time: an open app that does nothing must rest.
+    @Test func aStillPageIsNotRead() async throws {
+        let shell = Shell.make()
+        // On the screen: a page that is not drawn has no new colors.
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<1200 where shell.page.webView.isLoading || shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(!shell.followsColor && shell.colorReads > 0)
+        let reads = shell.colorReads
+        try await Task.sleep(for: .seconds(5))
+        #expect(shell.colorReads == reads)
+        // A change of the look, and of nothing else.
+        shell.overrideUserInterfaceStyle = shell.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+        for _ in 0..<1200 where shell.colorReads == reads { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.colorReads > reads)
+        for _ in 0..<1200 where shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!shell.followsColor)
+        // The web alone says so with `theme-color`.
+        let before = shell.colorReads
+        _ = try await shell.page.webView.callAsyncJavaScript("""
+            document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove())
+            document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: '#fdf6e3' }))
+            """, contentWorld: .page)
+        for _ in 0..<1200 where shell.colorReads == before { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.colorReads > before)
+    }
+
     @Test func theEntriesAreCores() {
         #expect(NavEntry.all.map(\.id) == ["home", "search", "new", "notifications", "me"])
         for entry in NavEntry.all { #expect(UIImage(systemName: entry.icon.ios) != nil && !entry.title.isEmpty) }
