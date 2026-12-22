@@ -1,0 +1,14 @@
+.DS_Store
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.xcuserstate
+*.ipa
+*.dSYM.zip
+# Signing material never belongs in the repository.
+*.p8
+*.p12
+*.mobileprovision
+# What the build fetches from a Core release.
+vendor-web/
