@@ -13,7 +13,7 @@ There is more to take in Core, Server and Desktop, for any machine: Core's
 
 **Done:** the interface in the package works on a real iPhone, with conditions
 ([`packaged-web.md`](packaged-web.md)); the bar at the bottom; Core's keyboard fixes are
-right on the iPhone.
+right on the iPhone, and Core's `main` has them together with the web's bottom bar.
 
 ## 1. The navigation: the rest
 
@@ -38,8 +38,9 @@ where it changes. Tried in the app on the iPhone and the iPad.
 - 29, language and theme for the bar, the system's text size, no second fade after a
   swipe back, one way to close Settings, and the slots of overlays.
 
-**Waits for** `fix/phone-editor` and `feat/loading-motion` in Core, which change the same
-top bar. 26 is done with them.
+**Waits for** `feat/loading-motion` in Core, which changes the same top bar and dialogs.
+26 is done: build the app from Core's `main`; the branches `ui/bottom-bar` and
+`fix/phone-editor` are merged and no longer used.
 
 ## 3. A Git library in Go, measured on the iPhone
 
