@@ -317,6 +317,33 @@ Found with Core `76b5d95`, by reading the code.
 - **In the contract**: `insets.bottom` includes the bar and is 0 with the keyboard; iOS does not use `nav.changed` and
   refuses it as `unsupported`.
 
+### 30. Pictures are not made smaller on an iPhone
+
+- **Where**: `web/src/lib/imageCompress.ts`, `prepareImage`.
+- **Why**: a large picture is written as WebP. WebKit's canvas writes no WebP and gives a PNG instead, so the original
+  goes up: 5.5 MB sent as 5.5 MB on an iPhone ([`packaged-web.md`](packaged-web.md)). Safari should do the same, not checked.
+  The original should also keep what the camera wrote into it, such as the place; not checked either.
+- **Wish**: where no WebP comes back, JPEG for a JPEG. A PNG stays as it is, as it may have transparent parts.
+
+### 31. An upload that is cut off starts from nothing
+
+- **Where**: `web/src/api/exchange.ts`, and the server's `POST …/assets`.
+- **Why**: iOS pauses the app about 18 s after a person leaves it. After 55 s away an upload went on, after two minutes
+  it was lost, both times ([`packaged-web.md`](packaged-web.md)). A video on a slow line takes longer than that.
+- **Wish**: uploads in parts that can be taken up again, on every platform. The other way is the app alone: a background
+  `URLSession` that sends a file while the app is paused, which needs a new call in the contract. This is for Core and
+  the owner to decide. Until then, Core's rule to end what is under way after a sleep (`connection.onSleep`) could leave
+  out an upload that still moves.
+
+### 32. The memory a large upload takes
+
+- **Where**: `web/src/api/client.ts`: the whole file becomes one `ArrayBuffer`.
+- **Why**: for 150 MB the app went from 36 to 337 MB, twice the file, and the web process to 513 MB. iOS ends an app
+  that takes much memory sooner when it is in the background.
+- **Wish**: parts, as in item 31, would solve this too. In the app alone, `AppScheme.swift` could write the body to a
+  file and send it from there, which may save one of the two copies; the other is WebKit's for as long as the request
+  runs. Not tried.
+
 ## Server
 
 ### 7. The association file must list `webcredentials`

@@ -51,6 +51,35 @@
 换上 Core 的分支 `fix/ios-web-view-editor`（`eea2a22`）后，编辑器自己的 UI 测试（长页面、选字替换、旋转）在 iPhone 上以这种方式也通过。
 没有这些修复时，页面会像[需求第 2 项](core-requests.zh-CN.md)那样被压窄。
 
+## 通过 Core 的界面上传
+
+把一张图片、一段视频和一个超过 100 MB 的文件放进页面，由 Core 自己的代码上传到真正的 PetalBook 服务器（带账号，
+页面上传上限从 10 MiB 调到 200 MiB），经手机热点用明文 `http` 连接。iPhone 18 Pro Max，iOS 27.2.1；
+界面来自 Core `170775e1`，服务器使用它自己指定的 Core `ffe25cde`。
+
+| 文件 | 结果 | App 最高内存 | 网页进程最高内存 |
+|---|---|---|---|
+| 图片，5.5 MB | 存下的内容一致，**没有缩小**（[需求第 30 项](core-requests.zh-CN.md)） | 60 MB | 361 MB |
+| 视频，23 MB | 存下的内容一致 | 93 MB | 346 MB |
+| 文件，150 MB | 存下的内容一致，用时 3 秒 | 337 MB | 513 MB |
+
+每次上传前，App 占 36 MB，网页进程约 210 MB（文件已经在其中）。每种只传了一次。
+
+**上传途中离开 App**：上传 150 MB 的文件，限速 1.5 MB/s，用打开“设置”的方式离开：
+
+| 离开时间 | 结果 |
+|---|---|
+| 55 秒 | 继续传了 18 秒，然后停住；回来后自动接着传。存下的内容一致 |
+| 127 秒 | 继续传了 18 秒，然后停住。回来时中断，没有存下任何内容 |
+| 约 2 分钟 | 继续传了 18 秒，然后停住。离开 117 秒后中断，当时还没有回来 |
+
+最后一次 App 没有报告“回来”，很可能已被 iOS 结束；手机上没有找到相应记录，所以未证实。
+第二次可能是 App 放弃的（`URLSession` 在没有数据时最多等 60 秒），也可能是网页放弃的（Core 发现设备休眠过，会结束进行中的请求），
+没有确定。两次中断后页面显示了什么，都没有看到。
+见[需求第 31、32 项](core-requests.zh-CN.md)。
+
+文件不是在系统的窗口里选的：测试 App 直接把它交给网页的文件输入框，因为那个窗口会显示手机主人的文件。
+
 ## 做法
 
 [`AppScheme.swift`](../PetalBook/AppScheme.swift) 提供 `petalbook://app/`：界面文件来自 App，`/api/…` 通过 `URLSession` 发往服务器。
@@ -72,9 +101,29 @@ node tools/packaged-web/server.mjs ../results --host
 启动 App 时加 `-PBPath "/probe/?run=all"`（或 `run=cut`，然后停止并重新启动服务器），或运行 `PackagedWebUITests`。结果写进 `results.jsonl`。
 `-PBDirect YES` 从网址加载同样的内容，`-PBTimeStart YES` 报告启动时间。这些只存在于 Debug 版本。
 
+上传需要一个 PetalBook 服务器和其中的测试账号。服务器只在 Mac 本机监听，前面的代理只响应一台设备：
+
+```sh
+tools/uploads/files.sh ../files
+node tools/uploads/server.mjs ../results ../files --listen <Mac 的地址> --only <设备的地址>
+TEST_RUNNER_PB_UPLOAD_PASSWORD=… xcodebuild test … -only-testing:PetalBookUITests/UploadUITests DEV_ORIGIN=http://<Mac 的地址>:5181
+```
+
+`results.mjs` 核对存下的内容，`memory.mjs` 读取 Instruments 的记录，用法都写在文件开头。
+**离开 App 的检查不要用 UI 测试**：在 UI 测试中 iOS 不会暂停 App，上传会一直继续。先把“自动锁定”设为“永不”，
+等 `results.jsonl` 中出现 `upload began` 再离开：
+
+```sh
+xcrun devicectl device process launch --device <id> --terminate-existing -- app.petalbook.ios \
+  -PBUpload large.bin -PBUploadAs away.bin -PBUploadRate 1500000 -PBUploadUser … -PBUploadPassword …
+xcrun devicectl device process launch --device <id> com.apple.Preferences   # 离开
+xcrun devicectl device process launch --device <id> app.petalbook.ios       # 回来
+```
+
 ## 没有覆盖的
 
-- 真正的 PetalBook 服务器：登录和编辑用的是 Core 的示例数据，其余用小测试服务器，都在局域网内用明文 `http`。
-  `https`、`Secure` cookie，以及服务器自己对请求来源的检查，都还没有测。
+- `https`、`Secure` cookie 和互联网：全部在局域网内用明文 `http`。对真正的 PetalBook 服务器只试了登录、新建页面和上传；
+  编辑用的是 Core 的示例数据。
+- 在系统窗口或照片图库中选择文件，以及上传在后台中断后页面显示什么。
 - iPad。
 - 表格中写明“未测”的部分。

@@ -62,6 +62,40 @@ The editor's own UI tests (a long page, selecting and replacing, rotation) pass 
 form on the iPhone with Core's branch `fix/ios-web-view-editor` (`eea2a22`). Without
 those fixes the page is squeezed as in [request 2](core-requests.md).
 
+## Uploads through Core's interface
+
+A picture, a video and a file over 100 MB, put into a page and sent by Core's own code
+to a real PetalBook server with accounts (its page limit raised from 10 to 200 MiB),
+over plain `http` on the phone's hotspot. iPhone 18 Pro Max, iOS 27.2.1; the interface
+from Core `170775e1`, the server with the Core it names, `ffe25cde`.
+
+| File | Result | Most memory, app | Most memory, web process |
+|---|---|---|---|
+| Picture, 5.5 MB | Stored with the same bytes, **not made smaller** ([request 30](core-requests.md)) | 60 MB | 361 MB |
+| Video, 23 MB | Stored with the same bytes | 93 MB | 346 MB |
+| File, 150 MB | Stored with the same bytes, in 3 s | 337 MB | 513 MB |
+
+Before each upload the app held 36 MB and the web process, which already held the
+file, about 210 MB. One upload of each.
+
+**Leaving the app** during the upload of the 150 MB file, slowed to 1.5 MB/s, by
+opening Settings:
+
+| Away for | What happened |
+|---|---|
+| 55 s | It went on for 18 s, stood still, and went on by itself on return. Stored with the same bytes |
+| 127 s | It went on for 18 s and stood still. Cut off at the return; nothing of it was stored |
+| About 2 min | It went on for 18 s and stood still. Cut off 117 s after leaving, before the return |
+
+In the last run the app reported no return, so iOS had most likely ended it; no record
+of that was found on the phone, and it is not proven. In the second either the app or the
+page may have given up: `URLSession` waits 60 s when nothing moves, and Core ends what
+is under way when it finds that the device slept. What the page said after either was
+not seen. See [requests 31 and 32](core-requests.md).
+
+The file is not chosen in the system's window: the test app hands it to the page's file
+input, as that window would show the files of the person whose phone it is.
+
 ## How it is made
 
 [`AppScheme.swift`](../PetalBook/AppScheme.swift) serves `petalbook://app/`: files from
@@ -88,10 +122,33 @@ it afterwards. Set `DEV_ORIGIN` to port 5180 of the Mac. Start the app with
 `results.jsonl`. `-PBDirect YES` loads the same from the address; `-PBTimeStart YES`
 reports the start. All of this is in Debug builds only.
 
+The uploads need a PetalBook server and a test account on it. Their server listens on
+the Mac only; the proxy in front of it answers one device:
+
+```sh
+tools/uploads/files.sh ../files
+node tools/uploads/server.mjs ../results ../files --listen <the Mac's address> --only <the device's>
+TEST_RUNNER_PB_UPLOAD_PASSWORD=… xcodebuild test … -only-testing:PetalBookUITests/UploadUITests DEV_ORIGIN=http://<the Mac's address>:5181
+```
+
+`results.mjs` compares what was stored, `memory.mjs` reads a trace of Instruments; both
+say how at their start. **Leave the app without a UI test**: under one iOS does not
+pause it, and the upload goes on for as long as it takes. Set Auto-Lock to Never, and
+wait for `upload began` in `results.jsonl` before leaving:
+
+```sh
+xcrun devicectl device process launch --device <id> --terminate-existing -- app.petalbook.ios \
+  -PBUpload large.bin -PBUploadAs away.bin -PBUploadRate 1500000 -PBUploadUser … -PBUploadPassword …
+xcrun devicectl device process launch --device <id> com.apple.Preferences   # leave
+xcrun devicectl device process launch --device <id> app.petalbook.ios       # come back
+```
+
 ## Not covered
 
-- A real PetalBook server: sign-in and editing ran against Core's sample data, the rest
-  against the small test server, over plain `http` on a local network. `https`,
-  `Secure` cookies and the server's own checks of where a request comes from are open.
+- `https`, `Secure` cookies and the internet: everything ran over plain `http` on a
+  local network. Against a real PetalBook server only signing in, making a page and
+  uploading were tried; editing ran against Core's sample data.
+- Choosing a file in the system's window or from the photo library, and what the page
+  says when an upload was cut off in the background.
 - iPad.
 - The rows above that say "not tested".
