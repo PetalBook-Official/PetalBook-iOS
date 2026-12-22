@@ -16,6 +16,8 @@
 	<string>$(INTERFACE_UPDATES)</string>
 	<key>PBInterfaceKey</key>
 	<string>$(INTERFACE_KEY)</string>
+	<key>PBInterfaceReserveKey</key>
+	<string>$(INTERFACE_RESERVE_KEY)</string>
 	<key>PBInterfaceLowestSerial</key>
 	<string>$(INTERFACE_LOWEST_SERIAL)</string>
 </dict>

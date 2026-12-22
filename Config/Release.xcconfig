@@ -1,9 +1,14 @@
-// Updates of the interface (docs/interface-updates.md): NO turns them off.
-INTERFACE_UPDATES = NO
-// The public key they are signed with, as 64 hex digits (base64 may hold two slashes, which begin a comment here).
-INTERFACE_KEY =
 #include "Base.xcconfig"
 INFOPLIST_FILE = Config/Info-Release.plist
+
+// Updates of the interface (docs/interface-updates.md). All of this stands below the include: so Local.xcconfig, which
+// may hold the test keys of one machine, cannot replace it.
+// NO turns them off.
+INTERFACE_UPDATES = NO
+// The public keys they are signed with, the one in use and the one in reserve, as 64 hex digits each (base64 may hold
+// two slashes, which begin a comment here).
+INTERFACE_KEY =
+INTERFACE_RESERVE_KEY =
 // Lists of interfaces with this `serial` or a lower one are refused. Raise it with every release of the app: to the
 // `serial` of the last list that was published.
 INTERFACE_LOWEST_SERIAL = 0
