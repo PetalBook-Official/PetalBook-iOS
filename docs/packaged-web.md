@@ -129,7 +129,7 @@ it afterwards. Set `DEV_ORIGIN` to port 5180 of the Mac. Start the app with
 reports the start. All of this is in Debug builds only.
 
 The uploads need a PetalBook server and a test account on it. Their server listens on
-the Mac only; the proxy in front of it answers one device. The line between them is
+the Mac only; the proxy in front of it answers one device. The line to that device is
 plain `http`, so the password and the session can be read on the network: use an account
 made for this alone, on a network you trust.
 

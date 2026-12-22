@@ -105,7 +105,7 @@ node tools/packaged-web/server.mjs ../results --host
 `-PBDirect YES` 从网址加载同样的内容，`-PBTimeStart YES` 报告启动时间。这些只存在于 Debug 版本。
 
 上传需要一个 PetalBook 服务器和其中的测试账号。服务器只在 Mac 本机监听，前面的代理只响应一台设备。
-它们之间是明文 `http`，网络上可以看到密码和会话：只用专门新建的账号，只在可信的网络中使用。
+代理与设备之间是明文 `http`，网络上可以看到密码和会话：只用专门新建的账号，只在可信的网络中使用。
 
 ```sh
 tools/uploads/files.sh ../files
