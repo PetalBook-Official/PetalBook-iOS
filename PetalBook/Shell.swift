@@ -68,7 +68,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
     private var colorLink: CADisplayLink?
-    private var colorFrames = 0
+    private var colorEnd: CFTimeInterval?
+    private var colorSettled: CFTimeInterval?
+    private(set) var colorReads = 0
+    var followsColor: Bool { colorLink != nil }
 
     init(page: WebPageModel, bridge: ShellBridge) {
         self.page = page
@@ -90,15 +93,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
                 MainActor.assumeIsolated { self?.followPageColor() }
             },
             page.webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.readPageColor() }
+                MainActor.assumeIsolated { _ = self?.readPageColor() }
+            },
+            // For colors that the web changes alone. Its palettes do not set `theme-color` yet: until they do, the strip
+            // follows them at the next load or change of the look.
+            page.webView.observe(\.themeColor) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.followPageColor() }
             },
         ]
-        // The web can change its colors alone (its palettes), or later than expected.
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readPageColor() }
-        }
-        timer.tolerance = 0.2
-        RunLoop.main.add(timer, forMode: .common)
         view.addSubview(page.webView)
         view.addSubview(tabBar)
         tabBar.delegate = self
@@ -123,25 +125,34 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     /// The page takes a new color some frames after the app does, and WebKit did not tell the observers of
-    /// `underPageBackgroundColor` (seen on iPadOS 27.2). So for a moment it is read in each frame.
+    /// `underPageBackgroundColor` (seen on iPadOS 27.2). So it is read in each frame until it has changed and stayed
+    /// for a third of a second, or for two seconds, and then no more.
     private func followPageColor() {
-        colorFrames = 90
+        colorEnd = nil
+        colorSettled = nil
         guard colorLink == nil else { return }
         colorLink = CADisplayLink(target: self, selector: #selector(colorFrame))
         colorLink?.add(to: .main, forMode: .common)
     }
 
-    @objc private func colorFrame() {
-        readPageColor()
-        colorFrames -= 1
-        guard colorFrames <= 0 else { return }
-        colorLink?.invalidate()
+    @objc private func colorFrame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let end = colorEnd ?? now + 2
+        colorEnd = end
+        // While it loads, the first color may be another than the page's.
+        if readPageColor(), !page.webView.isLoading { colorSettled = now + 0.35 }
+        guard now >= min(end, colorSettled ?? end) else { return }
+        link.invalidate()
         colorLink = nil
     }
 
-    private func readPageColor() {
+    /// Whether it was a new one.
+    private func readPageColor() -> Bool {
+        colorReads += 1
         let color = page.webView.underPageBackgroundColor
-        if view.backgroundColor != color { view.backgroundColor = color }
+        guard view.backgroundColor != color else { return false }
+        view.backgroundColor = color
+        return true
     }
 
     override func viewIsAppearing(_ animated: Bool) {
