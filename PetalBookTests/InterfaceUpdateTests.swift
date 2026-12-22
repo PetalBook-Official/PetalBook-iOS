@@ -6,7 +6,7 @@ import Testing
 /// The rules of Core's `docs/design/apps.md` §10, against a server in the test and a key made for it.
 @MainActor final class InterfaceUpdateTests {
     private let base = URL.temporaryDirectory.appending(path: "ui \(UUID().uuidString)")
-    private let key = Curve25519.Signing.PrivateKey()
+    private let key = Curve25519.Signing.PrivateKey(), reserve = Curve25519.Signing.PrivateKey()
     private let server: TestServer
     private var interfaces: Interfaces!
 
@@ -22,16 +22,22 @@ import Testing
     // MARK: Aids
 
     /// As at a start of the app.
-    private func start(app: String = "1.3.0", build: String = "1", own: String? = nil, key other: Curve25519.Signing.PrivateKey? = nil, disk: Disk = Disk()) -> Interfaces {
-        Interfaces(app: Version(app)!, build: build, own: Version(own ?? app)!, packaged: Self.packaged, folder: base, key: (other ?? key).publicKey, disk: disk)
+    private func start(app: String = "1.3.0", build: String = "1", own: String? = nil, keys other: InterfaceKeys? = nil, disk: Disk = Disk()) -> Interfaces {
+        Interfaces(app: Version(app)!, build: build, own: Version(own ?? app)!, packaged: Self.packaged, folder: base, keys: other ?? keys, disk: disk)
+    }
+
+    private var keys: InterfaceKeys { keys(key, reserve) }
+
+    private func keys(_ first: Curve25519.Signing.PrivateKey, _ second: Curve25519.Signing.PrivateKey) -> InterfaceKeys {
+        InterfaceKeys(first: first.publicKey, reserve: second.publicKey)
     }
 
     private func startWithoutUpdates() -> Interfaces {
-        Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: base, key: nil)
+        Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: base, keys: nil)
     }
 
-    private func check(_ disk: Disk = Disk(), key other: Curve25519.Signing.PrivateKey? = nil, lowest: Int = 0) async throws -> Version? {
-        try await InterfaceUpdates(source: UpdateSource(server: server.url, key: (other ?? key).publicKey, lowest: lowest), interfaces: interfaces, disk: disk).check()
+    private func check(_ disk: Disk = Disk(), keys other: InterfaceKeys? = nil, lowest: Int = 0) async throws -> Version? {
+        try await InterfaceUpdates(source: UpdateSource(server: server.url, keys: other ?? keys, lowest: lowest), interfaces: interfaces, disk: disk).check()
     }
 
     private func leave(_ interfaces: Interfaces, isServerSilent: Bool = false) async {
@@ -80,9 +86,15 @@ import Testing
             return entry
         }
         let list = try JSONSerialization.data(withJSONObject: ["platform": platform, "serial": serial, "interfaces": interfaces])
-        server.set("/app/ui/ios.json", .data(list))
-        server.set("/app/ui/ios.json.sig", .data(try (other ?? key).signature(for: list)))
+        put(try signed(list, by: other))
     }
+
+    /// The signature's line, and what it signs.
+    private func signed(_ list: Data, by other: Curve25519.Signing.PrivateKey? = nil) throws -> Data {
+        Data((try (other ?? key).signature(for: list).base64EncodedString() + "\n").utf8) + list
+    }
+
+    private func put(_ file: Data) { server.set("/app/ui/ios.list", .data(file)) }
 
     private func text(of interfaces: Interfaces) -> String? { try? String(contentsOf: interfaces.files.appending(path: "index.html"), encoding: .utf8) }
 
@@ -130,7 +142,7 @@ import Testing
         defer { HTTPCookieStorage.shared.deleteCookie(cookie) }
         try offer()
         _ = try await check()
-        #expect(server.asked == ["/app/ui/ios.json", "/app/ui/ios.json.sig", "/app/ui/ios/1.3.1.zip"])
+        #expect(server.asked == ["/app/ui/ios.list", "/app/ui/ios/1.3.1.zip"])
         for head in server.heads { #expect(head.contains("PetalBook-Client: ios/1.3.0 (bridge 1)\r\n") && !head.lowercased().contains("cookie:")) }
     }
 
@@ -187,11 +199,11 @@ import Testing
         interfaces = start()
         interfaces.ready()
         let real = Curve25519.Signing.PrivateKey()
-        interfaces = start(key: real)
+        interfaces = start(keys: keys(real, reserve))
         #expect(interfaces.files == Self.packaged)
         #expect(onDisk == ["state.json"])
         try offer([Offer(version: "1.3.1")], serial: 42, signedBy: real)
-        #expect(try await check(key: real) == Version("1.3.1"))
+        #expect(try await check(keys: keys(real, reserve)) == Version("1.3.1"))
     }
 
     /// The interface in the package has a version of its own, which may be ahead of the app's.
@@ -288,7 +300,7 @@ import Testing
     /// An interface that never says `app.ready` gets its correction too.
     @Test func withoutAWordItAsksAfter25SecondsInFront() async throws {
         try offer([])
-        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, key: key.publicKey), interfaces: interfaces)
+        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, keys: keys), interfaces: interfaces)
         var asked = 0, seen = 0
         await updates.begin(tick: .milliseconds(1)) {
             asked += 1
@@ -298,12 +310,12 @@ import Testing
             return true
         }
         #expect(seen == 25 && updates.hasBegun)
-        try await until("asked") { server.asked.contains("/app/ui/ios.json") }
+        try await until("asked") { server.asked.contains("/app/ui/ios.list") }
     }
 
     @Test func withTheWordItAsksAtOnce() async throws {
         try offer([])
-        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, key: key.publicKey), interfaces: interfaces)
+        let updates = InterfaceUpdates(source: UpdateSource(server: server.url, keys: keys), interfaces: interfaces)
         var seen = 0
         await updates.begin(tick: .milliseconds(1)) {
             seen += 1
@@ -559,11 +571,40 @@ import Testing
     @Test func aListChangedAfterSigningIsRefused() async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")])
-        server.set("/app/ui/ios.json", .data(Data(#"{"platform":"ios","serial":9,"interfaces":[]}"#.utf8)))
+        let list = Data(#"{"platform":"ios","serial":9,"interfaces":[]}"#.utf8)
+        var file = try signed(list)
+        file.append(10)
+        put(file)
         await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
-        server.set("/app/ui/ios.json.sig", .data(Data()))
+        put(try signed(list).prefix(89) + Data(#"{"platform":"ios","serial":8,"interfaces":[]}"#.utf8))
         await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
         expectUnchanged()
+    }
+
+    /// The first line is the Base64 of the 64 bytes and nothing else, then one line feed. What follows is signed as it is.
+    @Test func aFirstLineThatIsNotTheSignatureIsRefused() async throws {
+        try await use("1.3.1")
+        let list = Data((#"{"platform":"ios","serial":9,"interfaces":[]}"# + "\n").utf8)
+        let signature = try key.signature(for: list), line = signature.base64EncodedString()
+        // The same 64 bytes, written with a last character that has bits that count for nothing.
+        let other = line.dropLast(3) + String(UnicodeScalar(line.dropLast(2).utf8.last! + 1)) + "=="
+        let lines: [String] = ["", line, line + "\r\n", line + " \n", " " + line + "\n", line + "\n\n", String(line.dropLast(2)) + "\n",
+                               String(line.dropLast()) + "\n", signature.dropLast().base64EncodedString() + "\n",
+                               (signature + Data([0])).base64EncodedString() + "\n", other + "\n", "x\n"]
+        for first in lines {
+            put(Data(first.utf8) + list)
+            await #expect(throws: InterfaceUpdates.Refusal.signature, "\(first.debugDescription)") { try await check() }
+        }
+        for file in [Data(), list, Data(line.utf8), signature + list] {
+            put(file)
+            await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
+        }
+        expectUnchanged()
+        #expect(interfaces.state.serial == 1)
+        // As it should be, with the line feed at the end signed too.
+        put(Data((line + "\n").utf8) + list)
+        #expect(try await check() == nil)
+        #expect(interfaces.state.serial == 9)
     }
 
     @Test func aLowerSerialIsRefused() async throws {
@@ -640,7 +681,7 @@ import Testing
         let before = fetched
         await #expect(throws: InterfaceUpdates.Refusal.size) { try await check(disk) }
         #expect(fetched == before)
-        server.set("/app/ui/ios.json", .data(Data(count: 5_000_000)))
+        put(Data(count: 5_000_000))
         await #expect(throws: InterfaceUpdates.Refusal.size) { try await check(disk) }
         #expect(bytes() < 1_005_000)
         expectUnchanged()
@@ -718,9 +759,9 @@ import Testing
         #expect(try await check() == Version("1.3.2"))
     }
 
-    /// The disk is full at any moment: after so many writes that go well. They are: list, signature, `serial`, archive,
+    /// The disk is full at any moment: after so many writes that go well. They are: the list, `serial`, the archive,
     /// two files with one `sync` each, and `next`.
-    @Test(arguments: 0...9) func aFullDiskLeavesThePresentOne(_ writes: Int) async throws {
+    @Test(arguments: 0...8) func aFullDiskLeavesThePresentOne(_ writes: Int) async throws {
         try await use("1.3.1")
         let left = Counter(writes)
         let disk = Disk(write: { try left.take(); try $0.write(contentsOf: $1) }, sync: { try left.take(); try $0.synchronize() },
@@ -732,9 +773,9 @@ import Testing
         do {
             // Enough for everything: then the update is there.
             #expect(try await check(disk) == Version("1.3.2"))
-            #expect(writes >= 9)
+            #expect(writes >= 8)
         } catch {
-            #expect(writes < 9)
+            #expect(writes < 8)
             #expect((error as? POSIXError)?.code == .ENOSPC)
             #expect(onDisk == ["state.json", "1.3.1"], "at once, not only at the next start")
             #expect(interfaces.state.failed == [], "no fault of the interface")
@@ -746,7 +787,7 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PB_SMALL_DISK"] != nil)) func aDiskThatIsReallyFull() async throws {
         let disk = URL(filePath: ProcessInfo.processInfo.environment["PB_SMALL_DISK"]!).appending(path: "ui")
         defer { try? FileManager.default.removeItem(at: disk) }
-        func start() -> Interfaces { Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: disk, key: key.publicKey) }
+        func start() -> Interfaces { Interfaces(app: Version("1.3.0")!, build: "1", own: Version("1.3.0")!, packaged: Self.packaged, folder: disk, keys: keys) }
         interfaces = start()
         try offer()
         _ = try await check()
@@ -769,18 +810,252 @@ import Testing
         }
     }
 
+    // MARK: What Core's tool makes
+
+    /// `TEST_RUNNER_PB_TOOL_OUTPUT=<a folder> xcodebuild test …`: in `public/` what Core's tool made, `ios.list` and
+    /// `ios/*.zip`, and a file `keys` with the two public keys, one on each line.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PB_TOOL_OUTPUT"] != nil)) func whatCoresToolMakesIsTaken() async throws {
+        let folder = URL(filePath: ProcessInfo.processInfo.environment["PB_TOOL_OUTPUT"]!)
+        let lines = try String(contentsOf: folder.appending(path: "keys"), encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
+        try #require(lines.count == 2)
+        let source = try #require(UpdateSource(setting: "YES", key: lines[0], reserve: lines[1], lowest: "0", server: server.url))
+        let file = try Data(contentsOf: folder.appending(path: "public/ios.list"))
+        let list = try JSONDecoder().decode(InterfaceList.self, from: file.dropFirst(89))
+        // As the newest app that anything in it is for.
+        let newest = try #require(list.interfaces.filter { $0.engine ?? 0 <= 0 }.max { Version($0.app.from)! < Version($1.app.from)! })
+        let app = try #require(Version(newest.app.from)), chosen = try #require(list.choose(for: app))
+        let archive = try Data(contentsOf: folder.appending(path: "public/" + chosen.offer.url.dropFirst("/app/ui/".count)))
+
+        /// A start on an empty disk, with these two on the server.
+        func check(_ file: Data, _ archive: Data) async throws -> Version? {
+            try? FileManager.default.removeItem(at: base)
+            put(file)
+            server.set(chosen.offer.url, .data(archive))
+            interfaces = start(app: app.text, own: "0", keys: source.keys)
+            return try await InterfaceUpdates(source: source, interfaces: interfaces).check()
+        }
+        /// With one byte changed, at the start, inside and at the end.
+        func changed(_ data: Data, at places: [Int]) -> [Data] {
+            (places + [data.count / 4, data.count / 2, data.count - 1]).map { place in
+                var other = data
+                other[place] ^= 1
+                return other
+            }
+        }
+        #expect(try await check(file, archive) == chosen.version)
+        interfaces = start(app: app.text, own: "0", keys: source.keys)
+        #expect(interfaces.running == chosen.version)
+        #expect(try String(contentsOf: interfaces.files.appending(path: "version.txt"), encoding: .utf8) == chosen.version.text + "\n")
+        #expect(FileManager.default.fileExists(atPath: interfaces.files.appending(path: "navEntries.json").path(percentEncoded: false)))
+        // In the signature, its line feed and the list.
+        for other in changed(file, at: [0, 40, 87, 88, 89]) {
+            await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check(other, archive) }
+        }
+        for other in changed(archive, at: [0, 30]) {
+            await #expect(throws: InterfaceUpdates.Refusal.hash) { try await check(file, other) }
+            #expect(interfaces.state.next == nil && onDisk == ["state.json"])
+        }
+    }
+
     // MARK: The settings of the build
 
-    @Test func updatesAreOnOnlyWithTheSettingAndAKey() {
-        let key = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
-        func on(_ setting: String?, _ key: String?, _ lowest: String? = "0") -> Bool { UpdateSource(setting: setting, key: key, lowest: lowest, server: server.url) != nil }
-        #expect(on("YES", key))
-        #expect(!on("NO", key) && !on(nil, key) && !on("", key))
-        #expect(!on("YES", "") && !on("YES", nil) && !on("YES", "00") && !on("YES", String(repeating: "x", count: 64)))
-        #expect(!on("YES", key, nil) && !on("YES", key, "") && !on("YES", key, "-1") && !on("YES", key, "x"))
-        #expect(UpdateSource(setting: "YES", key: key, lowest: "42", server: server.url)?.lowest == 42)
-        #expect(UpdateSource(setting: "YES", key: key, lowest: "0", server: server.url)?.key.rawRepresentation == self.key.publicKey.rawRepresentation)
+    @Test func updatesAreOnOnlyWithTheSettingAndBothKeys() {
+        func hex(_ key: Curve25519.Signing.PrivateKey) -> String { key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined() }
+        let first = hex(key), second = hex(reserve)
+        func on(_ setting: String?, _ key: String?, _ other: String?, _ lowest: String? = "0") -> UpdateSource? {
+            UpdateSource(setting: setting, key: key, reserve: other, lowest: lowest, server: server.url)
+        }
+        #expect(on("YES", first, second) != nil)
+        #expect(on("NO", first, second) == nil && on(nil, first, second) == nil && on("", first, second) == nil)
+        for wrong in ["", nil, "00", String(repeating: "x", count: 64)] {
+            #expect(on("YES", wrong, second) == nil && on("YES", first, wrong) == nil)
+        }
+        #expect(on("YES", first, first) == nil && on("YES", first, first.uppercased()) == nil, "no reserve")
+        for wrong in [nil, "", "-1", "x"] { #expect(on("YES", first, second, wrong) == nil) }
+        #expect(on("YES", first, second, "42")?.lowest == 42)
+        #expect(on("YES", first, second)?.keys.first.rawRepresentation == key.publicKey.rawRepresentation)
+        #expect(on("YES", first, second)?.keys.reserve.rawRepresentation == reserve.publicKey.rawRepresentation)
         #expect(UpdateSource.current == nil, "no key in the repository")
+    }
+
+    // MARK: The reserve key
+
+    @Test func aListOfTheReserveKeyIsTaken() async throws {
+        try offer(signedBy: reserve)
+        #expect(try await check() == Version("1.3.1"))
+        #expect(text(of: start()) == "1.3.1")
+    }
+
+    /// The one in use, one that did not start, and one that waits for its first start.
+    private func useSome() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")], serial: 2)
+        _ = try await check()
+        interfaces = start()
+        await leave(interfaces)
+        try offer([Offer(version: "1.3.3")], serial: 900)
+        _ = try await check()
+    }
+
+    @Test func theReserveKeyTakesOverAndNothingChangesUnderTheOpenPage() async throws {
+        try await useSome()
+        let before = fetched
+        try offer([Offer(version: "1.3.4")], serial: 3, signedBy: reserve)
+        #expect(try await check() == nil)
+        #expect(fetched == before)
+        #expect(onDisk == ["state.json", "1.3.1"], "the one that is running")
+        #expect(text(of: interfaces) == "1.3.1")
+        let state = interfaces.state
+        #expect(state.serial == 3 && state.good == nil && state.next == nil && !state.isOpen && state.tries == 0 && state.failed == [])
+        // Nothing more in this start.
+        let asked = server.asked.count
+        #expect(try await check() == nil)
+        #expect(server.asked.count == asked)
+        interfaces.ready()
+        #expect(interfaces.state == state)
+
+        interfaces = start()
+        #expect(interfaces.files == Self.packaged)
+        #expect(onDisk == ["state.json"])
+        #expect(try await check() == Version("1.3.4"))
+        #expect(text(of: start()) == "1.3.4")
+    }
+
+    @Test func theFirstKeyIsRefusedForGood() async throws {
+        try await use("1.3.1")
+        try offer([], serial: 2, signedBy: reserve)
+        _ = try await check()
+        func expectRefused(_ interfaces: Interfaces) async throws {
+            self.interfaces = interfaces
+            try offer([Offer(version: "9")], serial: 1_000_000)
+            await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
+            #expect(interfaces.state.serial == 2 && interfaces.state.next == nil)
+        }
+        try await expectRefused(start())
+        _ = startWithoutUpdates()
+        try await expectRefused(start())
+        try await expectRefused(start(app: "1.3.0", build: "2"))
+        // The reserve counts on, and its own `serial` does not go back.
+        try offer([], serial: 1, signedBy: reserve)
+        await #expect(throws: InterfaceUpdates.Refusal.serial) { try await check() }
+    }
+
+    /// Who has the first key may have signed the largest numbers there are.
+    @Test(arguments: [true, false]) func hugeNumbersOfTheFirstKeyDoNotStandInTheWayOfTheReserve(_ isStarted: Bool) async throws {
+        let huge = "999999999.999999999"
+        try offer([Offer(version: huge)], serial: Int.max)
+        #expect(try await check() == Version(huge))
+        if isStarted {
+            interfaces = start()
+            interfaces.ready()
+        }
+        try offer([Offer(version: "20261223.103000")], serial: 42, signedBy: reserve)
+        #expect(try await check() == nil)
+        #expect(interfaces.state.serial == 42)
+        interfaces = start()
+        #expect(interfaces.files == Self.packaged)
+        #expect(try await check() == Version("20261223.103000"))
+        interfaces = start()
+        #expect(text(of: interfaces) == "20261223.103000")
+    }
+
+    @Test func theLowestSerialHoldsForBothKeys() async throws {
+        try await use("1.3.1")
+        try offer([], serial: 42, signedBy: reserve)
+        await #expect(throws: InterfaceUpdates.Refusal.serial) { try await check(lowest: 42) }
+        #expect(interfaces.state.serial == 1 && interfaces.state.good == "1.3.1")
+        try offer([], serial: 43, signedBy: reserve)
+        _ = try await check(lowest: 42)
+        #expect(interfaces.state.serial == 43)
+    }
+
+    /// The trial goes on: the word keeps nothing, and without it the app's own comes back, not the one before.
+    @Test(arguments: ["word", "nothing", "silent server"]) func aTrialDuringTheChangeWritesNothingBack(_ end: String) async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")], serial: 2)
+        _ = try await check()
+        interfaces = start()
+        // Counted, then the list of the reserve key comes.
+        var seen = 0, isChanged = false, back: URL?
+        let watching = Task { [interfaces = interfaces!] in
+            await interfaces.watch(tick: .milliseconds(1), isActive: {
+                if seen == 6 { return isChanged }
+                seen += 1
+                return true
+            }, isServerSilent: { isChanged && end == "silent server" }) { back = $0 }
+        }
+        try await until("counted") { interfaces.state.tries == 1 }
+        try offer([], serial: 3, signedBy: reserve)
+        #expect(try await check() == nil)
+        #expect(onDisk == ["state.json", "1.3.2"], "the one that is on trial")
+        let state = interfaces.state
+        #expect(state.good == nil && state.next == nil && state.tries == 0)
+        if end == "word" { interfaces.ready() }
+        isChanged = true
+        await watching.value
+        #expect(interfaces.state == state)
+        #expect(back == (end == "word" ? nil : Self.packaged))
+        #expect(interfaces.files == (end == "word" ? base.appending(path: "1.3.2") : Self.packaged))
+        #expect(start().files == Self.packaged)
+        #expect(onDisk == ["state.json"])
+    }
+
+    @Test func aStartThatHasNotCountedYetDoesNotCountAfterTheChange() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")], serial: 2)
+        _ = try await check()
+        interfaces = start()
+        try offer([], serial: 3, signedBy: reserve)
+        _ = try await check()
+        await close(afterSeen: 6)
+        #expect(interfaces.state.tries == 0)
+    }
+
+    @Test func aFullDiskAtTheChangeLeavesTheOldStateWhole() async throws {
+        try await useSome()
+        let file = base.appending(path: "state.json")
+        let full = Switch()
+        let disk = Disk(save: { data, file in
+            if full.isOn { throw POSIXError(.ENOSPC) }
+            try data.write(to: file, options: .atomic)
+        })
+        interfaces = start(disk: disk)
+        let state = interfaces.state, before = try Data(contentsOf: file), there = onDisk
+        full.isOn = true
+        try offer([Offer(version: "1.3.4")], serial: 3, signedBy: reserve)
+        await #expect(throws: POSIXError.self) { try await check(disk) }
+        #expect(try Data(contentsOf: file) == before)
+        #expect(onDisk == there && interfaces.state == state)
+        // The first key still counts.
+        full.isOn = false
+        try offer([Offer(version: "1.3.5")], serial: 901)
+        #expect(try await check(disk) == Version("1.3.5"))
+    }
+
+    /// Its keys: the reserve, and a new one.
+    @Test func aLaterAppWithTheReserveAsItsFirstKeyKeepsWhatItKnows() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")], serial: 2, signedBy: reserve)
+        _ = try await check()
+        interfaces = start()
+        _ = try await check()
+        interfaces = start()
+        interfaces.ready()
+        let new = Curve25519.Signing.PrivateKey(), later = keys(reserve, new)
+        interfaces = start(keys: later)
+        #expect(text(of: interfaces) == "1.3.2" && interfaces.state.serial == 2)
+        interfaces = start(build: "2", keys: later)
+        #expect(interfaces.state.serial == 2)
+        try offer([Offer(version: "1.3.3")], serial: 1000)
+        await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check(keys: later) }
+        // And the new one takes over in the same way.
+        try offer([Offer(version: "1.3.3")], serial: 1, signedBy: new)
+        #expect(try await check(keys: later) == nil)
+        interfaces = start(keys: later)
+        try offer([Offer(version: "1.3.3")], serial: 2)
+        await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check(keys: later) }
+        try offer([Offer(version: "1.3.3")], serial: 1, signedBy: new)
+        #expect(try await check(keys: later) == Version("1.3.3"))
     }
 
     @Test func versions() {

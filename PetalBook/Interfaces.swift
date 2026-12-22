@@ -34,7 +34,7 @@ struct Disk: Sendable {
 /// It is chosen once at the start and changes under the page only when a new one does not start.
 @MainActor final class Interfaces {
     struct State: Codable, Equatable {
-        /// The key that vouched for everything below.
+        /// The key that vouched for everything below: the first or the reserve. Empty while no list was accepted.
         var key: String
         /// The version and build of the app that fetched the interfaces.
         var app: String
@@ -66,6 +66,9 @@ struct Disk: Sendable {
     /// Nil for the app's own.
     private(set) var running: Version?
     private(set) var isOnTrial = false
+    /// The reserve key took over in this start. Until the next one nothing more is fetched, and nothing of what was
+    /// running is written down again.
+    private(set) var hasChangedKeys = false
     private static let mostTries = 3
 
     static func current(_ source: UpdateSource?) -> Interfaces {
@@ -73,7 +76,7 @@ struct Disk: Sendable {
         return Interfaces(app: (info["CFBundleShortVersionString"] as? String).flatMap(Version.init) ?? Version("0")!,
                           build: info["CFBundleVersion"] as? String ?? "",
                           own: own ?? Version("0")!, packaged: package,
-                          folder: URL.applicationSupportDirectory.appending(path: "Interfaces"), key: own == nil ? nil : source?.key)
+                          folder: URL.applicationSupportDirectory.appending(path: "Interfaces"), keys: own == nil ? nil : source?.keys)
     }
 
     private static let package = Bundle.main.bundleURL.appending(path: "vendor-web")
@@ -82,16 +85,16 @@ struct Disk: Sendable {
         (try? String(contentsOf: package.appending(path: "version.txt"), encoding: .utf8)).flatMap { Version($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// Without a key updates are off.
-    init(app: Version, build: String, own: Version, packaged: URL, folder: URL, key: Curve25519.Signing.PublicKey?, disk: Disk = Disk()) {
+    /// Without keys updates are off.
+    init(app: Version, build: String, own: Version, packaged: URL, folder: URL, keys: InterfaceKeys?, disk: Disk = Disk()) {
         self.app = app
         self.own = own
         self.packaged = packaged
         self.disk = disk
-        let new = State(key: key?.rawRepresentation.base64EncodedString() ?? "", app: "\(app.text) (\(build))")
+        let new = State(key: "", app: "\(app.text) (\(build))")
         state = new
         // The state stays: `serial` and `failed` count again when updates are turned on again.
-        guard key != nil else {
+        guard let keys else {
             Self.clear(folder, but: [])
             return
         }
@@ -104,8 +107,8 @@ struct Disk: Sendable {
             return
         }
         self.folder = folder
-        // What another key vouched for is nothing to this one.
-        if let saved, saved.key == new.key { state = saved }
+        // What another key than these two vouched for is nothing to them.
+        if let saved, [keys.first, keys.reserve].map(Self.name).contains(saved.key) { state = saved }
         // A new app has a newer interface of its own, and the ones fetched were for the app before.
         if state.app != new.app { (state.app, state.good, state.next, state.isOpen, state.tries) = (new.app, nil, nil, false, 0) }
         if state.tries >= Self.mostTries, let next = state.next { (state.failed, state.next, state.isOpen, state.tries) = (state.failed + [next], nil, false, 0) }
@@ -141,12 +144,29 @@ struct Disk: Sendable {
         }
     }
 
-    /// Remembers its `serial`. What waits for its first good start and is no longer on offer goes at once: so a bad
-    /// version is withdrawn.
-    func accept(_ list: InterfaceList) throws {
+    private static func name(_ key: Curve25519.Signing.PublicKey) -> String { key.rawRepresentation.base64EncodedString() }
+
+    func isVouched(by key: Curve25519.Signing.PublicKey) -> Bool { state.key == Self.name(key) }
+
+    /// The keys a list may be signed with: once one of the reserve was accepted, never the first again.
+    func trusted(_ keys: InterfaceKeys) -> [Curve25519.Signing.PublicKey] {
+        isVouched(by: keys.reserve) ? [keys.reserve] : [keys.first, keys.reserve]
+    }
+
+    /// Remembers its `serial` and its key. What waits for its first good start and is no longer on offer goes at once:
+    /// so a bad version is withdrawn.
+    func accept(_ list: InterfaceList, by key: Curve25519.Signing.PublicKey) throws {
+        // The reserve takes over: whoever had the first key may have signed anything, also the largest numbers.
+        if !state.key.isEmpty, !isVouched(by: key) {
+            try change { $0 = State(key: Self.name(key), app: $0.app, serial: list.serial) }
+            hasChangedKeys = true
+            // What is under the open page stays until the next start.
+            if let folder { Self.clear(folder, but: [running?.text]) }
+            return
+        }
         let gone = isOnTrial ? nil : state.next.flatMap(Version.init).flatMap { list.offers($0, for: app) ? nil : $0 }
         try change {
-            $0.serial = list.serial
+            ($0.key, $0.serial) = (Self.name(key), list.serial)
             if gone != nil { ($0.next, $0.isOpen, $0.tries) = (nil, false, 0) }
         }
         if let gone, let folder { try? FileManager.default.removeItem(at: folder.appending(path: gone.text)) }
@@ -178,6 +198,7 @@ struct Disk: Sendable {
     func ready() {
         guard isOnTrial else { return }
         isOnTrial = false
+        guard !hasChangedKeys else { return }
         settle { ($0.good, $0.next, $0.isOpen, $0.tries) = (running?.text, nil, false, 0) }
     }
 
@@ -192,7 +213,7 @@ struct Disk: Sendable {
             guard !Task.isCancelled else { return }
             guard isActive(), isOnTrial else { continue }
             seen += 1
-            if seen >= 5, !isCounted, !isServerSilent() {
+            if seen >= 5, !isCounted, !hasChangedKeys, !isServerSilent() {
                 isCounted = true
                 settle { $0.tries += 1 }
             }
@@ -200,7 +221,8 @@ struct Disk: Sendable {
         guard isOnTrial else { return }
         isOnTrial = false
         running = usable(state.good)
-        if !isServerSilent() {
+        // After the change of keys there is no good one, and nothing to note.
+        if hasChangedKeys {} else if !isServerSilent() {
             settle { ($0.failed, $0.next, $0.isOpen, $0.tries) = ($0.failed + [$0.next].compactMap(\.self), nil, false, 0) }
         } else if isCounted { settle { $0.tries -= 1 } }
         goBack(files)

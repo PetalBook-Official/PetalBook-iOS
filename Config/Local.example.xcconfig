@@ -4,3 +4,7 @@ DEVELOPMENT_TEAM = YOURTEAMID
 // PRODUCT_BUNDLE_IDENTIFIER = org.example.petalbook
 // On a real device: the address of the Mac that serves the sample data.
 // DEV_ORIGIN = http:/$()/192.0.2.10:5173
+// Debug builds only: the public keys of the test server started with --keys, for starts from the Home Screen.
+// Release.xcconfig has its own.
+// INTERFACE_KEY = <64 hex digits>
+// INTERFACE_RESERVE_KEY = <64 hex digits>

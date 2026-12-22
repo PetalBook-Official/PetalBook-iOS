@@ -2,35 +2,47 @@ import CryptoKit
 import Foundation
 import os
 
-/// Where updates of the interface come from, and the key they are signed with. Nil: the app does without them.
+/// The two keys that may sign a list. Once a list of the reserve was accepted, the first one is refused for good.
+struct InterfaceKeys: Sendable {
+    let first: Curve25519.Signing.PublicKey, reserve: Curve25519.Signing.PublicKey
+}
+
+/// Where updates of the interface come from, and the keys they are signed with. Nil: the app does without them.
 struct UpdateSource: Sendable {
     let server: URL
-    let key: Curve25519.Signing.PublicKey
+    let keys: InterfaceKeys
     /// The list's `serial` has to be above this: older lists are from before this app.
     let lowest: Int
 
-    init(server: URL, key: Curve25519.Signing.PublicKey, lowest: Int = 0) {
+    init(server: URL, keys: InterfaceKeys, lowest: Int = 0) {
         self.server = server
-        self.key = key
+        self.keys = keys
         self.lowest = lowest
     }
 
-    /// From the settings of the build: `INTERFACE_UPDATES`, `INTERFACE_KEY` and `INTERFACE_LOWEST_SERIAL` in `Config/`.
-    init?(setting: String?, key: String?, lowest: String?, server: URL) {
-        guard setting == "YES", let digits = key?.utf8, digits.count == 64, let lowest = lowest.flatMap({ Int($0) }), lowest >= 0 else { return nil }
-        let bytes = stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(decoding: digits.dropFirst($0).prefix(2), as: UTF8.self), radix: 16) }
-        guard bytes.count == 32, let key = try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) else { return nil }
-        self.init(server: server, key: key, lowest: lowest)
+    /// From the settings of the build: `INTERFACE_UPDATES`, `INTERFACE_KEY`, `INTERFACE_RESERVE_KEY` and
+    /// `INTERFACE_LOWEST_SERIAL` in `Config/`.
+    init?(setting: String?, key: String?, reserve: String?, lowest: String?, server: URL) {
+        func read(_ text: String?) -> Curve25519.Signing.PublicKey? {
+            guard let digits = text?.utf8, digits.count == 64 else { return nil }
+            let bytes = stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(decoding: digits.dropFirst($0).prefix(2), as: UTF8.self), radix: 16) }
+            return bytes.count == 32 ? try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) : nil
+        }
+        guard setting == "YES", let first = read(key), let second = read(reserve), first.rawRepresentation != second.rawRepresentation,
+              let lowest = lowest.flatMap({ Int($0) }), lowest >= 0 else { return nil }
+        self.init(server: server, keys: InterfaceKeys(first: first, reserve: second), lowest: lowest)
     }
 
     static var current: UpdateSource? {
         let info = Bundle.main.infoDictionary ?? [:]
-        var key = info["PBInterfaceKey"] as? String
+        var key = info["PBInterfaceKey"] as? String, reserve = info["PBInterfaceReserveKey"] as? String
         #if DEBUG
-        // The key of the test server, which makes a new one at every start.
-        if let test = UserDefaults.standard.string(forKey: "PBInterfaceKey") { key = test }
+        // The keys of the test server, which makes new ones at every start unless it is told to keep them.
+        key = UserDefaults.standard.string(forKey: "PBInterfaceKey") ?? key
+        reserve = UserDefaults.standard.string(forKey: "PBInterfaceReserveKey") ?? reserve
         #endif
-        return UpdateSource(setting: info["PBInterfaceUpdates"] as? String, key: key, lowest: info["PBInterfaceLowestSerial"] as? String, server: Origin.current.url)
+        return UpdateSource(setting: info["PBInterfaceUpdates"] as? String, key: key, reserve: reserve,
+                            lowest: info["PBInterfaceLowestSerial"] as? String, server: Origin.current.url)
     }
 }
 
@@ -109,7 +121,7 @@ struct InterfaceList: Decodable {
 
     /// The version that is there for the next start, if there is a new one.
     func check() async throws -> Version? {
-        guard let folder = interfaces.folder else { return nil }
+        guard let folder = interfaces.folder, !interfaces.hasChangedKeys else { return nil }
         let work = folder.appending(path: "work-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -117,9 +129,9 @@ struct InterfaceList: Decodable {
         values.isExcludedFromBackup = true
         try? kept.setResourceValues(values)
 
-        let list = try await list(in: work)
-        try interfaces.accept(list)
-        guard let (version, offer) = list.choose(for: interfaces.app), version > interfaces.newest,
+        let (list, key) = try await list(in: work)
+        try interfaces.accept(list, by: key)
+        guard !interfaces.hasChangedKeys, let (version, offer) = list.choose(for: interfaces.app), version > interfaces.newest,
               !interfaces.state.failed.contains(where: { Version($0) == version }) else { return nil }
 
         let archive = work.appending(path: "archive"), files = work.appending(path: "files")
@@ -144,18 +156,20 @@ struct InterfaceList: Decodable {
         return version
     }
 
-    private func list(in work: URL) async throws -> InterfaceList {
-        let file = work.appending(path: "list"), signature = work.appending(path: "signature")
-        let address = source.server.appending(path: "/app/ui/ios.json")
-        _ = try await fetch(address, to: file, atMost: Self.most.list)
-        _ = try await fetch(address.appendingPathExtension("sig"), to: signature, atMost: Self.most.list)
-        let data = try Data(contentsOf: file)
-        // Before anything in it is read.
-        guard source.key.isValidSignature(try Data(contentsOf: signature), for: data) else { throw Refusal.signature }
-        let list = try JSONDecoder().decode(InterfaceList.self, from: data)
+    /// The list and the key that signed it. One file: the signature's line, then every byte that it signs.
+    private func list(in work: URL) async throws -> (InterfaceList, Curve25519.Signing.PublicKey) {
+        let file = work.appending(path: "list")
+        _ = try await fetch(source.server.appending(path: "/app/ui/ios.list"), to: file, atMost: Self.most.list)
+        let data = try Data(contentsOf: file), line = data.prefix(88), signed = data.dropFirst(89)
+        // Before anything in it is read. The line is the Base64 of the 64 bytes and nothing else.
+        guard let signature = Data(base64Encoded: line), signature.count == 64, signature.base64EncodedData() == line,
+              data.dropFirst(88).first == UInt8(ascii: "\n"),
+              let key = interfaces.trusted(source.keys).first(where: { $0.isValidSignature(signature, for: signed) }) else { throw Refusal.signature }
+        let list = try JSONDecoder().decode(InterfaceList.self, from: signed)
         guard list.platform == "ios" else { throw Refusal.platform }
-        guard list.serial > source.lowest, list.serial >= interfaces.state.serial else { throw Refusal.serial }
-        return list
+        // Each key's `serial` is counted apart.
+        guard list.serial > source.lowest, !interfaces.isVouched(by: key) || list.serial >= interfaces.state.serial else { throw Refusal.serial }
+        return (list, key)
     }
 
     /// Only below `/app/ui/` of the same server.
