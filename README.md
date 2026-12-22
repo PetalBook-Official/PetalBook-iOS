@@ -22,6 +22,9 @@ The design is in Core's
 §7 is the contract between an app and the web content, §8 is sign-in, §9.4 is
 what is decided and what is open for phones.
 
+How the shell behaves, the iPad layout and what review asks for:
+[`docs/shell.md`](docs/shell.md).
+
 ## What can start now
 
 - First, the web editor in a web view on a real iPhone: the keyboard, the bar

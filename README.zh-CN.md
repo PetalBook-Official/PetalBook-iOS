@@ -19,6 +19,8 @@ iPhone 和 iPad 上的 PetalBook。
 [`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md)：
 §7 是 App 与网页内容之间的约定，§8 是登录，§9.4 是手机端已决定和待决定的事项。
 
+外壳的行为、iPad 布局和审核要求见 [`docs/shell.zh-CN.md`](docs/shell.zh-CN.md)。
+
 ## 现在可以开始的部分
 
 - 首先，在真 iPhone 上测试 WebView 中的网页编辑器：键盘、键盘上方的工具栏、文字选择、滚动。
