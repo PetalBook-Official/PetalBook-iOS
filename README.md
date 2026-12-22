@@ -8,9 +8,14 @@ The PetalBook app for iPhone and iPad.
 
 ## What this repository holds
 
-The native app only. The page editor is PetalBook's own web editor, shown in a
-web view; it comes from
+A thin native shell around PetalBook's own web app, which comes from
 [PetalBook Core](https://github.com/PetalBook-Official/PetalBook-Core).
+
+- **Native:** the bottom navigation, sign-in, notifications, the share sheet,
+  quick capture and the app lock.
+- **Web:** everything else: pages and the editor, page lists, search, calendar,
+  settings. A new feature is written once, for the web, and every platform has
+  it. A screen becomes native later only if it is not good enough on a phone.
 
 The design is in Core's
 [`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md):
@@ -19,9 +24,10 @@ what is decided and what is open for phones.
 
 ## What can start now
 
-- The native frame around a page: navigation, page lists, search, settings and
-  the app lock, with made-up data.
-- The web editor in a web view: the keyboard, the bar above it, selection.
+- First, the web editor in a web view on a real iPhone: the keyboard, the bar
+  above it, selection and scrolling. This is the largest risk.
+- The native shell: navigation, quick capture and the app lock, with made-up
+  data.
 - A measurement on a real iPhone: a Git library written in Go alone, with a
   space of real size (commit, history, sync; time and memory). The result
   decides how local spaces work on a phone.
