@@ -9,7 +9,7 @@ App 应有的行为见 [`shell.zh-CN.md`](shell.zh-CN.md)，工作规则见 [`CO
 Core、Server 和 Desktop 中还有其他可以领取的任务，任何机器都能做：见 Core 的
 [`docs/next-work.zh-CN.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/next-work.zh-CN.md)。
 
-**已完成**：界面包含在 App 中，在真 iPhone 上有条件可行（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）；底部栏；Core 的键盘修复在 iPhone 上全部正确。
+**已完成**：界面包含在 App 中，在真 iPhone 上有条件可行（[`packaged-web.zh-CN.md`](packaged-web.zh-CN.md)）；底部栏；Core 的键盘修复在 iPhone 上全部正确，并已和网页的底部栏一起合并到 Core 的 `main`。
 
 ## 1. 导航的剩余部分
 
@@ -29,7 +29,8 @@ Core、Server 和 Desktop 中还有其他可以领取的任务，任何机器都
 - 第 28 项：安全区；完成后网页铺满整个窗口。
 - 第 29 项：底部栏的语言和主题、系统字体大小、右滑返回后不再重复淡入、设置只保留一种关闭方式、覆盖层的标记。
 
-**需要等待** Core 的 `fix/phone-editor` 和 `feat/loading-motion` 合并，因为它们修改同一个顶部栏。第 26 项随之完成。
+**需要等待** Core 的 `feat/loading-motion` 合并，因为它修改同样的顶部栏和对话框。
+第 26 项已完成：App 使用 Core 的 `main` 构建；分支 `ui/bottom-bar` 和 `fix/phone-editor` 已合并，不再使用。
 
 ## 3. 在 iPhone 上测量纯 Go 的 Git 库
 
