@@ -133,6 +133,38 @@ import XCTest
         XCTAssertTrue(typed.exists, "a narrow window lost the text")
     }
 
+    /// The color behind the clock is the app's to draw: it follows the page when the look changes under a running app.
+    func testTheStripFollowsTheLook() throws {
+        let device = XCUIDevice.shared
+        // Not `defer`: a failed assertion ends the test without it.
+        let own: XCUIDevice.Appearance = UITraitCollection.current.userInterfaceStyle == .dark ? .dark : .light
+        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = own }
+        device.appearance = .light
+        app.launch()
+        _ = app.signIn()
+        let window = app.windows.firstMatch.frame
+        try XCTSkipIf(window.minY > 0 || window.width < app.frame.width, "the app does not fill the screen")
+        for (look, isDark) in [(XCUIDevice.Appearance.dark, true), (.light, false)] {
+            device.appearance = look
+            sleep(3)
+            shot(isDark ? "strip-dark" : "strip-light")
+            XCTAssertEqual(brightness(x: window.midX, y: 3) < 0.5, isDark, "the strip kept the look before")
+            XCTAssertEqual(brightness(x: window.midX, y: app.webViews.firstMatch.frame.minY + 8) < 0.5, isDark, "the page did not change")
+        }
+    }
+
+    /// 0 for black to 1 for white, at a point of the screen.
+    private func brightness(x: CGFloat, y: CGFloat) -> CGFloat {
+        let image = XCUIScreen.main.screenshot().image
+        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        UIGraphicsPushContext(context)
+        context.translateBy(x: 0, y: 1)
+        context.scaleBy(x: 1, y: -1)
+        image.draw(at: CGPoint(x: -x, y: -y))
+        UIGraphicsPopContext()
+        return CGFloat(context.data!.load(as: UInt8.self)) / 255
+    }
+
     /// Pictures of the look in Chinese; the appearance and the text size are the device's.
     func testLookInChinese() throws {
         try onlyInANarrowWindow()

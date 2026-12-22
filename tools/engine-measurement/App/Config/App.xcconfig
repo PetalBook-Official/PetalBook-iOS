@@ -1,0 +1,6 @@
+// Signing and the server of one machine are in Local.xcconfig, which git ignores.
+PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios.enginetest
+CODE_SIGN_STYLE = Automatic
+// The Mac that runs ./server. `$()` keeps the two slashes from starting a comment.
+ENGINE_SERVER = http:/$()/127.0.0.1:8417
+#include? "Local.xcconfig"
