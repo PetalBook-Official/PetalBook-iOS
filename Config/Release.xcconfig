@@ -1,0 +1,2 @@
+#include "Base.xcconfig"
+INFOPLIST_FILE = Config/Info-Release.plist

@@ -1,0 +1,85 @@
+diff --git a/web/src/components/editor/PropertyPanel.tsx b/web/src/components/editor/PropertyPanel.tsx
+index d3cb394..9a78184 100644
+--- a/web/src/components/editor/PropertyPanel.tsx
++++ b/web/src/components/editor/PropertyPanel.tsx
+@@ -71,14 +71,19 @@ export default function PropertyPanel({
+         <>
+           {notice && <p className="mb-1.5 text-xs text-muted-foreground">{notice}</p>}
+           {fields.length > 0 && (
+-            <div className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-start gap-x-3 gap-y-2 @max-xl:grid-cols-1 @max-xl:gap-y-1">
++            <div className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-start gap-x-3 gap-y-2 @max-xl:grid-cols-1 @max-xl:gap-y-3">
+               {fields.map((f, i) => {
+                 const id = `${idBase}-${i}`
+                 const label = f.title || f.key
+                 const wrong = isWrong(f, values[f.key])
+                 return (
+-                  <div key={f.key} data-field={f.key} data-kind={f.kind} className="contents">
+-                    <div className="group/key flex min-w-0 items-start gap-1">
++                  <div
++                    key={f.key}
++                    data-field={f.key}
++                    data-kind={f.kind}
++                    className="contents @max-xl:flex @max-xl:min-w-0 @max-xl:flex-col @max-xl:gap-1"
++                  >
++                    <div className="group/key flex min-w-0 items-start gap-1 @max-xl:items-center">
+                       <label
+                         htmlFor={id}
+                         className="min-w-0 flex-1 truncate pt-1.5 text-xs text-muted-foreground @max-xl:pt-0"
+diff --git a/web/src/components/editor/keyboardShell.ts b/web/src/components/editor/keyboardShell.ts
+index 92412c2..8082e6c 100644
+--- a/web/src/components/editor/keyboardShell.ts
++++ b/web/src/components/editor/keyboardShell.ts
+@@ -53,7 +53,9 @@ export function useKeyboardShell(
+     const root = document.documentElement
+ 
+     // Across the page's width beside a sidebar (on a tablet): the place it has in the flow, or the panel it is in.
+-    const host = hostRef?.current ?? shell.parentElement ?? shell
++    // A `display: contents` wrapper has no box of its own: the nearest ancestor that has one is the place.
++    let host = hostRef?.current ?? shell.parentElement ?? shell
++    while (host.parentElement && getComputedStyle(host).display === 'contents') host = host.parentElement
+     let left = NaN
+     let width = NaN
+     const place = () => {
+diff --git a/web/src/components/files/Breadcrumbs.tsx b/web/src/components/files/Breadcrumbs.tsx
+index adf614f..8c5a8b1 100644
+--- a/web/src/components/files/Breadcrumbs.tsx
++++ b/web/src/components/files/Breadcrumbs.tsx
+@@ -99,7 +99,7 @@ function CrumbLink({ crumb, current }: { crumb: Crumb; current: boolean }) {
+       <Link
+         to={urls.folder(crumb.path)}
+         aria-current={current ? 'page' : undefined}
+-        className={`block max-w-40 truncate rounded-md px-1.5 py-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 @xl/main:max-w-56 ${drop.over ? 'bg-primary/15 text-primary ring-2 ring-primary/40' : 'hover:bg-muted'} ${current ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
++        className={`block max-w-40 truncate rounded-md px-1.5 py-0.5 pointer-coarse:leading-10 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 @xl/main:max-w-56 ${drop.over ? 'bg-primary/15 text-primary ring-2 ring-primary/40' : 'hover:bg-muted'} ${current ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+       >
+         {crumb.name}
+       </Link>
+diff --git a/web/src/components/props/PropControls.tsx b/web/src/components/props/PropControls.tsx
+index 9ee6f3b..28a5186 100644
+--- a/web/src/components/props/PropControls.tsx
++++ b/web/src/components/props/PropControls.tsx
+@@ -209,7 +209,7 @@ export function DateControl({
+         disabled={readOnly}
+         value={isDay(value) ? value : ''}
+         onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
+-        className={className}
++        className={`appearance-none ${className ?? ''}`}
+       />
+       {wrong && (
+         <span data-wrong="true" className="mt-0.5 text-xs text-destructive">
+diff --git a/web/src/hooks/use-visual-viewport.ts b/web/src/hooks/use-visual-viewport.ts
+index e3d7e12..ce52b07 100644
+--- a/web/src/hooks/use-visual-viewport.ts
++++ b/web/src/hooks/use-visual-viewport.ts
+@@ -15,7 +15,11 @@ const viewport = () => (typeof window === 'undefined' ? null : window.visualView
+ function keyboardOpen(): boolean {
+   const vv = viewport()
+   // Zooming in with two fingers shrinks it too, and is not a keyboard.
+-  return !!vv && vv.scale <= 1.01 && vv.height < window.innerHeight - KEYBOARD_MIN
++  return (
++    !!vv &&
++    vv.scale <= 1.01 &&
++    vv.height < Math.max(window.innerHeight, document.documentElement.clientHeight) - KEYBOARD_MIN
++  )
+ }
+ 
+ function subscribe(onChange: () => void) {

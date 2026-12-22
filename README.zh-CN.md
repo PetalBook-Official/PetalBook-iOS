@@ -4,7 +4,7 @@
 
 iPhone 和 iPad 上的 PetalBook。
 
-**状态：尚未开始写代码。**
+**状态：正在测试 WebView 中的网页编辑器，见 [`docs/m0-editor.zh-CN.md`](docs/m0-editor.zh-CN.md)。**
 
 ## 本仓库的内容
 

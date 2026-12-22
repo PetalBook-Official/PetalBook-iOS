@@ -4,7 +4,7 @@
 
 The PetalBook app for iPhone and iPad.
 
-**Status: no code yet.**
+**Status: testing the web editor in a web view, see [`docs/m0-editor.md`](docs/m0-editor.md).**
 
 ## What this repository holds
 
