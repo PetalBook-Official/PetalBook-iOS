@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2700" version="1.7">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000A00014" BuildableName="PetalBook.app" BlueprintName="PetalBook" ReferencedContainer="container:PetalBook.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
+   <TestAction buildConfiguration="Debug" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000A00015" BuildableName="PetalBookTests.xctest" BlueprintName="PetalBookTests" ReferencedContainer="container:PetalBook.xcodeproj"/></TestableReference></Testables></TestAction>
+   <LaunchAction buildConfiguration="Debug"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000A00014" BuildableName="PetalBook.app" BlueprintName="PetalBook" ReferencedContainer="container:PetalBook.xcodeproj"/></BuildableProductRunnable></LaunchAction>
+   <ProfileAction buildConfiguration="Release"/>
+   <AnalyzeAction buildConfiguration="Debug"/>
+   <ArchiveAction buildConfiguration="Release"/>
+</Scheme>

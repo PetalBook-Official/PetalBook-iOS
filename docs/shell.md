@@ -2,9 +2,105 @@
 
 [简体中文](shell.zh-CN.md)
 
-What the app draws itself, around the web app. The bridge between the two is
-§7 of Core's
+What the app does itself, around the interface that comes from Core. The bridge
+between the two is §7 of Core's
 [`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md).
+Where another document here says otherwise, this page holds. **To verify** marks
+what is not proven; the next work is in [`plan.md`](plan.md).
+
+## What is Core's, what is the app's
+
+| Core, the same in every app | This app |
+|---|---|
+| Welcome, sign-in, and the transition before a provider's page | The system's sign-in sheet, passkeys, Sign in with Apple |
+| Loading, no connection, errors, "sign in again", "update the app" | One message, for the case that the interface does not start |
+| Pages, editor, lists, search, settings | Bottom bar, top bar, back, sidebar on a wide iPad |
+| The rules for what counts as connected, and time limits | Carrying requests, and reporting how one failed |
+| All words, colors and motion times | Keeping and renewing the sign-in; notifications, share sheet, quick capture, app lock |
+
+The app builds no sign-in, welcome, loading or connection view of its own. Its
+one message is: "PetalBook could not start. Restart the app, or install it
+again. Your pages are not affected."
+
+## The interface is in the app
+
+The app contains Core's complete web interface and opens it at
+`petalbook://app/`. Only data comes from the server. A `WKURLSchemeHandler`
+carries the requests, because iOS allows no handler for `https`:
+
+- `/api/…` goes to the official server.
+- `/device/api/…` goes to the engine, once the phone has one.
+- Everything else is a file of the interface.
+
+For safety:
+
+- No redirect is followed, and no answer of `/api` is shown as a page or a frame.
+  It can be saved as a file.
+- The app holds the session cookie and the sign-in's tokens; the page cannot
+  read them.
+- Only `petalbook://app`, in the top frame, may call the bridge, and only for
+  pages that came from the device.
+- Links to other sites, and public pages, open in the browser.
+
+Uploads send raw bytes, because WebKit can lose a file's content under a scheme of
+its own ([bug 197237](https://bugs.webkit.org/show_bug.cgi?id=197237)).
+**To verify** on a real iPhone, before anything is built on it: all of this
+section, and storage, downloads and the event stream under this address
+([`plan.md`](plan.md), task 1).
+
+## Updates of the interface
+
+A newer interface can arrive in the background and is used at the next start,
+never under an open page. The app checks its signature with a key built into the
+app, refuses an older version, and returns to the last good one if a new one does
+not start.
+
+**On iOS an update only corrects what is already there:** faults, wording, looks,
+speed. New features wait for the App Store version, because guideline 2.5.2
+forbids adding them by download. iOS therefore has an update line of its own. The
+app works fully without updates, and they can be turned off for iOS.
+
+## Sign-in
+
+- **It happens in the app**, on Core's page: the address, then a mailed code or the
+  password.
+- **The system's sheet** (`ASWebAuthenticationSession`) **opens only for a
+  third-party provider or an organization's single sign-on**, after Core's
+  transition that names the destination. It returns by an `https` callback; there
+  is no private scheme for it. Closing it leads back to the step before, with the
+  address kept.
+- **Passkeys** use the system's own sheet. They and the callback need the
+  `webcredentials` association ([request 7](core-requests.md)).
+- **Apple:** test builds use Apple's web page in the system's sheet, the App Store
+  version Apple's native sheet.
+
+## First launch
+
+Welcome and sign-in are one view, from Core ([request 22](core-requests.md)).
+There is nothing to choose or type about the server. A small link, "Use on this
+device without an account", comes only once the phone has an engine, and so does
+the question whether to keep the personal space on the device.
+
+## Without a connection
+
+Until the phone has an engine:
+
+- The app starts, because the interface is on the device.
+- A page opened before can be read, marked with the time it was last renewed. It
+  cannot be edited, except for the person's own text that was not sent yet.
+- Nothing is stored for an organization that forbids offline copies. What is
+  stored goes with sign-out.
+
+Core draws all of this. The app reports a failed request and a change of
+network; the system's "online" is never taken as proof.
+
+## With an engine on the phone
+
+An engine lets the spaces kept on the phone be read and written without a
+connection, and sends the changes later. How is open (Core's `apps.md` §9.4): iOS
+cannot start the `git` program, so a pure-Go Git library is measured on a real
+phone first. If it is not good enough, server spaces sync through the server
+without Git.
 
 ## Navigation
 
@@ -20,8 +116,9 @@ What the app draws itself, around the web app. The bridge between the two is
   keyboard.
 - **One navigation only:** inside the app the web hides its own sidebar button
   and its own bell.
-- **Loading, offline and errors** are native screens with a Retry button, never
-  an empty web view.
+- **Loading, no connection and errors** are Core's views, never an empty web view.
+- **Open:** Core shows the state of the connection ("Offline") in the web's top
+  row. How it is shown beside a native top bar is not settled.
 
 ## iPad
 
@@ -29,6 +126,8 @@ What the app draws itself, around the web app. The bridge between the two is
   Manager and rotation change it while the app runs.
 - Wide: a sidebar instead of the bottom bar, the page beside it, and a page's
   text kept to a readable width. Narrow: the iPhone layout.
+- **Open:** how the list of spaces and pages, today in the web's own sidebar, is
+  reached beside the native one.
 - Changing the size keeps the page, the place in it and unsaved text.
 - Hardware keyboard shortcuts, the pointer, and drag and drop of files work.
 - Checked at full screen, half and one third, in both orientations, on the
@@ -41,6 +140,7 @@ Rules read on 2026-12-21; check them again before submitting.
 | Rule | What the app needs |
 |---|---|
 | 4.2 Minimum functionality | More than a repackaged website: native navigation, quick capture, share sheet, notifications, app lock |
+| 2.5.2 Downloaded code | Updates of the interface only correct what is there |
 | 4.8 Login services | Sign in with Apple beside Google and GitHub |
 | 5.1.1(v) Accounts | Deleting the account from inside the app |
 | 1.2 User content | Filtering, reporting, blocking a person, and contact details |

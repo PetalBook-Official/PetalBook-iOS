@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig, which git ignores.
+DEVELOPMENT_TEAM = YOURTEAMID
+// Your own identifier when you build from source.
+// PRODUCT_BUNDLE_IDENTIFIER = org.example.petalbook
+// On a real device: the address of the Mac that serves the sample data.
+// DEV_ORIGIN = http:/$()/192.0.2.10:5173
