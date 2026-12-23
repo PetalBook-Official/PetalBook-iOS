@@ -1,0 +1,60 @@
+import CryptoKit
+import WebKit
+
+/// What the app keeps belongs to one server: the sign-in, all that the web stores, and the interfaces fetched. Two builds
+/// can have two servers, such as a test build and the app from the App Store in its place. The web keeps its data by the
+/// address of its page, which is the same for both, so each server has a store of its own. Nothing is deleted: with the
+/// first server again, everything is there again.
+@MainActor struct ServerData {
+    /// Always the same for one server, however its address is written.
+    let id: UUID
+
+    init(server: URL) {
+        let scheme = server.scheme?.lowercased() ?? ""
+        let name = "\(scheme)://\(server.host()?.lowercased() ?? ""):\(server.port ?? (scheme == "https" ? 443 : 80))"
+        var bytes = Array(SHA256.hash(data: Data(name.utf8)).prefix(16))
+        // As RFC 9562 has it for an identifier made from something else (version 8).
+        bytes[6] = bytes[6] & 0x0F | 0x80
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        id = bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+
+    var web: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
+    var interfaces: URL { URL.applicationSupportDirectory.appending(path: "Interfaces/\(id.uuidString)") }
+}
+
+/// The cookies of the app's own requests. They are kept in the web's store of the server; a session can only use a storage
+/// of the system's, so it has one in memory with the same cookies.
+@MainActor final class ServerCookies {
+    let storage = URLSessionConfiguration.ephemeral.httpCookieStorage!
+    private let kept: WKHTTPCookieStore
+    private var known: Set<HTTPCookie> = []
+    private var last: Task<Void, Never>?
+    /// The kept ones are in `storage`: before that a request would be one of somebody who is not signed in.
+    private(set) var isReady = false
+
+    init(_ store: WKWebsiteDataStore) { kept = store.httpCookieStore }
+
+    func ready() async {
+        guard !isReady else { return }
+        let all = await kept.allCookies()
+        guard !isReady else { return }
+        all.forEach(storage.setCookie)
+        known = Set(storage.cookies ?? [])
+        isReady = true
+    }
+
+    /// After an answer that sets cookies. One after the other: the last change is the one that stays.
+    func keep() {
+        let now = Set(storage.cookies ?? []), gone = known.subtracting(now), new = now.subtracting(known)
+        guard !gone.isEmpty || !new.isEmpty else { return }
+        known = now
+        last = Task { [last, kept] in
+            await last?.value
+            for cookie in gone { await kept.deleteCookie(cookie) }
+            for cookie in new { await kept.setCookie(cookie) }
+        }
+    }
+
+    func isKept() async { await last?.value }
+}

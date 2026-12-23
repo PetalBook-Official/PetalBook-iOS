@@ -50,10 +50,11 @@ Apple's pages were read on 2026-12-24.
 ## What the owner does
 
 1. In the developer account: the identifier `app.petalbook.ios`, and the app in App Store
-   Connect. The test build has the same identifier, so there is one app. A later app from
-   the App Store takes the place of the test build. As its server is another one, its first
-   start signs out and removes what the web kept on the device, also drafts that never
-   reached the test server. Files that were saved or shared from the app stay.
+   Connect. The test build has the same identifier, so there is one app, and a later app
+   from the App Store takes the place of the test build. Each server has a store of its own
+   on the device: the app then begins signed out, and finds nothing of the test server. The
+   sign-in and the drafts of the test server stay on the device, and are there again when a
+   test build is installed over the app. Deleting the app deletes them.
 2. On the Mac that signs: sign in to Xcode, and put the team into `Config/Local.xcconfig`.
 3. Run `scripts/test-build.sh` with the address of the test server, open the archive in
    Xcode's Organizer, and upload it for internal testing.

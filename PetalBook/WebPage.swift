@@ -8,11 +8,11 @@ final class EditorWebView: WKWebView {
 
 /// Makes the one page of the window: the interface on the device, with its data from the server.
 @MainActor enum Shell {
-    static func make(last: LastServer = LastServer()) -> ShellController {
-        let server = Origin.current.url
-        let first = last.change(to: server)
+    static func make(server: URL = Origin.current.url) -> ShellController {
+        let kept = ServerData(server: server)
         var start = AppScheme.start
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = kept.web
         configuration.allowsInlineMediaPlayback = true
         let bridge = ShellBridge()
         #if DEBUG
@@ -22,16 +22,16 @@ final class EditorWebView: WKWebView {
         // For comparison: the same interface from an address, as in `docs/m0-editor.md`.
         if settings.bool(forKey: "PBDirect") {
             let here = URL(string: start.path(percentEncoded: true) + (start.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
-            return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration, first: first), bridge: bridge)
+            return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
         }
         #endif
         let source = UpdateSource.current
-        let interfaces = Interfaces.current(source)
+        let interfaces = Interfaces.current(source, folder: kept.interfaces)
         NavEntry.use(interfaces.files)
-        let scheme = AppScheme(server: server, files: interfaces.files)
+        let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
-        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme, first: first)
+        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
         let shell = ShellController(page: page, bridge: bridge)
         if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
         return shell
@@ -74,29 +74,18 @@ final class WebPageModel: NSObject {
     var downloaded: URL?
     @ObservationIgnored private var destination: URL?
     @ObservationIgnored private let scheme: AppScheme?
-    /// Nothing is loaded yet.
-    @ObservationIgnored private var waits: Bool
-    /// `first` is done before anything loads.
     init(origin: Origin, start: URL? = nil, configuration: WKWebViewConfiguration = WKWebViewConfiguration(),
-         scheme: AppScheme? = nil, first: (() async -> Void)? = nil,
+         scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
         self.origin = origin
         self.configuration = configuration
         self.openExternal = openExternal
         self.scheme = scheme
-        waits = first != nil
         addressToRetry = start ?? origin.url
         webView = EditorWebView(frame: .zero, configuration: configuration)
         super.init()
         prepare()
         load(addressToRetry)
-        if let first {
-            Task {
-                await first()
-                waits = false
-                load(addressToRetry)
-            }
-        }
         #if DEBUG
         UploadCheck.startIfAsked(webView)
         let end = UserDefaults.standard.double(forKey: "PBEndWebAfter")
@@ -139,7 +128,6 @@ final class WebPageModel: NSObject {
     func load(_ url: URL) {
         failed = false
         addressToRetry = url
-        guard !waits else { return }
         webView.load(URLRequest(url: url))
     }
 
