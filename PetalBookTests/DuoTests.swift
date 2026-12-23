@@ -153,9 +153,11 @@ import WebKit
     /// The window changes in two steps, as when a Duo opens: one event, with what holds at the end.
     @Test(arguments: ["left alone", "shared again meanwhile", "given up meanwhile", "reloaded meanwhile"])
     func aChangingWindowIsToldOnce(_ meanwhile: String) async throws {
-        let page = try await FakePage()
+        let page = try await FakePage(edge: .right)
         defer { page.close() }
         let shell = page.shell
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
         try await page.share(true)
         try await Task.sleep(for: .seconds(1))
         #expect(try await page.listen() == "1")
@@ -163,7 +165,7 @@ import WebKit
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
-        shell.additionalSafeAreaInsets.right = 7
+        shell.additionalSafeAreaInsets.right = 91
         page.window.layoutIfNeeded()
         var count = 2
         switch meanwhile {
@@ -198,8 +200,58 @@ import WebKit
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
+        let column = try #require(shell.column)
+        #expect(shell.tabBar.isHidden && !column.isHidden, "the column in place of the bar")
         let events = try await page.heard()
         #expect(events.count == 2, "\(events)")
+        shell.systemEdge = { _ in nil }
+        shell.view.setNeedsLayout()
+        page.window.layoutIfNeeded()
+        #expect(column.isHidden && !shell.tabBar.isHidden, "and the bar in place of the column")
+    }
+
+    /// What the system reserves can change during the wait, with no layout to say so.
+    @Test func whatIsReservedLateStillMovesTheColumn() async throws {
+        let page = try await FakePage(edge: .right)
+        defer { page.close() }
+        let shell = page.shell
+        var reserved: [CGRect] = []
+        shell.systemReserved = { _ in reserved }
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
+        try await page.share(true)
+        shell.set(NavBar(visible: true))
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await page.listen() == "1")
+        let column = try #require(shell.column)
+        shell.additionalSafeAreaInsets.left = 5
+        page.window.layoutIfNeeded()
+        reserved = [CGRect(x: shell.view.bounds.width - 84, y: 0, width: 84, height: 174)]
+        let events = try await page.heard()
+        #expect(column.center.y - column.bounds.height / 2 == 186, "under what is reserved")
+        #expect(events.count == 2, "\(events)")
+    }
+
+    /// An ordinary iPhone turns and brings its keyboard with nothing to wait for.
+    @Test func withoutSideBarsASharedPageIsToldAtOnce() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        // Also where the test runs on a Duo.
+        shell.hasSideBars = false
+        try await page.share(true)
+        #expect(try await page.listen() == "1")
+        shell.additionalSafeAreaInsets.left = 5
+        page.window.layoutIfNeeded()
+        #expect(try await page.js("return String(window.heard.length)") == "2")
+    }
+
+    /// A Duo that starts open shows no side bar until it is closed, and the first closing already has to wait.
+    @Test func aDuoIsKnownFromTheStart() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let duo = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.contains("Duo") == true
+        #expect(page.shell.hasSideBars == duo)
     }
 
     /// A keyboard can stay docked and still leave the column, or come to cover it.

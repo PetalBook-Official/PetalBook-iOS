@@ -148,8 +148,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// The window as it was last laid out, and the wait for it to stand still.
     private var shape: Shape?
     private var settlingShape: Task<Void, Never>?
-    /// Whether the system ever asked for a vertical bar: only an iPhone Duo does.
-    private var hasSideBars = false
+    /// An iPhone Duo: it has a hinge, or the system has asked for a vertical bar.
+    var hasSideBars = false
     private var bar = NavBar()
     private var barWasShown = false
     private var barIsShown = false
@@ -200,6 +200,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
             registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (shell: Self, _: UITraitCollection) in
                 shell.view.setNeedsLayout()
             }
+            // A Duo that starts open asks for no vertical bar before it is first closed. Its hinge is known at once.
+            view.addInteraction(UIHingeInteraction { [weak self] _, update in
+                if update.hinge != nil { self?.hasSideBars = true }
+            })
         }
         if #unavailable(iOS 26) {
             // The bar has no scroll view to watch.
@@ -289,7 +293,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
         return (traitCollection.verticalBarEdge == .trailing) != rightToLeft ? .right : .left
     }
 
-    private var reserved: [CGRect] {
+    private var reserved: [CGRect] { systemReserved(view) }
+
+    /// A stand-in for the system here too.
+    var systemReserved: (UIView) -> [CGRect] = { view in
         guard #available(iOS 27.1, *) else { return [] }
         return view.reservedRegions(kind: .occlusion).map(\.frame)
     }
@@ -393,13 +400,13 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     /// Opening, closing and turning pass through states that hold old values beside new ones, over most of a second.
-    /// On a Duo, and to a page that shares the status bar, they are told once the window has stood still.
+    /// On a Duo they are told once the window has stood still.
     private func tellInsets() {
         let now = Shape(size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, reserved: reserved, edge: barEdge)
         let moved = shape != nil && shape != now
         shape = now
         if barEdge != nil { hasSideBars = true }
-        if !shares, !hasSideBars {
+        if !hasSideBars {
             settlingShape?.cancel()
             settlingShape = nil
         } else if moved {
@@ -408,7 +415,11 @@ final class ShellController: UIViewController, UITabBarDelegate {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
                 settlingShape = nil
-                bridge.setInsets(insets)
+                // What the system reserves can change with no layout to say so. Laying out again also tells, and this
+                // is not one more change to wait for.
+                shape = nil
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
             }
         }
         if settlingShape == nil { bridge.setInsets(insets) }
