@@ -108,6 +108,7 @@ import WebKit
         let page = try await FakePage()
         defer { page.close() }
         let shell = page.shell, web = shell.page.webView
+        try await page.barAppeared()
         #expect(try await page.listen() == "1")
         let before = try #require(try await page.heard().last)
         #expect(before["top"] as? Int == 0 && before["row"] == nil)
@@ -538,6 +539,13 @@ import WebKit
     func loaded() async throws {
         for _ in 0..<1200 where shell.page.webView.isLoading || shell.page.webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
         try await Task.sleep(for: .seconds(1))
+    }
+
+    /// The web asks for the bar some time after it has loaded, and that changes the insets once more.
+    func barAppeared() async throws {
+        for _ in 0..<200 where shell.tabBar.isHidden && shell.systemBar?.layer.isHidden != false {
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     func js(_ script: String) async throws -> String? {
