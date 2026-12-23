@@ -38,8 +38,8 @@ extension XCUIApplication {
 
     /// Puts the cursor at the end of the body's first line: its middle can be far under the screen.
     func tapFirstLine(file: StaticString = #filePath, line: UInt = #line) {
-        // On a phone the bar at the bottom covers that line.
-        if tabBars.firstMatch.exists { swipeUp(velocity: .slow) }
+        // On a phone that line is under the bar at the bottom, or under the low screen of a closed iPhone Duo.
+        if tabBars.firstMatch.exists || otherElements["navColumn"].exists { swipeUp(velocity: .slow) }
         webViews.textViews["Body"].coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
         waitForKeyboard(file: file, line: line)
     }

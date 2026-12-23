@@ -37,12 +37,85 @@ struct NavEntry: Decodable {
     }
 }
 
+enum ScreenSide { case left, right }
+
+/// `insets`, the event: what the page must keep clear, in CSS pixels.
+struct ShellInsets: Equatable {
+    /// Where the system's status lies in one row that the page's top bar can share: it takes `right` of that row.
+    struct Row: Equatable { var top, height, right: CGFloat }
+    var top: CGFloat = 0
+    var right: CGFloat = 0
+    var bottom: CGFloat = 0
+    var left: CGFloat = 0
+    var row: Row?
+    var corner: CGFloat = 0
+
+    var payload: [String: Any] {
+        var all: [String: Any] = ["top": top, "right": right, "bottom": bottom, "left": left]
+        if let row { all["row"] = ["top": row.top, "height": row.height, "right": row.right] }
+        if corner > 0 { all["corner"] = corner }
+        return all
+    }
+}
+
 /// Who navigates: under this width the bar at the bottom, from it the web's own sidebar. The same limit as the web's.
 enum ShellRules {
     static let wide: CGFloat = 768
 
     static func showsBar(_ bar: NavBar, width: CGFloat, keyboard: Bool) -> Bool {
         bar.visible && width < wide && !keyboard
+    }
+
+    /// The row that the flat status of an open Duo lies in. The system says how wide it is, not how high: these put the
+    /// middle of the row where the middle of the clock is.
+    private static let rowHeight: CGFloat = 56, underRow: CGFloat = 6
+    /// Of the open Duo's screen: controls this far in are clear of its round corners.
+    private static let corner: CGFloat = 26
+
+    /// Where the entries stand one above the other: in the strip that a closed iPhone Duo leaves beside the page, clear of
+    /// what is reserved in it. Nil where the bar belongs at the bottom, also when the strip is too low for five entries.
+    static func column(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?, reserved: [CGRect]) -> CGRect? {
+        guard size.width < wide, let edge else { return nil }
+        let width = edge == .right ? safe.right : safe.left
+        guard width > 0 else { return nil }
+        let strip = CGRect(x: edge == .right ? size.width - width : 0, y: 0, width: width, height: size.height)
+        var top = safe.top, bottom = size.height - safe.bottom
+        for region in reserved where region.intersects(strip) {
+            if region.midY < strip.midY { top = max(top, region.maxY) } else { bottom = min(bottom, region.minY) }
+        }
+        top += 12
+        guard bottom - top >= 5 * 44 else { return nil }
+        return CGRect(x: strip.minX, y: top, width: width, height: bottom - top)
+    }
+
+    /// A keyboard that stops short of the column leaves it.
+    static func covers(_ keyboard: CGRect, _ column: CGRect) -> Bool { keyboard.intersects(column) }
+
+    /// A page that shares the status bar has the whole window. Otherwise it starts under the status bar and stays out of the
+    /// column's strip, also while the column is hidden.
+    static func webFrame(_ size: CGSize, top: CGFloat, column: CGRect?, shared: Bool) -> CGRect {
+        if shared { return CGRect(origin: .zero, size: size) }
+        var frame = CGRect(x: 0, y: top, width: size.width, height: size.height - top)
+        if let column {
+            frame.size.width -= column.width
+            if column.minX == 0 { frame.origin.x = column.width }
+        }
+        return frame
+    }
+
+    /// `top` and `bottom` are what the app itself would keep clear; `reserved` is what the system says it covers.
+    static func insets(shared: Bool, size: CGSize, safe: UIEdgeInsets, top: CGFloat, bottom: CGFloat, reserved: [CGRect]) -> ShellInsets {
+        guard shared else { return ShellInsets(bottom: bottom.rounded()) }
+        var all = ShellInsets(top: top.rounded(), right: safe.right.rounded(), bottom: bottom.rounded(), left: safe.left.rounded())
+        // A status that lies flat takes the right end of a strip along the top, as on an open Duo.
+        let status = reserved.filter {
+            $0.minY <= 0 && $0.maxY <= top + 0.5 && $0.width > $0.height && $0.minX > size.width / 2 && $0.maxX >= size.width - 0.5
+        }.first
+        if let status {
+            all.row = .init(top: max(0, all.top - rowHeight - underRow), height: rowHeight, right: (size.width - status.minX).rounded())
+            all.corner = corner
+        }
+        return all
     }
 
     /// A floating keyboard, or the strip of a keyboard on the desk, covers nothing. The limit is the web's.
@@ -65,6 +138,18 @@ final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
     let bridge: ShellBridge
     let tabBar = UITabBar()
+    /// In place of the bar where the strip of a closed Duo takes the entries.
+    private(set) var column: NavColumn?
+    private var columnFrame: CGRect?
+    /// The one of the two that was last shown or hidden.
+    private weak var navigation: UIView?
+    /// The page asked for the whole window: `statusbar.share`.
+    private var shares = false
+    /// The window as it was last laid out, and the wait for it to stand still.
+    private var shape: Shape?
+    private var settlingShape: Task<Void, Never>?
+    /// An iPhone Duo: it has a hinge, or the system has asked for a vertical bar.
+    var hasSideBars = false
     private var bar = NavBar()
     private var barWasShown = false
     private var barIsShown = false
@@ -111,6 +196,15 @@ final class ShellController: UIViewController, UITabBarDelegate {
         tabBar.traitOverrides.horizontalSizeClass = .compact
         takeEntries()
         tabBar.isHidden = true
+        if #available(iOS 27.1, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (shell: Self, _: UITraitCollection) in
+                shell.view.setNeedsLayout()
+            }
+            // A Duo that starts open asks for no vertical bar before it is first closed. Its hinge is known at once.
+            view.addInteraction(UIHingeInteraction { [weak self] _, update in
+                if update.hinge != nil { self?.hasSideBars = true }
+            })
+        }
         if #unavailable(iOS 26) {
             // The bar has no scroll view to watch.
             let look = UITabBarAppearance()
@@ -157,23 +251,74 @@ final class ShellController: UIViewController, UITabBarDelegate {
         view.window?.overrideUserInterfaceStyle = Theme.saved.style
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Not every web page leaves room for the status bar, and none for the buttons of an iPad's window.
-        var top = view.safeAreaInsets.top
-        if #available(iOS 26, *) { top = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top }
         let size = view.bounds.size
-        page.webView.frame = CGRect(x: 0, y: top, width: size.width, height: size.height - top)
+        columnFrame = ShellRules.column(size, safe: view.safeAreaInsets, edge: barEdge, reserved: reserved)
+        // Only what changed is set: each of these asks for another layout.
+        let frame = ShellRules.webFrame(size, top: topInset, column: columnFrame, shared: shares)
+        if page.webView.frame != frame { page.webView.frame = frame }
         let height = tabBar.sizeThatFits(size).height
         tabBar.bounds.size = CGSize(width: size.width, height: height)
         tabBar.center = CGPoint(x: size.width / 2, y: size.height - height / 2)
+        if let columnFrame {
+            if column == nil { addColumn() }
+            // Not `frame`: it may be slid away.
+            column?.bounds.size = columnFrame.size
+            column?.center = CGPoint(x: columnFrame.midX, y: columnFrame.midY)
+        }
         // The window can turn or change its size without a word from the keyboard.
         keyboard = isKeyboardDocked
         update(animated: false)
     }
 
+    /// Not every web page leaves room for the status bar, and none for the buttons of an iPad's window.
+    private var topInset: CGFloat {
+        if #available(iOS 26, *) { return view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top }
+        return view.safeAreaInsets.top
+    }
+
+    /// The side the system puts its vertical bar on, as on a closed iPhone Duo.
+    private var barEdge: ScreenSide? { systemEdge(traitCollection) }
+
+    /// A test stands in for the system here: the trait cannot be set.
+    var systemEdge: (UITraitCollection) -> ScreenSide? = { traitCollection in
+        guard #available(iOS 27.1, *), traitCollection.verticalBarEdge != .unspecified else { return nil }
+        let rightToLeft = traitCollection.layoutDirection == .rightToLeft
+        return (traitCollection.verticalBarEdge == .trailing) != rightToLeft ? .right : .left
+    }
+
+    private var reserved: [CGRect] { systemReserved(view) }
+
+    /// A stand-in for the system here too.
+    var systemReserved: (UIView) -> [CGRect] = { view in
+        guard #available(iOS 27.1, *) else { return [] }
+        return view.reservedRegions(kind: .occlusion).map(\.frame)
+    }
+
+    private func addColumn() {
+        let column = NavColumn { [weak self] item in
+            guard let self else { return }
+            tabBar.selectedItem = item
+            tabBar(tabBar, didSelect: item)
+        }
+        column.isHidden = true
+        view.insertSubview(column, belowSubview: tabBar)
+        self.column = column
+        showColumn()
+    }
+
+    private func showColumn() {
+        column?.show(tabBar.items ?? [], selected: tabBar.selectedItem)
+    }
+
     private func showPage() {
-        view.insertSubview(page.webView, belowSubview: tabBar)
+        view.insertSubview(page.webView, at: 0)
         view.setNeedsLayout()
         colorSources = [
             page.webView.observe(\.isLoading, options: .initial) { [weak self] _, _ in
@@ -197,6 +342,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
             return item
         }
+        showColumn()
     }
 
     // MARK: The web's word
@@ -212,6 +358,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
         // A new count is no answer to a press.
         if moved || settling == nil { selectActive() }
+        showColumn()
         update(animated: !first)
     }
 
@@ -219,6 +366,13 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func documentStarts() {
         bar = NavBar()
         barWasShown = false
+        share(false)
+    }
+
+    func share(_ on: Bool) {
+        shares = on
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
         update(animated: false)
     }
 
@@ -229,9 +383,46 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     // MARK: The bar
 
-    var bottomInset: CGFloat {
-        ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom, keyboard: keyboard, barWasShown: barWasShown)
-            .rounded()
+    var insets: ShellInsets {
+        // The column covers nothing at the bottom.
+        let bottom = ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom,
+                                            keyboard: keyboard, barWasShown: barWasShown && columnFrame == nil)
+        return ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
+                                 reserved: reserved)
+    }
+
+    private struct Shape: Equatable {
+        let size: CGSize
+        let safe: UIEdgeInsets
+        let top: CGFloat
+        let reserved: [CGRect]
+        let edge: ScreenSide?
+    }
+
+    /// Opening, closing and turning pass through states that hold old values beside new ones, over most of a second.
+    /// On a Duo they are told once the window has stood still.
+    private func tellInsets() {
+        let now = Shape(size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, reserved: reserved, edge: barEdge)
+        let moved = shape != nil && shape != now
+        shape = now
+        if barEdge != nil { hasSideBars = true }
+        if !hasSideBars {
+            settlingShape?.cancel()
+            settlingShape = nil
+        } else if moved {
+            settlingShape?.cancel()
+            settlingShape = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !Task.isCancelled else { return }
+                settlingShape = nil
+                // What the system reserves can change with no layout to say so. Laying out again also tells, and this
+                // is not one more change to wait for.
+                shape = nil
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
+            }
+        }
+        if settlingShape == nil { bridge.setInsets(insets) }
     }
 
     /// Dimmed, but it still takes a press: the web then says why there is nothing to make here.
@@ -247,6 +438,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         settling?.cancel()
         settling = nil
         tabBar.selectedItem = NavEntry.all.firstIndex { $0.id == bar.active }.flatMap { tabBar.items?[$0] }
+        showColumn()
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
@@ -254,6 +446,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         bridge.send("nav.select", ["id": entry.id])
         settling?.cancel()
         if entry.action != nil { return selectActive() }
+        showColumn()
         // The web says where it went. When it stays where it is, so does the bar.
         settling = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -262,39 +455,55 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil) {
-        bridge.setInset(bottomInset)
-        let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboard)
-        guard shows != barIsShown else { return }
-        barIsShown = shows
-        let away = CGAffineTransform(translationX: 0, y: tabBar.bounds.height)
-        guard animated, !UIAccessibility.isReduceMotionEnabled else {
+        tellInsets()
+        let nav: UIView = columnFrame == nil ? tabBar : column ?? tabBar
+        // Opened or closed: the other one goes at once.
+        let changed = navigation != nil && navigation !== nav
+        if changed {
             slide?.stopAnimation(true)
-            tabBar.transform = shows ? .identity : away
-            tabBar.isHidden = !shows
+            navigation?.isHidden = true
+        }
+        navigation = nav
+        let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides)
+        guard changed || shows != barIsShown else { return }
+        barIsShown = shows
+        // Down and out, or out to its side.
+        let away = nav === tabBar ? CGAffineTransform(translationX: 0, y: tabBar.bounds.height)
+            : CGAffineTransform(translationX: (columnFrame?.minX == 0 ? -1 : 1) * nav.bounds.width, y: 0)
+        guard animated, !changed, !UIAccessibility.isReduceMotionEnabled else {
+            slide?.stopAnimation(true)
+            nav.transform = shows ? .identity : away
+            nav.isHidden = !shows
             return
         }
-        if tabBar.isHidden { tabBar.transform = away }
-        tabBar.isHidden = false
+        if nav.isHidden { nav.transform = away }
+        nav.isHidden = false
         slide?.stopAnimation(true)
         let animator = curve ?? UIViewPropertyAnimator(duration: 0.25, curve: .easeOut)
         slide = animator
-        animator.addAnimations { self.tabBar.transform = shows ? .identity : away }
-        animator.addCompletion { _ in if !self.barIsShown { self.tabBar.isHidden = true } }
+        animator.addAnimations { nav.transform = shows ? .identity : away }
+        animator.addCompletion { _ in if !self.barIsShown { nav.isHidden = true } }
         animator.startAnimation()
     }
 
-    private var isKeyboardDocked: Bool {
-        guard let screen = view.window?.screen else { return false }
-        return ShellRules.isDocked(view.convert(keyboardFrame, from: screen.coordinateSpace), in: view.bounds)
+    /// The bar gives way to any docked keyboard, the column only to one that covers it.
+    private var keyboardHides: Bool { columnFrame.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? keyboard }
+
+    private var keyboardInView: CGRect {
+        guard let screen = view.window?.screen else { return .zero }
+        return view.convert(keyboardFrame, from: screen.coordinateSpace)
     }
+
+    private var isKeyboardDocked: Bool { ShellRules.isDocked(keyboardInView, in: view.bounds) }
 
     @objc private func keyboardMoves(_ note: Notification) {
         guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let screen = view.window?.screen else { return }
+        let (was, hid) = (keyboard, keyboardHides)
         keyboardFrame = ShellRules.kept(end, on: screen.bounds)
-        let docked = isKeyboardDocked
-        guard docked != keyboard else { return }
-        keyboard = docked
+        keyboard = isKeyboardDocked
+        // A docked keyboard can leave the column, or come to cover it.
+        guard keyboard != was || keyboardHides != hid else { return }
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int).flatMap(UIView.AnimationCurve.init) ?? .easeOut
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve))
@@ -330,6 +539,7 @@ struct ShellView: View {
     var body: some View {
         Host(controller: controller)
             .ignoresSafeArea()
+            .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
             .fileMover(isPresented: Binding(get: { page.downloaded != nil }, set: { if !$0 { page.downloaded = nil } }), file: page.downloaded) { _ in }
@@ -351,6 +561,22 @@ struct ShellView: View {
         let controller: ShellController
         func makeUIViewController(context: Context) -> ShellController { controller }
         func updateUIViewController(_ controller: ShellController, context: Context) {}
+    }
+}
+
+/// An open iPhone Duo shows its status in a strip at the side unless told not to. A wide window has the web's sidebar, and
+/// takes the status along the top; a narrow one keeps the strip, for the column.
+private struct FlatStatusWhereWide: ViewModifier {
+    @State private var wide = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content
+                .onGeometryChange(for: Bool.self) { $0.size.width >= ShellRules.wide } action: { wide = $0 }
+                .toolbarVerticalBehavior(wide ? .disabled : .automatic)
+        } else {
+            content
+        }
     }
 }
 

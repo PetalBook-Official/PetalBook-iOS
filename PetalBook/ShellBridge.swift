@@ -6,7 +6,7 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
     nonisolated static let events = ["nav.select", "insets"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
@@ -15,7 +15,9 @@ import WebKit
     weak var shell: ShellController?
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
-    private var inset: CGFloat?
+    private var sent: ShellInsets?
+    /// A new document hears them in the answer to its start, not twice.
+    private var starting = false
 
     private static let script = """
         (() => {
@@ -91,12 +93,17 @@ import WebKit
         case "theme.set":
             guard let theme = (payload["mode"] as? String).flatMap(Theme.init) else { throw Refusal.denied }
             shell?.set(theme)
+        case "statusbar.share":
+            guard let on = Self.bool(payload["on"]) else { throw Refusal.denied }
+            shell?.share(on)
         case "app.ready":
             ready()
         case Self.starts:
+            starting = true
             shell?.documentStarts()
-            inset = shell?.bottomInset
-            return Self.insets(inset ?? 0)
+            starting = false
+            sent = shell?.insets
+            return (sent ?? ShellInsets()).payload
         default:
             throw Refusal.unsupported
         }
@@ -109,12 +116,11 @@ import WebKit
         return number.boolValue
     }
 
-    private static func insets(_ bottom: CGFloat) -> [String: Any] { ["top": 0, "right": 0, "bottom": bottom, "left": 0] }
-
-    func setInset(_ bottom: CGFloat) {
-        guard bottom != inset else { return }
-        inset = bottom
-        send("insets", Self.insets(bottom))
+    /// The whole set in one event, and only when something changed.
+    func setInsets(_ insets: ShellInsets) {
+        guard !starting, insets != sent else { return }
+        sent = insets
+        send("insets", insets.payload)
     }
 
     func send(_ event: String, _ payload: [String: Any]) {
