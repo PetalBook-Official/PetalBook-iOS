@@ -21,7 +21,12 @@ import WebKit
         let frame = webView.convert(webView.bounds, to: window)
         // The web handles the other edges.
         #expect(frame.maxY == window.bounds.maxY)
-        #expect(frame.width == window.bounds.width)
+        // A closed iPhone Duo has its column beside the page.
+        var strip: CGFloat = 0
+        if #available(iOS 27.1, *), window.traitCollection.verticalBarEdge != .unspecified, window.bounds.width < ShellRules.wide {
+            strip = window.safeAreaInsets.left + window.safeAreaInsets.right
+        }
+        #expect(frame.width == window.bounds.width - strip)
         #expect(frame.minY >= window.safeAreaInsets.top && frame.minY < window.safeAreaInsets.top + 60)
 
         // The swipe from the left edge is the web view's. A test's touch is not marked as from the edge, so the swipe

@@ -21,7 +21,11 @@ import XCTest
         add(shot)
     }
 
-    private func entry(_ name: String) -> XCUIElement { app.tabBars.buttons[name] }
+    /// In the system's bar, or in the column that a closed iPhone Duo has in its place.
+    private func entry(_ name: String) -> XCUIElement {
+        let either = NSPredicate(format: "elementType == %d OR identifier == 'navColumn'", XCUIElement.ElementType.tabBar.rawValue)
+        return app.descendants(matching: .any).matching(either).buttons[name]
+    }
     private var hasBar: Bool { entry("Home").exists && entry("Home").isHittable }
     private var body: XCUIElement { app.webViews.textViews["Body"] }
 
@@ -84,6 +88,28 @@ import XCTest
             waitForBar(true, "no bar after \(name)")
             XCTAssertTrue(entry("Home").isSelected)
         }
+    }
+
+    /// A closed iPhone Duo, the only phone whose window is this wide for its height.
+    func testTheColumnOfAClosedDuo() throws {
+        let window = app.windows.firstMatch.frame
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone && window.width < 768 && window.width / window.height > 0.6)
+        app.signIn().tap()
+        app.useTheServersDraft()
+        XCTAssertTrue(body.waitForExistence(timeout: 60))
+        waitForBar(true, "no entries on a page")
+        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
+        for frame in frames {
+            XCTAssertTrue(frame.width >= 44 && frame.height >= 44, "too small to press: \(frame)")
+            XCTAssertTrue(frame.minX >= app.webViews.firstMatch.frame.maxX, "over the page: \(frame)")
+            XCTAssertTrue(frame.maxX <= window.maxX && frame.maxY <= window.maxY - 34, "off the strip: \(frame)")
+        }
+        XCTAssertEqual(frames.map(\.minY), frames.map(\.minY).sorted())
+        XCTAssertEqual(Set(frames.map { $0.minX.rounded() }).count, 1, "not one above the other")
+        shot("duo-column")
+        entry("Notifications").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
+        XCTAssertTrue(entry("Notifications").isSelected)
     }
 
     func testTheBarGivesWayToTheKeyboard() throws {
