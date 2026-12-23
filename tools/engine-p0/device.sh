@@ -12,7 +12,7 @@ app() { # app <bundle identifier> <folder> [setting…]
   xcrun devicectl device install app --device "$device" build/$folder/Build/Products/Release-iphoneos/EngineP0.app >/dev/null
 }
 start() { # start <bundle identifier> <operation>: ends the one before, and gives the process number
-  xcrun devicectl device process launch --terminate-existing --device "$device" --json-output $out/launch.json "$1" -op "$2" >/dev/null
+  xcrun devicectl device process launch --terminate-existing --device "$device" --json-output $out/launch.json "$1" -- -op "$2" >/dev/null
   /usr/bin/plutil -extract result.process.processIdentifier raw -o - $out/launch.json
 }
 fetch() { xcrun devicectl device copy from --device "$device" --domain-type appDataContainer --domain-identifier "$1" --source Documents/results.jsonl --destination "$out/$2" >/dev/null; }
