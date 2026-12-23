@@ -107,6 +107,8 @@ without Git.
 
 - **Bottom bar (iPhone):** Home, Search, New (quick capture), Notifications, Me.
   Calendar and to-dos open from Home, so a new feature does not change the bar.
+- **Closed iPhone Duo:** the same entries in the system's own bar at the side, under the
+  clock. When the web hides it, it goes at once; it fades in when it returns.
 - **Back:** a button at the start of the web's top bar ([request 25](core-requests.md)),
   and the swipe from the left edge. Both go back one page within the tab, and at the
   tab's first page there is no button. A dialog or menu that is open in the page closes
@@ -115,7 +117,7 @@ without Git.
   rows and showed the title twice.
 - **Each tab keeps its place** when another tab is opened.
 - **While writing,** the bottom bar gives way to the editor's bar above the
-  keyboard.
+  keyboard. The bar at the side gives way only to a keyboard that covers it.
 - **One navigation only:** inside the app the web hides its own bottom bar, its sidebar
   button and its bell.
 - **Loading, no connection and errors** are Core's views, never an empty web view.
