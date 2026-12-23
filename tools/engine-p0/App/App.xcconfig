@@ -1,0 +1,4 @@
+// Signing of one machine is in Local.xcconfig, which git ignores: DEVELOPMENT_TEAM = ...
+PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios.enginep0
+CODE_SIGN_STYLE = Automatic
+#include? "Local.xcconfig"

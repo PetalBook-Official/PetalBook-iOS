@@ -1,0 +1,35 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		0000000000000000000C0001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700; TargetAttributes = {0000000000000000000C0020 = {TestTargetID = 0000000000000000000C0007;};};}; buildConfigurationList = 0000000000000000000C0008; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 0000000000000000000C0002; preferredProjectObjectVersion = 77; productRefGroup = 0000000000000000000C0003; projectDirPath = ""; projectRoot = ""; targets = (0000000000000000000C0007, 0000000000000000000C0020);};
+		0000000000000000000C0002 = {isa = PBXGroup; children = (0000000000000000000C0004, 0000000000000000000C0021, 0000000000000000000C0015, 0000000000000000000C0016, 0000000000000000000C0003); sourceTree = "<group>";};
+		0000000000000000000C0003 = {isa = PBXGroup; children = (0000000000000000000C0006, 0000000000000000000C0022); name = Products; sourceTree = "<group>";};
+		0000000000000000000C0004 = {isa = PBXFileSystemSynchronizedRootGroup; path = EngineP0; sourceTree = "<group>";};
+		0000000000000000000C0021 = {isa = PBXFileSystemSynchronizedRootGroup; path = EngineP0Tests; sourceTree = "<group>";};
+		0000000000000000000C0006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EngineP0.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		0000000000000000000C0022 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EngineP0Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+		0000000000000000000C0015 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>";};
+		0000000000000000000C0016 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = EngineP0.xcframework; path = ../build/EngineP0.xcframework; sourceTree = "<group>";};
+		0000000000000000000C0017 = {isa = PBXBuildFile; fileRef = 0000000000000000000C0016;};
+		0000000000000000000C0018 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000C0017); runOnlyForDeploymentPostprocessing = 0;};
+		0000000000000000000C0014 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		0000000000000000000C0023 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		0000000000000000000C0024 = {isa = PBXContainerItemProxy; containerPortal = 0000000000000000000C0001; proxyType = 1; remoteGlobalIDString = 0000000000000000000C0007; remoteInfo = EngineP0;};
+		0000000000000000000C0025 = {isa = PBXTargetDependency; target = 0000000000000000000C0007; targetProxy = 0000000000000000000C0024;};
+		0000000000000000000C0007 = {isa = PBXNativeTarget; buildConfigurationList = 0000000000000000000C0009; buildPhases = (0000000000000000000C0014, 0000000000000000000C0018); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (0000000000000000000C0004); name = EngineP0; productName = EngineP0; productReference = 0000000000000000000C0006; productType = "com.apple.product-type.application";};
+		0000000000000000000C0020 = {isa = PBXNativeTarget; buildConfigurationList = 0000000000000000000C0026; buildPhases = (0000000000000000000C0023); buildRules = (); dependencies = (0000000000000000000C0025); fileSystemSynchronizedGroups = (0000000000000000000C0021); name = EngineP0Tests; productName = EngineP0Tests; productReference = 0000000000000000000C0022; productType = "com.apple.product-type.bundle.unit-test";};
+		0000000000000000000C0008 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000C0010, 0000000000000000000C0011); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		0000000000000000000C0009 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000C0012, 0000000000000000000C0013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		0000000000000000000C0026 = {isa = XCConfigurationList; buildConfigurations = (0000000000000000000C0027, 0000000000000000000C0028); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		0000000000000000000C0010 = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 18.0; SDKROOT = iphoneos; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = "1,2"; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UIFileSharingEnabled = YES; ALWAYS_SEARCH_USER_PATHS = NO; ARCHS = arm64; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES;}; name = Debug;};
+		0000000000000000000C0011 = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 18.0; SDKROOT = iphoneos; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = "1,2"; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UIFileSharingEnabled = YES; ALWAYS_SEARCH_USER_PATHS = NO; ARCHS = arm64; ENABLE_TESTABILITY = YES; SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";}; name = Release;};
+		0000000000000000000C0012 = {isa = XCBuildConfiguration; baseConfigurationReference = 0000000000000000000C0015; buildSettings = {PRODUCT_NAME = EngineP0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; OTHER_LDFLAGS = "$(inherited) -lresolv -framework CoreFoundation -framework Security";}; name = Debug;};
+		0000000000000000000C0013 = {isa = XCBuildConfiguration; baseConfigurationReference = 0000000000000000000C0015; buildSettings = {PRODUCT_NAME = EngineP0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; OTHER_LDFLAGS = "$(inherited) -lresolv -framework CoreFoundation -framework Security";}; name = Release;};
+		0000000000000000000C0027 = {isa = XCBuildConfiguration; baseConfigurationReference = 0000000000000000000C0015; buildSettings = {PRODUCT_NAME = EngineP0Tests; PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios.enginep0.tests; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EngineP0.app/EngineP0"; BUNDLE_LOADER = "$(TEST_HOST)";}; name = Debug;};
+		0000000000000000000C0028 = {isa = XCBuildConfiguration; baseConfigurationReference = 0000000000000000000C0015; buildSettings = {PRODUCT_NAME = EngineP0Tests; PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios.enginep0.tests; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EngineP0.app/EngineP0"; BUNDLE_LOADER = "$(TEST_HOST)";}; name = Release;};
+	};
+	rootObject = 0000000000000000000C0001;
+}
