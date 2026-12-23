@@ -16,7 +16,7 @@ what is not proven; the next work is in [`plan.md`](plan.md).
 | Loading, no connection, errors, "sign in again", "update the app" | One message, for the case that the interface does not start |
 | Pages, editor, lists, search, settings, the top bar with its back button, the sidebar of a wide window | Bottom bar, the swipe back |
 | The rules for what counts as connected, and time limits | Carrying requests, and reporting how one failed |
-| All words, colors and motion times | Keeping and renewing the sign-in; notifications, share sheet, quick capture, app lock |
+| All words, colors and motion times | Keeping and renewing the sign-in; notifications, share sheet, quick capture. An app lock comes later, once the app is stable |
 
 The app builds no sign-in, welcome, loading or connection view of its own. Its
 one message is: "PetalBook could not start. Restart the app, or install it
@@ -137,7 +137,7 @@ Rules read on 2026-12-21; check them again before submitting.
 
 | Rule | What the app needs |
 |---|---|
-| 4.2 Minimum functionality | More than a repackaged website: native navigation, quick capture, share sheet, notifications, app lock |
+| 4.2 Minimum functionality | More than a repackaged website: native navigation, quick capture, share sheet, notifications |
 | 2.5.2 Downloaded code | Updates of the interface only correct what is there |
 | 4.8 Login services | Sign in with Apple beside Google and GitHub |
 | 5.1.1(v) Accounts | Deleting the account from inside the app |
