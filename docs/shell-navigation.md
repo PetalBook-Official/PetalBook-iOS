@@ -3,6 +3,7 @@
 [简体中文](shell-navigation.zh-CN.md)
 
 **There is one set of navigation at any time.** In a window narrower than 768 pt it is the system's bar at the bottom;
+on a closed iPhone Duo it is the system's bar at the side, under the clock, and the page keeps clear of that strip;
 from 768 pt it is the web's own sidebar, and the app adds nothing. The window has one web view, which is replaced only
 when an [update of the interface](interface-updates.md) does not start,
 so an open page and unsaved text stay when the window changes its size.
@@ -15,7 +16,7 @@ without it, no bar is shown.
 | | |
 |---|---|
 | The web decides | whether the bar shows, which entry is selected, how many are unread, whether something can be made; what each entry opens, and its place |
-| The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom, and gives way to the keyboard |
+| The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -44,6 +45,8 @@ other entries still showed the pages of the person before.
 | Dark; the bar in Chinese | Works | iPhone 17e simulator, iOS 27.2 |
 | Larger text | **No effect**, on the web or the bar | The same |
 | iPad: full width in portrait with this build; light; the smallest and largest | **Not tested** | |
+| Closed iPhone Duo: the bar at the side, upright and on its side; the page never under the clock or the camera, also while it turns, opens, closes or comes back from the background | Works | iPhone Duo simulator, iOS 27.2 |
+| iPhone Duo, a real one | **Not tested** | |
 | An iPhone on its side | **Not tested** | |
 | The swipe from the left edge with a finger | **Not tested** | |
 | Split View (half, third); floating keyboard; hardware keyboard | **Not tested** | |

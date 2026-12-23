@@ -21,11 +21,9 @@ import WebKit
         let frame = webView.convert(webView.bounds, to: window)
         // The web handles the other edges.
         #expect(frame.maxY == window.bounds.maxY)
-        // A closed iPhone Duo has its column beside the page.
-        var strip: CGFloat = 0
-        if #available(iOS 27.1, *), window.traitCollection.verticalBarEdge != .unspecified, window.bounds.width < ShellRules.wide {
-            strip = window.safeAreaInsets.left + window.safeAreaInsets.right
-        }
+        // A closed iPhone Duo has its status and its bar beside the page.
+        let safe = window.safeAreaInsets
+        let strip = window.bounds.width < ShellRules.wide && (safe.left > 0) != (safe.right > 0) ? safe.left + safe.right : 0
         #expect(frame.width == window.bounds.width - strip)
         #expect(frame.minY >= window.safeAreaInsets.top && frame.minY < window.safeAreaInsets.top + 60)
 
