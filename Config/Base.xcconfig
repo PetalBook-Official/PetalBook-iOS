@@ -1,4 +1,4 @@
-// Settings shared by both configurations. Signing lives in Local.xcconfig,
+// Settings shared by all configurations. Signing lives in Local.xcconfig,
 // which is not committed: copy Local.example.xcconfig to make one.
 PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios
 CODE_SIGN_STYLE = Automatic

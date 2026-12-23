@@ -1,12 +1,23 @@
 #!/bin/sh
-# Compiles the origin in build/server.json into the app, so nothing at run time
-# can point the app at another server.
+# Compiles the server's origin into the app, so nothing at run time can point the app at another server.
+# It is the one in build/server.json. Only the Test configuration takes another, TEST_SERVER, and needs it.
 set -eu
-origin=$(/usr/bin/plutil -extract origin raw -o - "$SCRIPT_INPUT_FILE_1")
+fail() { echo "error: $from: $1" >&2; exit 1; }
+if [ "$CONFIGURATION" = Test ]; then
+  from=TEST_SERVER
+  origin=${TEST_SERVER-}
+  [ -n "$origin" ] || fail "a test build needs the address of its server: scripts/test-build.sh <address>"
+else
+  from=build/server.json
+  [ -z "${TEST_SERVER-}" ] || fail "TEST_SERVER is for the Test configuration only, not for $CONFIGURATION"
+  origin=$(/usr/bin/plutil -extract origin raw -o - "$SCRIPT_INPUT_FILE_1")
+fi
 case "$origin" in
-  *[!A-Za-z0-9.:/-]*) echo "error: build/server.json: not a plain origin" >&2; exit 1 ;;
-  https://*/* | https://:* | https://) echo "error: build/server.json: an origin has a host and no path" >&2; exit 1 ;;
+  *[!A-Za-z0-9.:/-]*) fail "not a plain origin" ;;
+  https://*/* | https://:* | https://) fail "an origin has a host and no path" ;;
   https://*) ;;
-  *) echo "error: build/server.json: the origin must be https" >&2; exit 1 ;;
+  *) fail "the origin must be https" ;;
 esac
-printf 'enum BuiltOrigin {\n    static let server = "%s"\n}\n' "$origin" > "$SCRIPT_OUTPUT_FILE_0"
+new=$(printf 'enum BuiltOrigin {\n    static let server = "%s"\n}' "$origin")
+# Runs with every build, and leaves an equal file alone, so that nothing is compiled again for it.
+[ "$new" = "$(cat "$SCRIPT_OUTPUT_FILE_0" 2>/dev/null || true)" ] || printf '%s\n' "$new" > "$SCRIPT_OUTPUT_FILE_0"

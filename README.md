@@ -26,7 +26,8 @@ The design is in Core's
 what is decided and what is open for phones.
 
 How the shell behaves, the iPad layout and what review asks for:
-[`docs/shell.md`](docs/shell.md).
+[`docs/shell.md`](docs/shell.md). The build for testers:
+[`docs/test-build.md`](docs/test-build.md).
 
 ## What comes next
 

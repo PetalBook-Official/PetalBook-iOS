@@ -196,6 +196,19 @@ import WebKit
         #expect(shell.tabBar.isHidden)
     }
 
+    @Test func theInterfaceCanTellATestBuild() throws {
+        let info = try #require(try ShellBridge().answer("shell.info", [:]) as? [String: Any])
+        #if DEBUG
+        #expect(info["channel"] as? String == "development")
+        #elseif TEST_BUILD
+        #expect(info["channel"] as? String == "test")
+        #expect(Origin.current == Origin(BuiltOrigin.server))
+        #else
+        #expect(info["channel"] as? String == "release")
+        #endif
+        #expect((info["build"] as? String)?.isEmpty == false)
+    }
+
     @Test func thePageSeesTheBridge() async throws {
         let shell = Shell.make()
         shell.loadViewIfNeeded()

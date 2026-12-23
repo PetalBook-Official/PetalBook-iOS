@@ -1,0 +1,63 @@
+# 给测试者的构建
+
+[English](test-build.md)
+
+用于 TestFlight 内部测试：与正式版（Release）相同，只是连接测试服务器。它不是提交到 App Store 的版本。
+
+| | 正式版（Release） | 测试版（Test） |
+|---|---|---|
+| 服务器 | 官方服务器，取自 `build/server.json`；传入其他地址会停止构建 | 构建时传入；没有传入会停止构建 |
+| 主屏幕上的名称 | PetalBook | PetalBook Test |
+| `shell.info` 里的 `channel` | `release` | `test` |
+| 界面更新 | 关闭 | 关闭 |
+| 标识符（Bundle ID） | `app.petalbook.ios` | 相同 |
+
+两者运行时都不能改连其他服务器。`scripts/server-origin.test.sh` 检查各配置接受哪个地址。
+
+## 制作
+
+```bash
+scripts/web.sh ../PetalBook-Core
+scripts/test-build.sh https://test.example.com:8443
+```
+
+- 地址用 `https`，带端口，不带路径。它不写进本仓库，但拿到 App 的人可以从中读出来。
+- 地址后面可以加版本号和构建号，例如 `… 0.1.0 7`。不写时，版本号用项目里的，构建号用当前的 UTC 时间（精确到分钟），
+  所以总比上一次大。
+- 归档放在 `build/`，git 会忽略它。
+- `Config/Local.xcconfig` 里没有 `DEVELOPMENT_TEAM` 时，脚本停在签名这一步，留下未签名的归档，退出码为 3。它从不上传。
+
+## 上传需要的内容
+
+2026-12-24 查阅了 Apple 的说明。
+
+| 项目 | 状态 |
+|---|---|
+| 图标 | 已有，归档里也有 |
+| 隐私清单 | 已有。现在写明了使用 `UserDefaults`（理由 `CA92.1`，App 自己的设置）：缺少这一项，App Store Connect [不接受](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) |
+| 加密 | `ITSAppUsesNonExemptEncryption` 为 `NO`：只使用 iOS 自带的加密，用于 `https` 和检查签名。**需要负责人确认**，因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
+| 相机 | 已有 |
+| 麦克风 | 已补上：文件选择里的“录像”需要它 |
+| 位置、通讯录、通知 | 没有使用 |
+| 照片图库 | 选择图片不需要说明。iOS 是否会提供“把页面里的图片存到照片”还不确定；如果会，就需要一条说明 |
+| 隐私政策、收集哪些数据、审核 | 没有查：外部测试和 App Store 才涉及 |
+
+## 负责人要做的
+
+1. 在开发者账户里建立标识符 `app.petalbook.ios`，并在 App Store Connect 里建立 App。
+   在此之前先决定测试版要不要用单独的标识符。如果相同，以后从 App Store 安装的正式版会取代测试版，
+   并看到设备上连接测试服务器时写的草稿。
+2. 在负责签名的 Mac 上登录 Xcode，并把团队写进 `Config/Local.xcconfig`。
+3. 用测试服务器的地址运行 `scripts/test-build.sh`，在 Xcode 的 Organizer 里打开归档，上传用于内部测试。
+4. 在 TestFlight 里建立内部测试组并加入测试者，他们必须是 App Store Connect 的用户。每个构建可用 90 天。
+
+## Core 还要补的
+
+设置里没有“关于”，网页也不调用 `shell.info`，所以 App 里面看不出是测试版，只有主屏幕上的名称能看出来。
+希望 Core 在设置里加上“关于”，显示版本；`channel` 为 `test` 时注明“测试版”。
+`shell.info` 提供 `app`（`0.1.0`）、`channel`（`development`、`test` 或 `release`），以及新增的 `build`（`202612240130`）；
+Core 的 `docs/design/apps.md` §7.2 的约定里还没有 `build`。
+
+## 未测试
+
+签名和上传；在真机上运行；用相机录制有声音的视频；把页面里的图片存到照片；Apple 是否接受这个归档。
