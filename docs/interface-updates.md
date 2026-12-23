@@ -5,13 +5,16 @@
 The app's half of §10 of Core's
 [`docs/design/apps.md`](https://github.com/PetalBook-Official/PetalBook-Core/blob/main/docs/design/apps.md#10-updates-and-compatibility).
 **It works against a test server, and is off in Release** until there are real keys.
-**Updates must stay off until Core's web calls `app.ready`.** Today it never does, so the
-app would leave every update after 20 seconds.
+Core's web calls `app.ready` (Core PR 261). Every update has to be built from a Core that
+does (PR 261 or later), else each app leaves it after 20 seconds and does not try it again.
+If the interface in the package does not call it, the app only asks for updates later,
+after 25 seconds in front.
 
 What the app needs of the call: it comes well within 20 seconds even when the server does
-not answer, and it does not come from an interface that crashed. Core's branch does so: a
+not answer, and it does not come from an interface that crashed. Core's web does so: a
 loading view counts only after a wait, so the call comes at the latest about 10 seconds
-after the start. The app's 20 seconds must not be made shorter than that allows.
+after the start. The app's 20 seconds, and the 12 after which a start cut short counts,
+must not be made shorter than that allows.
 
 ## What happens
 
@@ -33,7 +36,7 @@ after the start. The app's 20 seconds must not be made shorter than that allows.
    one comes back at once and that version is not tried again. It gets a new web view, so
    this also works when the new interface hangs, and no swipe brings that one back.
 5. A start that ends before the 20 seconds counts if the interface was in front for at
-   least 5 seconds. After the third one the version has failed too. A start that nobody saw
+   least 12 seconds. After the third one the version has failed too. A start that nobody saw
    does not count. After each start that was cut short, the next one shows the last good
    interface, in case the new one ends the app.
 
@@ -123,24 +126,26 @@ For an update of the interface:
 
 1. Go through the changes: only faults, wording, looks and speed, and no new entry, page or
    call (guideline 2.5.2). Anything else waits for a release of the app.
-2. Its version is the moment it is built, so higher than every one before. It has to be
+2. Build it from a Core that calls `app.ready` (Core PR 261 or later): each app leaves one
+   without the call after 20 seconds and does not try it again.
+3. Its version is the moment it is built, so higher than every one before. It has to be
    higher than the one in the package too.
-3. Raise `serial` with every list, also when a version is only taken off, and whichever key
+4. Raise `serial` with every list, also when a version is only taken off, and whichever key
    signs.
-4. Sign with the key in use. With the reserve only when that one is lost or stolen, and from
+5. Sign with the key in use. With the reserve only when that one is lost or stolen, and from
    then on only with the reserve.
 
 ## Before updates are turned on
 
 Everything that is missing, in an order that works. "iOS" is this repository, "Core" and
-"Server" the maintainer's side. None of these steps is done yet.
+"Server" the maintainer's side. Only step 3 is done.
 
 | # | Step | Who | Needs | Done when |
 |---|---|---|---|---|
 | 1 | The test server for devices and real answers is made (`--host`, `--keys`, `--api`), and not yet tried on a device | iOS | | A Debug build with `DEV_ORIGIN` and both keys set for the test server, opened from the Home Screen of a real iPhone, uses the fetched interface at the next start |
-| 2 | Core reports `app.ready` (Core PR 238), and that Core is in `vendor-web` | Core, iOS | 1; Core's branch for transitions, merged before it | The Core in `vendor-web` contains PR 238 and PR 241. Its real interface, given as an update, is kept after 20 seconds, with the server answering and without a network |
-| 3 | The exception for a silent server goes: the places marked `UNTIL CORE PR 238`, the tests marked "Goes with Core PR 238", the row in the table below. A start cut short counts from 12 seconds in front, not 5: without a network a good interface needs about 10 to report | iOS | 2 | No mark is left, and the documents and comments say 12 seconds everywhere. New test: an interface that reports after 10 seconds and is closed after 7, three times in a row, has not failed |
-| 4 | The steps of a release say: the interface in the package is higher than that of the app before **and** than every update published; with a new app, the update for older ones carries `before` | iOS | With 3 | Both languages say so |
+| 2 | Core reports `app.ready` (Core PR 261, merged), and that Core is in `vendor-web` | Core, iOS | 1 | The Core in `vendor-web` contains PR 261 and PR 241. Its real interface, given as an update, is kept after 20 seconds, with the server answering and without a network |
+| 3 | **Done.** A silent server is no exception: an interface that does not report within 20 seconds is not tried again, and a start cut short counts from 12 seconds in front, as without a network a good interface needs about 10 to report | iOS | | A test: an interface that reports after 10 seconds and is closed after 7, three times in a row, has not failed |
+| 4 | The steps of a release say: the interface in the package is higher than that of the app before **and** than every update published; with a new app, the update for older ones carries `before` | iOS | 3 | Both languages say so |
 | 5 | Core's tool, made in Core PR 247: it writes `web/dist/version.txt` and `navEntries.json`, packs an interface, and writes and signs the list, one file with the signature on its first line. The version is the UTC moment of building, made in one place | Core | | The number in the file and in the list are the same. The app takes a list and an archive made by the tool, and refuses each after one byte is changed (a test below, with `PB_TOOL_OUTPUT`). A correction can be built from the Core of a released app without what came to `main` since. The tool refuses a version or a `serial` that is not higher than all published ones |
 | 6 | Two key pairs, the one in use and the reserve. No private key lies on the server or in a repository, and the reserve's is kept apart from the other. It is settled who may sign and where the copies are kept. First key **lost or stolen**: publish a list signed with the reserve, at once after a theft, and release an app with the reserve first and a new reserve. An app that has not taken a list of the reserve, or was installed anew, still trusts a stolen key until it is updated from the store. Reserve lost or stolen: an app release with a new reserve. Both: an app release with new keys, and apps not updated get no more corrections | The owner decides, the maintainer carries it out | 5 | The two public keys are in `INTERFACE_KEY` and `INTERFACE_RESERVE_KEY`, and a list signed with either private one is taken |
 | 7 | The official server gives out `/app/ui/ios.list` and the archives over `https`, without a redirect and without cookies | Server | 5, the official server online | Both arrive unchanged, byte for byte. Archives are put up first and never overwritten; the list is replaced in one step, and no cache serves an old one. Without a list the answer is an error, and the app keeps the interface it has |
@@ -158,7 +163,7 @@ interface keeps drafts that it cannot read (Core PR 241).
 ## Where §10 leaves something open
 
 The app takes the careful reading. The maintainer confirmed these on 2026-12-23, except for
-the row marked "open" and the silent server, which is only for now.
+the row marked "open".
 
 | Open | What the app does |
 |---|---|
@@ -166,8 +171,7 @@ the row marked "open" and the silent server, which is only for now.
 | Version of the interface in the package | Its real version, written when it is built. An update has to be higher |
 | Lists from before the app | Refused by the lowest `serial` built in |
 | After an update of the app | Fetched interfaces are dropped, the new app's own is used. `serial` and the versions that failed are kept |
-| The start ends before the 20 seconds are over | The next one shows the last good one, the one after it tries again. The third that was in front for 5 seconds is a failure. One that ends the app sooner is not counted: it comes back at every other start until it is taken off the list |
-| **Until Core PR 238 is in `vendor-web`.** The server is silent: when the 20 seconds end, an `/api` request waits for its answer, or the last one failed | The last good one comes back, but the version gets another try, as above, and the start is not counted. If the silence begins only after 5 seconds and the app is closed before the 20 are over, the start does count, so a healthy version could fail after three such starts. The cost: a broken version comes back for 20 seconds at every other start for as long as the server is silent, for example without a network. §10 says "does not try that version again" without this exception. With that change a healthy interface reports without the server, and the exception goes |
+| The start ends before the 20 seconds are over | The next one shows the last good one, the one after it tries again. The third that was in front for 12 seconds is a failure. One that ends the app sooner is not counted: it comes back at every other start until it is taken off the list |
 | iOS prepares a start before anybody opens the app | Nothing to do: when iOS prewarms an app, none of the app's own code runs before a person opens it ([About the app launch sequence](https://developer.apple.com/documentation/uikit/about-the-app-launch-sequence), read on 2026-12-23) |
 | The end of the trial cannot be written down (full disk) | Tried again every 2 seconds while the app runs. If it ends before that, it counts as a start that ended early |
 | The state on the disk is damaged for good | The app's own interface, nothing deleted, and no updates until the app is installed again; to begin anew would forget `serial` |
@@ -197,7 +201,7 @@ Made on the iPhone 18 Pro simulator, iOS 27.2, with Core's web from `vendor-web/
 | A list at or below the lowest `serial`, on an app that remembers none | Refused |
 | A fetched version that is taken off the list, also after a trial that was cut short; one in use | Deleted at once; stays |
 | 25 seconds in front without `app.ready`; with it | Asks then; asks at once |
-| Three starts of 5 seconds without `app.ready`; of 4 seconds; with it at the third | Failed; not counted; good |
+| Three starts of 12 seconds without `app.ready`; of 11 seconds; with it at the third | Failed; not counted; good |
 | Wrong hash or size, another address, a redirect | Refused |
 | A server that sends more than was signed, a list over 1 MB, a signed size over 100 MB | Cut off at the limit, or not fetched |
 | Cookies stored in the app or set by the server | Not sent |
@@ -212,12 +216,13 @@ Made on the iPhone 18 Pro simulator, iOS 27.2, with Core's web from `vendor-web/
 | Right hash, but the archive cannot be unpacked | Fetched once, then not again; a higher version is |
 | Low Data Mode | Only the setting of the request is tested |
 | App updated, both keys changed, updates turned off | As above |
-| No `app.ready`; too late; in time; in the background; start cut short; silent server | As above |
+| No `app.ready`; too late; in time; in the background; start cut short | As above |
+| Reports after 10 seconds, closed after 7, three times | Not failed |
 | Whole app: fetched, used at the next start, a silent one left after 20 s, not fetched again, not used without keys | Passed (UI test) |
 | Whole app: an update of the reserve key after one of the first | Not shown under the open page; the next start shows the package's interface, the one after it the update; the first key is refused (UI test) |
 | Whole app: one whose script never ends | Left after 20 s (UI test) |
-| Core's real interface (13 MB) as an update, when the list was still two files | Fetched and shown; left after 20 s, as it does not call `app.ready` |
-| The same built, packed and signed by Core's tool from the branch of Core PR 238, with Core's sample server behind it (`--dir`, `--api`) | Fetched, used at the next start, reported, and kept after 28 s |
+| Core's real interface (13 MB) as an update, when the list was still two files | Fetched and shown; left after 20 s, as it did not call `app.ready` then |
+| The same built, packed and signed by Core's tool from the branch of Core PR 238 (closed; its work came in with PR 261, and the merged code has not been checked this way), with Core's sample server behind it (`--dir`, `--api`) | Fetched, used at the next start, reported, and kept after 28 s |
 | That archive with one byte changed, in the whole app | Refused, nothing left over |
 | Release build | No test address; updates off. With updates on, it stops for a missing, equal or bad key |
 | Keys and settings in `Local.xcconfig` (`xcodebuild -showBuildSettings`) | Debug takes them; Release does not |
@@ -238,7 +243,9 @@ The tests of the one list and of the reserve key failed on the code before them.
 build that updates; the bar at the bottom when an update brings other entries; the test server with a real device; a loss of power (only
 that each file is synced before it is named); the swipe back with a finger after an
 interface was left (only that there is nothing to go back to); Core's `app.ready`
-without a network, and when the first start is left for more than a minute.
+without a network, and when the first start is left for more than a minute. The tests of the
+12 seconds have not run on a simulator. There is no test of an interface that is left while
+the server does not answer.
 
 ## Do it again
 
