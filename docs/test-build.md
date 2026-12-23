@@ -74,3 +74,7 @@ gives `app` (`0.1.0`), `channel` (`development`, `test` or `release`) and, new, 
 Signing and the upload; the app on a device; a video with sound from the camera;
 saving a picture of a page to Photos; whether
 Apple takes the archive.
+
+Whether WebKit's tracking prevention removes the sign-in after some weeks: the cookies are
+in the web's store, and the server's own address is never opened as a page. Nothing points
+to it so far. Watch for testers who are signed out without having done so.
