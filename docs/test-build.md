@@ -50,9 +50,10 @@ Apple's pages were read on 2026-12-24.
 ## What the owner does
 
 1. In the developer account: the identifier `app.petalbook.ios`, and the app in App Store
-   Connect. Whether the test build gets an identifier of its own has to be decided before.
-   With the same one, a later app from the App Store takes the place of the test build and
-   finds the drafts on the device that were written with the test server.
+   Connect. The test build has the same identifier, so there is one app. A later app from
+   the App Store takes the place of the test build. As its server is another one, its first
+   start signs out and removes what the web kept on the device, also drafts that never
+   reached the test server. Files that were saved or shared from the app stay.
 2. On the Mac that signs: sign in to Xcode, and put the team into `Config/Local.xcconfig`.
 3. Run `scripts/test-build.sh` with the address of the test server, open the archive in
    Xcode's Organizer, and upload it for internal testing.

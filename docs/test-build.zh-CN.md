@@ -45,8 +45,9 @@ scripts/test-build.sh https://test.example.com:8443
 ## 负责人要做的
 
 1. 在开发者账户里建立标识符 `app.petalbook.ios`，并在 App Store Connect 里建立 App。
-   在此之前先决定测试版要不要用单独的标识符。如果相同，以后从 App Store 安装的正式版会取代测试版，
-   并看到设备上连接测试服务器时写的草稿。
+   测试版用同一个标识符，所以只有一个 App。以后从 App Store 安装的正式版会取代测试版；因为服务器不同，
+   它第一次启动时会退出登录，并清除网页存在设备上的数据，包括还没传到测试服务器的草稿。
+   从 App 里保存或分享出去的文件不受影响。
 2. 在负责签名的 Mac 上登录 Xcode，并把团队写进 `Config/Local.xcconfig`。
 3. 用测试服务器的地址运行 `scripts/test-build.sh`，在 Xcode 的 Organizer 里打开归档，上传用于内部测试。
 4. 在 TestFlight 里建立内部测试组并加入测试者，他们必须是 App Store Connect 的用户。每个构建可用 90 天。
