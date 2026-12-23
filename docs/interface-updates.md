@@ -244,7 +244,7 @@ build that updates; the bar at the bottom when an update brings other entries; t
 that each file is synced before it is named); the swipe back with a finger after an
 interface was left (only that there is nothing to go back to); Core's `app.ready`
 without a network, and when the first start is left for more than a minute. The tests of the
-12 seconds have not run on a simulator. There is no test of an interface that is left while
+12 seconds passed on the iPhone 18 Pro and iPad Pro 11-inch (M5) simulators, iOS 27.3. There is no test of an interface that is left while
 the server does not answer.
 
 ## Do it again
