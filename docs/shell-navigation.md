@@ -16,7 +16,7 @@ without it, no bar is shown.
 | | |
 |---|---|
 | The web decides | whether the bar shows, which entry is selected, how many are unread, whether something can be made; what each entry opens, and its place |
-| The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
+| The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom and whether the bar is at the side, leaves out the bar on a page that has no room for it, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
