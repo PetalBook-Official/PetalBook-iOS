@@ -65,6 +65,11 @@ struct ShellInsets: Equatable {
 
 /// Who navigates: under this width the bar at the bottom, from it the web's own sidebar. The same limit as the web's.
 enum ShellRules {
+    /// A window that is turned, not one that is made wider or narrower by hand.
+    static func turns(_ old: CGSize, to new: CGSize) -> Bool {
+        old.width != old.height && old.width == new.height && old.height == new.width
+    }
+
     static let wide: CGFloat = 768
 
     /// At the side a document has the bar too, but at the bottom it leaves no room for it: that also counts in the moment when
@@ -190,6 +195,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Of the page as it was before the window turned.
+    private(set) var picture: UIView?
+    var pictureLimit = Duration.milliseconds(800)
+
     override func viewDidLoad() {
         super.viewDidLoad()
         // Above the page, behind the clock: in the page's own color.
@@ -220,6 +229,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(dropPicture), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
@@ -251,12 +261,77 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let color = page.webView.underPageBackgroundColor
         guard view.backgroundColor != color else { return false }
         view.backgroundColor = color
+        view.window?.backgroundColor = color
         return true
     }
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         view.window?.overrideUserInterfaceStyle = Theme.saved.style
+        // Seen while the window turns and this view has not its new size yet. Black without it.
+        view.window?.backgroundColor = view.backgroundColor
+    }
+
+    // MARK: Turning
+
+    /// The page takes its new layout some frames after the window has turned, all at once. So a picture of the old
+    /// layout lies over it meanwhile, and fades when the new one is drawn.
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // In the background the system turns the app only to take its own pictures.
+        guard ShellRules.turns(view.bounds.size, to: size), UIApplication.shared.applicationState != .background else { return }
+        holdPicture()
+        coordinator.animate { [weak self] _ in
+            // The new size first, from the window down: what is waited for is a page of that size.
+            self?.view.window?.layoutIfNeeded()
+            self?.letPictureGo()
+        }
+    }
+
+    private func holdPicture() {
+        dropPicture()
+        guard page.webView.window != nil, let old = page.webView.snapshotView(afterScreenUpdates: false) else { return }
+        old.frame = page.webView.frame
+        let ground = UIView(frame: view.bounds)
+        ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ground.backgroundColor = view.backgroundColor
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityElementsHidden = true
+        ground.addSubview(old)
+        view.insertSubview(ground, aboveSubview: page.webView)
+        picture = ground
+        // A page that hangs must not stay behind its picture. (A Duo's page hears late what to keep clear of.)
+        let limit = hasSideBars ? pictureLimit + .milliseconds(700) : pictureLimit
+        Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            self?.fade(ground)
+        }
+    }
+
+    private func letPictureGo() {
+        guard let picture else { return }
+        Task { [weak self] in
+            await self?.settlingShape?.value
+            guard let web = self?.page.webView else { return }
+            // WebKit answers when the page has drawn itself as it now is. The image itself is not used.
+            let one = WKSnapshotConfiguration()
+            one.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            _ = try? await web.takeSnapshot(configuration: one)
+            self?.fade(picture)
+        }
+    }
+
+    private func fade(_ old: UIView) {
+        guard picture === old, old.alpha == 1 else { return }
+        if UIAccessibility.isReduceMotionEnabled { return dropPicture() }
+        UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { old.alpha = 0 } completion: { [weak self] _ in
+            if self?.picture === old { self?.dropPicture() }
+        }
+    }
+
+    @objc private func dropPicture() {
+        picture?.removeFromSuperview()
+        picture = nil
     }
 
     override func viewSafeAreaInsetsDidChange() {
