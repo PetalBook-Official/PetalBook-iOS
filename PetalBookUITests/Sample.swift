@@ -30,6 +30,26 @@ extension XCUIApplication {
         return page
     }
 
+    /// The system's bar, which is a toolbar in the strip of a closed iPhone Duo: the one with the five entries, in any
+    /// language. The page has toolbars of its own, and the keyboard can have one.
+    var systemBar: XCUIElement {
+        if tabBars.firstMatch.exists { return tabBars.firstMatch }
+        var before = 0
+        func buttons(_ element: XCUIElementSnapshot) -> Int {
+            element.children.reduce(element.elementType == .button ? 1 : 0) { $0 + buttons($1) }
+        }
+        func isFound(_ element: XCUIElementSnapshot, inPage: Bool) -> Bool {
+            let inPage = inPage || element.elementType == .webView
+            if element.elementType == .toolbar {
+                if !inPage, buttons(element) == 5 { return true }
+                before += 1
+            }
+            return element.children.contains { isFound($0, inPage: inPage) }
+        }
+        guard let tree = try? snapshot(), isFound(tree, inPage: false) else { return tabBars.firstMatch }
+        return toolbars.element(boundBy: before)
+    }
+
     /// Another device wrote on the sample page since: the web's question covers the editor.
     func useTheServersDraft() {
         let other = webViews.buttons["Use the draft on the server"]
@@ -39,7 +59,7 @@ extension XCUIApplication {
     /// Puts the cursor at the end of the body's first line: its middle can be far under the screen.
     func tapFirstLine(file: StaticString = #filePath, line: UInt = #line) {
         // On a phone that line is under the bar at the bottom, or under the low screen of a closed iPhone Duo.
-        if tabBars.firstMatch.exists || otherElements["navColumn"].exists { swipeUp(velocity: .slow) }
+        if systemBar.exists { swipeUp(velocity: .slow) }
         webViews.textViews["Body"].coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 14)).tap()
         waitForKeyboard(file: file, line: line)
     }

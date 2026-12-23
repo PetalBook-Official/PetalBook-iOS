@@ -10,39 +10,44 @@ import WebKit
     private let camera = CGRect(x: 382, y: 0, width: 84, height: 174)
     private let open = CGSize(width: 951, height: 669)
 
-    @Test func theColumnStandsUnderTheCameraInTheStrip() {
-        #expect(ShellRules.column(closed, safe: closedSafe, edge: .right, reserved: [camera]) == CGRect(x: 382, y: 186, width: 84, height: 458))
+    @Test func theStripIsBesideThePage() {
+        #expect(ShellRules.strip(closed, safe: closedSafe, edge: .right) == CGRect(x: 382, y: 0, width: 84, height: 678))
         let mirrored = UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)
-        #expect(ShellRules.column(closed, safe: mirrored, edge: .left, reserved: [camera.offsetBy(dx: -382, dy: 0)])
-                == CGRect(x: 0, y: 186, width: 84, height: 458))
-        // What is reserved at the foot of the strip is kept clear too.
-        #expect(ShellRules.column(closed, safe: closedSafe, edge: .right, reserved: [CGRect(x: 382, y: 600, width: 84, height: 78)])
-                == CGRect(x: 382, y: 12, width: 84, height: 588))
-        // What is reserved elsewhere is none of its business.
-        #expect(ShellRules.column(closed, safe: closedSafe, edge: .right, reserved: [CGRect(x: 0, y: 0, width: 80, height: 90)])?.minY == 12)
+        #expect(ShellRules.strip(closed, safe: mirrored, edge: .left) == CGRect(x: 0, y: 0, width: 84, height: 678))
     }
 
     @Test func otherwiseTheBarIsAtTheBottom() {
-        #expect(ShellRules.column(closed, safe: closedSafe, edge: nil, reserved: []) == nil)
-        #expect(ShellRules.column(closed, safe: closedSafe, edge: .left, reserved: []) == nil, "no strip on that side")
-        #expect(ShellRules.column(open, safe: closedSafe, edge: .right, reserved: []) == nil, "a wide window")
-        // Too low for five entries of 44 points.
-        #expect(ShellRules.column(CGSize(width: 466, height: 439), safe: closedSafe, edge: .right, reserved: [camera]) == nil)
+        #expect(ShellRules.strip(closed, safe: closedSafe, edge: nil) == nil)
+        #expect(ShellRules.strip(closed, safe: closedSafe, edge: .left) == nil, "no strip on that side")
+        #expect(ShellRules.strip(open, safe: closedSafe, edge: .right) == nil, "a wide window")
     }
 
-    @Test func theKeyboardHidesTheColumnOnlyWhereItCoversIt() {
-        let column = CGRect(x: 382, y: 186, width: 84, height: 458)
-        #expect(ShellRules.covers(CGRect(x: 0, y: 400, width: 466, height: 278), column))
-        #expect(!ShellRules.covers(CGRect(x: 0, y: 400, width: 382, height: 278), column))
+    @Test func thePageKeepsClearOfTheSide() {
+        let right = CGRect(x: 382, y: 0, width: 84, height: 678), left = right.offsetBy(dx: -382, dy: 0)
+        let mirrored = UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)
+        #expect(ShellRules.side(closed, safe: closedSafe, edge: .right) == right)
+        #expect(ShellRules.side(closed, safe: closedSafe, edge: nil) == right)
+        #expect(ShellRules.side(closed, safe: mirrored, edge: nil) == left)
+        #expect(ShellRules.side(closed, safe: closedSafe, edge: .left) == right, "the edge of a moment ago")
+        #expect(ShellRules.side(open, safe: closedSafe, edge: nil) == nil, "a wide window")
+        // An ordinary iPhone: upright, and a small one on its side, whose page keeps clear by itself.
+        #expect(ShellRules.side(CGSize(width: 402, height: 874), safe: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0), edge: nil) == nil)
+        #expect(ShellRules.side(CGSize(width: 693, height: 320), safe: UIEdgeInsets(top: 0, left: 44, bottom: 21, right: 44), edge: nil) == nil)
+    }
+
+    @Test func theKeyboardHidesTheBarInTheStripOnlyWhereItCoversIt() {
+        let strip = CGRect(x: 382, y: 0, width: 84, height: 678)
+        #expect(ShellRules.covers(CGRect(x: 0, y: 400, width: 466, height: 278), strip))
+        #expect(!ShellRules.covers(CGRect(x: 0, y: 400, width: 382, height: 278), strip))
     }
 
     @Test func whereTheWebViewIs() {
-        let column = CGRect(x: 382, y: 186, width: 84, height: 458)
-        #expect(ShellRules.webFrame(closed, top: 0, column: column, shared: false) == CGRect(x: 0, y: 0, width: 382, height: 678))
-        #expect(ShellRules.webFrame(closed, top: 0, column: column.offsetBy(dx: -382, dy: 0), shared: false) == CGRect(x: 84, y: 0, width: 382, height: 678))
-        #expect(ShellRules.webFrame(open, top: 82, column: nil, shared: false) == CGRect(x: 0, y: 82, width: 951, height: 587))
-        #expect(ShellRules.webFrame(closed, top: 0, column: column, shared: true) == CGRect(origin: .zero, size: closed))
-        #expect(ShellRules.webFrame(open, top: 82, column: nil, shared: true) == CGRect(origin: .zero, size: open))
+        let strip = CGRect(x: 382, y: 0, width: 84, height: 678)
+        #expect(ShellRules.webFrame(closed, top: 0, side: strip, shared: false) == CGRect(x: 0, y: 0, width: 382, height: 678))
+        #expect(ShellRules.webFrame(closed, top: 0, side: strip.offsetBy(dx: -382, dy: 0), shared: false) == CGRect(x: 84, y: 0, width: 382, height: 678))
+        #expect(ShellRules.webFrame(open, top: 82, side: nil, shared: false) == CGRect(x: 0, y: 82, width: 951, height: 587))
+        #expect(ShellRules.webFrame(closed, top: 0, side: strip, shared: true) == CGRect(origin: .zero, size: closed))
+        #expect(ShellRules.webFrame(open, top: 82, side: nil, shared: true) == CGRect(origin: .zero, size: open))
     }
 
     private let flat = UIEdgeInsets(top: 82, left: 0, bottom: 34, right: 0)
@@ -74,7 +79,7 @@ import WebKit
         let pad = UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0)
         #expect(insets(CGSize(width: 1024, height: 1366), pad, top: 32, bottom: 20) == ShellInsets(top: 32, bottom: 20))
         let phone = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
-        #expect(insets(CGSize(width: 402, height: 874), phone, top: 62, bottom: 83, reserved: [CGRect(x: 138, y: 0, width: 126, height: 50)])
+        #expect(insets(CGSize(width: 402, height: 874), phone, top: 62, bottom: 83, reserved: [CGRect(x: 0, y: 0, width: 402, height: 54)])
                 == ShellInsets(top: 62, bottom: 83))
         // What is left of the status beside the page, a moment after the safe area lay it flat.
         #expect(insets(open, flat, top: 82, bottom: 34, reserved: [CGRect(x: 867, y: 0, width: 84, height: 124)]) == ShellInsets(top: 82, bottom: 34))
@@ -184,6 +189,20 @@ import WebKit
         #expect(events.last.map { $0 as NSDictionary } == shell.insets.payload as NSDictionary)
     }
 
+    /// The system can leave out the edge while the clock and the camera still are at the side: the page never lies under them.
+    @Test func withoutAnEdgeThePageKeepsClearOfTheStatusToo() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        page.leaveAStrip(.right)
+        shell.systemEdge = { _ in nil }
+        shell.view.setNeedsLayout()
+        page.window.layoutIfNeeded()
+        shell.set(NavBar(visible: true))
+        #expect(shell.page.webView.frame.maxX == shell.view.bounds.width - 84)
+        #expect(!shell.tabBar.isHidden && shell.systemBar?.layer.isHidden == true, "the bar is where the system has it")
+    }
+
     /// The trait can come before the new size.
     @Test func theEdgeAloneIsNotToldApart() async throws {
         let page = try await FakePage(edge: nil)
@@ -200,36 +219,35 @@ import WebKit
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
-        let column = try #require(shell.column)
-        #expect(shell.tabBar.isHidden && !column.isHidden, "the column in place of the bar")
+        let system = try #require(shell.systemBar)
+        #expect(shell.tabBar.isHidden && !system.layer.isHidden, "the system's bar in place of ours")
         let events = try await page.heard()
         #expect(events.count == 2, "\(events)")
         shell.systemEdge = { _ in nil }
         shell.view.setNeedsLayout()
         page.window.layoutIfNeeded()
-        #expect(column.isHidden && !shell.tabBar.isHidden, "and the bar in place of the column")
+        #expect(system.layer.isHidden && system.isTabBarHidden && !shell.tabBar.isHidden, "and ours in place of the system's")
     }
 
-    /// What the system reserves can change during the wait, with no layout to say so.
-    @Test func whatIsReservedLateStillMovesTheColumn() async throws {
-        let page = try await FakePage(edge: .right)
+    /// What the system reserves can change during the wait, with no layout to say so: here the flat status of an open Duo.
+    @Test func whatIsReservedLateIsStillTold() async throws {
+        let page = try await FakePage(edge: nil)
         defer { page.close() }
         let shell = page.shell
+        shell.hasSideBars = true
         var reserved: [CGRect] = []
         shell.systemReserved = { _ in reserved }
-        shell.additionalSafeAreaInsets.right = 84
+        shell.additionalSafeAreaInsets.top = 82
         page.window.layoutIfNeeded()
         try await page.share(true)
-        shell.set(NavBar(visible: true))
         try await Task.sleep(for: .seconds(1))
         #expect(try await page.listen() == "1")
-        let column = try #require(shell.column)
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
-        reserved = [CGRect(x: shell.view.bounds.width - 84, y: 0, width: 84, height: 174)]
+        reserved = [CGRect(x: shell.view.bounds.width - 144, y: 0, width: 144, height: 82)]
         let events = try await page.heard()
-        #expect(column.center.y - column.bounds.height / 2 == 186, "under what is reserved")
         #expect(events.count == 2, "\(events)")
+        #expect((events.last?["row"] as? [String: Any])?["right"] as? Int == 144)
     }
 
     /// An ordinary iPhone turns and brings its keyboard with nothing to wait for.
@@ -254,16 +272,16 @@ import WebKit
         #expect(page.shell.hasSideBars == duo)
     }
 
-    /// A keyboard can stay docked and still leave the column, or come to cover it.
-    @Test func theColumnFollowsADockedKeyboard() async throws {
+    /// A keyboard can stay docked and still leave the strip, or come to cover it.
+    @Test func theBarInTheStripFollowsADockedKeyboard() async throws {
         let page = try await FakePage(edge: .right)
         defer { page.close() }
         let shell = page.shell
         shell.additionalSafeAreaInsets.right = 84
         page.window.layoutIfNeeded()
         shell.set(NavBar(visible: true))
-        let column = try #require(shell.column)
-        #expect(!column.isHidden)
+        let layer = try #require(shell.systemBar?.layer)
+        #expect(!layer.isHidden)
         let screen = page.window.screen
         func keyboard(width: CGFloat) {
             let frame = CGRect(x: 0, y: 400, width: width, height: screen.bounds.height - 400)
@@ -272,48 +290,218 @@ import WebKit
                                                        UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])
         }
         keyboard(width: screen.bounds.width)
-        #expect(column.isHidden, "covered")
+        #expect(layer.isHidden, "covered")
         keyboard(width: 200)
-        #expect(!column.isHidden, "stops short")
+        #expect(!layer.isHidden, "stops short")
         keyboard(width: screen.bounds.width)
-        #expect(column.isHidden, "covered again")
+        #expect(layer.isHidden, "covered again")
+    }
+
+    /// What it covers at the bottom, told to a page that keeps clear of nothing else: our bar, or the line to go home alone.
+    @Test func whatEachBarCoversAtTheBottom() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        shell.set(NavBar(visible: true))
+        #expect(shell.systemBar == nil, "an ordinary iPhone has none")
+        #expect(shell.insets == ShellInsets(bottom: shell.tabBar.bounds.height.rounded()))
+        #expect(shell.tabBar.bounds.height > shell.view.safeAreaInsets.bottom)
+
+        shell.systemEdge = { _ in .right }
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
+        #expect(shell.insets == ShellInsets(bottom: shell.view.safeAreaInsets.bottom.rounded()))
+        shell.set(NavBar(visible: false))
+        #expect(shell.insets == ShellInsets(bottom: shell.view.safeAreaInsets.bottom.rounded()), "hidden, the same")
+    }
+
+    @Test func theWebHidesAndShowsTheBarInTheStrip() async throws {
+        let page = try await FakePage(edge: .right)
+        defer { page.close() }
+        let shell = page.shell
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
+        let system = try #require(shell.systemBar)
+        // The page may have asked for it by itself.
+        shell.documentStarts()
+        #expect(system.layer.isHidden && system.isTabBarHidden, "nobody asked for it yet")
+        shell.set(NavBar(visible: true))
+        #expect(!system.layer.isHidden && !system.isTabBarHidden && system.layer.alpha == 1)
+        shell.set(NavBar(visible: false))
+        #expect(system.layer.isHidden && system.isTabBarHidden && shell.tabBar.isHidden, "it goes at once")
+        shell.set(NavBar(visible: true))
+        try await Task.sleep(for: .seconds(1))
+        #expect(!system.layer.isHidden && !system.isTabBarHidden && system.layer.alpha == 1 && shell.tabBar.isHidden)
+        shell.documentStarts()
+        #expect(system.layer.isHidden, "a new document")
+    }
+
+    /// It never starts again, and never moves from one view to another.
+    @Test func thePageStaysWhereItIsWhateverTheBarDoes() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell, web = shell.page.webView
+        _ = try await page.js("window.same = 'same'; return ''")
+        func check(_ when: Comment) {
+            #expect(shell.page.webView === web && web.superview === shell.view && shell.view.subviews.first === web, when)
+        }
+        shell.set(NavBar(visible: true))
+        check("bar at the bottom")
+        shell.systemEdge = { _ in .right }
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
+        check("closed")
+        let system = try #require(shell.systemBar)
+        for index in system.viewControllers!.indices {
+            press(system, index)
+            check("pressed \(index)")
+        }
+        shell.set(NavBar(visible: false))
+        check("hidden")
+        shell.systemEdge = { _ in .left }
+        shell.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 84, bottom: 0, right: 0)
+        page.window.layoutIfNeeded()
+        check("turned")
+        shell.systemEdge = { _ in nil }
+        shell.additionalSafeAreaInsets = .zero
+        page.window.layoutIfNeeded()
+        check("open")
+        #expect(try await page.js("return window.same ?? 'started again'") == "same")
+    }
+
+    /// What is pressed beside the strip is meant for the page, also where the system's bar is wider than the strip.
+    @Test(arguments: [ScreenSide.left, .right]) func thePageIsPressedBesideTheStrip(_ side: ScreenSide) async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        page.leaveAStrip(side)
+        shell.set(NavBar(visible: true))
+        let system = try #require(shell.systemBar)
+        let size = shell.view.bounds.size
+        // A stand-in for such a bar: not every simulator has one.
+        let wide = UIView(frame: CGRect(x: side == .left ? 0 : size.width - 132, y: 0, width: 132, height: size.height))
+        system.view.addSubview(wide)
+        func hit(_ x: CGFloat, _ y: CGFloat) -> UIView? {
+            shell.view.hitTest(CGPoint(x: side == .left ? x : size.width - x, y: y), with: nil)
+        }
+        for y in [150, 300, 450, 600] as [CGFloat] {
+            for x in [90, 110, 130, 200] as [CGFloat] {
+                #expect(hit(x, y)?.isDescendant(of: shell.page.webView) == true, "\(x), \(y)")
+            }
+            #expect(hit(42, y) === wide, "in the strip, the bar: \(y)")
+        }
+    }
+
+    @Test func anEntryInTheStripIsPressed() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        page.leaveAStrip(.right)
+        shell.set(NavBar(visible: true))
+        page.window.layoutIfNeeded()
+        let system = try #require(shell.systemBar)
+        let strip = system.layer.strip
+        // Elsewhere than on a closed iPhone Duo the system's bar is at the bottom: only its end is in the strip,
+        // and on an iPad there is room between its entries.
+        let stands = system.tabBar.bounds.height > system.tabBar.bounds.width
+        func entries() -> Set<UIView> {
+            var found: Set<UIView> = []
+            for y in stride(from: 5, to: strip.maxY, by: 10) {
+                for x in stride(from: strip.minX + 5, to: strip.maxX, by: 10) {
+                    guard let hit = shell.view.hitTest(CGPoint(x: x, y: y), with: nil), hit.isDescendant(of: system.layer) else { continue }
+                    if stands { #expect(hit is UIControl, "\(x), \(y): \(hit)") }
+                    found.insert(hit)
+                }
+            }
+            return found
+        }
+        #expect(stands ? entries().count == 5 : !entries().isEmpty)
+        shell.set(NavBar(visible: false))
+        #expect(entries().isEmpty, "a hidden bar")
+    }
+
+    @Test func ofMoreThanFiveEntriesTheStripHasTheFirstFive() throws {
+        let items = items() + items()
+        var pressed: [UITabBarItem] = []
+        let system = SystemBar { pressed.append($0) }
+        system.show(items, selected: items[4])
+        let tabs = try #require(system.viewControllers)
+        #expect(tabs.count == 5 && system.selectedIndex == 4)
+        press(system, 0)
+        #expect(pressed == [items[0]])
+        // It has no entry there, so nothing moves.
+        system.show(items, selected: items[5])
+        #expect(system.viewControllers == tabs && system.selectedIndex == 4)
+    }
+
+    /// As the system does it: it asks first.
+    private func press(_ system: SystemBar, _ index: Int) {
+        if system.tabBarController(system, shouldSelect: system.viewControllers![index]) { system.selectedIndex = index }
+    }
+
+    @Test func aPressInTheStripIsToldAndNewLeavesTheSelection() async throws {
+        let page = try await FakePage(edge: .right)
+        defer { page.close() }
+        let shell = page.shell
+        shell.additionalSafeAreaInsets.right = 84
+        page.window.layoutIfNeeded()
+        _ = try await page.js("window.pressed = []; petalbookShell.on('nav.select', (p) => window.pressed.push(p.id)); return ''")
+        let system = try #require(shell.systemBar)
+        shell.set(NavBar(active: "me", visible: true, canCreate: true))
+        #expect(system.selectedIndex == 4)
+        press(system, 2)
+        #expect(system.selectedIndex == 4 && shell.tabBar.selectedItem?.tag == 4, "New is no place")
+        shell.set(NavBar(active: "me", visible: true, canCreate: false))
+        press(system, 2)
+        #expect(system.selectedIndex == 4, "dimmed, and still pressed")
+        press(system, 3)
+        #expect(system.selectedIndex == 3 && shell.tabBar.selectedItem?.tag == 3)
+        // Before the web has answered: back to where it said it was.
+        press(system, 2)
+        #expect(system.selectedIndex == 4 && shell.tabBar.selectedItem?.tag == 4)
+        #expect(try await page.js("return window.pressed.join()") == "new,new,notifications,new")
+        // The web's word, not a press.
+        shell.set(NavBar(active: "home", visible: true))
+        #expect(system.selectedIndex == 0)
     }
 
     private func items() -> [UITabBarItem] {
         ["Home", "Search", "New"].map { UITabBarItem(title: $0, image: UIImage(systemName: "house"), selectedImage: UIImage(systemName: "house.fill")) }
     }
 
-    @Test func theColumnShowsTheItemsAndPassesAPressOn() {
+    @Test func theSystemsBarShowsTheItemsAndPassesAPressOn() {
         let items = items()
         var pressed: [UITabBarItem] = []
-        let column = NavColumn { pressed.append($0) }
-        column.show(items, selected: items[0])
-        #expect(column.entries.map { $0.title.text } == ["Home", "Search", "New"])
-        column.entries[1].sendActions(for: .touchUpInside)
+        let system = SystemBar { pressed.append($0) }
+        system.show(items, selected: items[0])
+        #expect(system.viewControllers?.map { $0.tabBarItem.title } == ["Home", "Search", "New"])
+        press(system, 1)
         #expect(pressed == [items[1]])
+        #expect(system.selectedIndex == 0, "nobody said that it is selected")
     }
 
-    @Test func theColumnShowsWhatIsSelectedUnreadAndDimmed() {
+    @Test func theSystemsBarShowsWhatIsSelectedUnreadAndDimmed() throws {
         let items = items()
         var pressed: [UITabBarItem] = []
-        let column = NavColumn { pressed.append($0) }
+        let system = SystemBar { pressed.append($0) }
+        let dimmed = UIImage(systemName: "plus")?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal)
         items[1].badgeValue = "99+"
+        items[2].image = dimmed
         items[2].accessibilityValue = "Unavailable"
-        column.show(items, selected: items[0])
-        let entries = column.entries
-        guard entries.count == 3 else { return #expect(entries.count == 3) }
-        #expect(entries.map { $0.accessibilityTraits.contains(.selected) } == [true, false, false])
-        #expect(entries.map { $0.title.textColor } == [.brand, .secondaryLabel, .tertiaryLabel])
-        #expect(entries.map { $0.badge.isHidden } == [true, false, true])
-        #expect(entries[1].badge.text == "99+" && entries[1].accessibilityValue == "Unread: 99+")
-        #expect(entries[2].accessibilityValue == "Unavailable")
-        entries[2].sendActions(for: .touchUpInside)
+        system.show(items, selected: items[0])
+        let tabs = try #require(system.viewControllers)
+        try #require(tabs.count == 3)
+        #expect(system.selectedIndex == 0)
+        #expect(tabs.map { $0.tabBarItem.badgeValue } == [nil, "99+", nil])
+        #expect(tabs[0].tabBarItem.selectedImage == items[0].selectedImage)
+        #expect(tabs[2].tabBarItem.image == dimmed && tabs[2].tabBarItem.isEnabled)
+        #expect(tabs[2].tabBarItem.accessibilityValue == "Unavailable")
+        press(system, 2)
         #expect(pressed == [items[2]], "dimmed, and still pressed")
         items[1].badgeValue = nil
-        column.show(items, selected: items[1])
-        #expect(column.entries == entries, "the same entries")
-        #expect(entries.map { $0.accessibilityTraits.contains(.selected) } == [false, true, false])
-        #expect(entries[1].badge.isHidden && entries[1].accessibilityValue == nil)
+        system.show(items, selected: items[1])
+        #expect(system.viewControllers == tabs, "the same tabs")
+        #expect(system.selectedIndex == 1 && tabs[1].tabBarItem.badgeValue == nil)
     }
 }
 
@@ -335,6 +523,16 @@ import WebKit
     func close() {
         window.isHidden = true
         window.rootViewController = nil
+    }
+
+    /// As a closed iPhone Duo does, which may have one there already.
+    func leaveAStrip(_ side: ScreenSide) {
+        let safe = shell.view.safeAreaInsets
+        shell.systemEdge = { _ in side }
+        if side == .left { shell.additionalSafeAreaInsets.left = max(0, 84 - safe.left) }
+        if side == .right { shell.additionalSafeAreaInsets.right = max(0, 84 - safe.right) }
+        shell.view.setNeedsLayout()
+        window.layoutIfNeeded()
     }
 
     func loaded() async throws {

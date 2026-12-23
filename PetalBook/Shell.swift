@@ -72,33 +72,33 @@ enum ShellRules {
     /// Of the open Duo's screen: controls this far in are clear of its round corners.
     private static let corner: CGFloat = 26
 
-    /// Where the entries stand one above the other: in the strip that a closed iPhone Duo leaves beside the page, clear of
-    /// what is reserved in it. Nil where the bar belongs at the bottom, also when the strip is too low for five entries.
-    static func column(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?, reserved: [CGRect]) -> CGRect? {
+    /// What a closed iPhone Duo leaves beside the page: there the system has its bar. Nil where the bar belongs at the bottom.
+    static func strip(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?) -> CGRect? {
         guard size.width < wide, let edge else { return nil }
         let width = edge == .right ? safe.right : safe.left
         guard width > 0 else { return nil }
-        let strip = CGRect(x: edge == .right ? size.width - width : 0, y: 0, width: width, height: size.height)
-        var top = safe.top, bottom = size.height - safe.bottom
-        for region in reserved where region.intersects(strip) {
-            if region.midY < strip.midY { top = max(top, region.maxY) } else { bottom = min(bottom, region.minY) }
-        }
-        top += 12
-        guard bottom - top >= 5 * 44 else { return nil }
-        return CGRect(x: strip.minX, y: top, width: width, height: bottom - top)
+        return CGRect(x: edge == .right ? size.width - width : 0, y: 0, width: width, height: size.height)
     }
 
-    /// A keyboard that stops short of the column leaves it.
-    static func covers(_ keyboard: CGRect, _ column: CGRect) -> Bool { keyboard.intersects(column) }
+    /// What the page keeps clear of beside it: the strip, also while the system names no edge for its bar, or still the other
+    /// one. The clock and the camera are there all the same. An ordinary iPhone on its side has an inset on both sides.
+    static func side(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?) -> CGRect? {
+        if let strip = strip(size, safe: safe, edge: edge) { return strip }
+        guard (safe.left > 0) != (safe.right > 0) else { return nil }
+        return strip(size, safe: safe, edge: safe.left > 0 ? .left : .right)
+    }
 
-    /// A page that shares the status bar has the whole window. Otherwise it starts under the status bar and stays out of the
-    /// column's strip, also while the column is hidden.
-    static func webFrame(_ size: CGSize, top: CGFloat, column: CGRect?, shared: Bool) -> CGRect {
+    /// A keyboard that stops short of the strip leaves the bar in it.
+    static func covers(_ keyboard: CGRect, _ strip: CGRect) -> Bool { keyboard.intersects(strip) }
+
+    /// A page that shares the status bar has the whole window. Otherwise it starts under the status bar and stays out of
+    /// what is beside it, also while the bar is hidden.
+    static func webFrame(_ size: CGSize, top: CGFloat, side: CGRect?, shared: Bool) -> CGRect {
         if shared { return CGRect(origin: .zero, size: size) }
         var frame = CGRect(x: 0, y: top, width: size.width, height: size.height - top)
-        if let column {
-            frame.size.width -= column.width
-            if column.minX == 0 { frame.origin.x = column.width }
+        if let side {
+            frame.size.width -= side.width
+            if side.minX == 0 { frame.origin.x = side.width }
         }
         return frame
     }
@@ -138,9 +138,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
     let bridge: ShellBridge
     let tabBar = UITabBar()
-    /// In place of the bar where the strip of a closed Duo takes the entries.
-    private(set) var column: NavColumn?
-    private var columnFrame: CGRect?
+    /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
+    private(set) var systemBar: SystemBar?
+    private var strip: CGRect?
     /// The one of the two that was last shown or hidden.
     private weak var navigation: UIView?
     /// The page asked for the whole window: `statusbar.share`.
@@ -259,18 +259,17 @@ final class ShellController: UIViewController, UITabBarDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = view.bounds.size
-        columnFrame = ShellRules.column(size, safe: view.safeAreaInsets, edge: barEdge, reserved: reserved)
+        strip = ShellRules.strip(size, safe: view.safeAreaInsets, edge: barEdge)
         // Only what changed is set: each of these asks for another layout.
-        let frame = ShellRules.webFrame(size, top: topInset, column: columnFrame, shared: shares)
+        let side = ShellRules.side(size, safe: view.safeAreaInsets, edge: barEdge)
+        let frame = ShellRules.webFrame(size, top: topInset, side: side, shared: shares)
         if page.webView.frame != frame { page.webView.frame = frame }
         let height = tabBar.sizeThatFits(size).height
         tabBar.bounds.size = CGSize(width: size.width, height: height)
         tabBar.center = CGPoint(x: size.width / 2, y: size.height - height / 2)
-        if let columnFrame {
-            if column == nil { addColumn() }
-            // Not `frame`: it may be slid away.
-            column?.bounds.size = columnFrame.size
-            column?.center = CGPoint(x: columnFrame.midX, y: columnFrame.midY)
+        if let strip {
+            if systemBar == nil { addSystemBar() }
+            systemBar?.layer.strip = strip
         }
         // The window can turn or change its size without a word from the keyboard.
         keyboard = isKeyboardDocked
@@ -301,20 +300,27 @@ final class ShellController: UIViewController, UITabBarDelegate {
         return view.reservedRegions(kind: .occlusion).map(\.frame)
     }
 
-    private func addColumn() {
-        let column = NavColumn { [weak self] item in
+    private func addSystemBar() {
+        let system = SystemBar { [weak self] item in
             guard let self else { return }
             tabBar.selectedItem = item
             tabBar(tabBar, didSelect: item)
         }
-        column.isHidden = true
-        view.insertSubview(column, belowSubview: tabBar)
-        self.column = column
-        showColumn()
+        addChild(system)
+        for (inner, outer) in [(system.layer, view!), (system.view!, system.layer)] {
+            inner.frame = outer.bounds
+            inner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        system.layer.addSubview(system.view)
+        view.insertSubview(system.layer, belowSubview: tabBar)
+        system.didMove(toParent: self)
+        system.layer.isHidden = true
+        systemBar = system
+        showInStrip()
     }
 
-    private func showColumn() {
-        column?.show(tabBar.items ?? [], selected: tabBar.selectedItem)
+    private func showInStrip() {
+        systemBar?.show(tabBar.items ?? [], selected: tabBar.selectedItem)
     }
 
     private func showPage() {
@@ -342,7 +348,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
             return item
         }
-        showColumn()
+        showInStrip()
     }
 
     // MARK: The web's word
@@ -358,7 +364,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
         // A new count is no answer to a press.
         if moved || settling == nil { selectActive() }
-        showColumn()
+        showInStrip()
         update(animated: !first)
     }
 
@@ -384,9 +390,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     // MARK: The bar
 
     var insets: ShellInsets {
-        // The column covers nothing at the bottom.
+        // The bar in the strip covers nothing at the bottom.
         let bottom = ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom,
-                                            keyboard: keyboard, barWasShown: barWasShown && columnFrame == nil)
+                                            keyboard: keyboard, barWasShown: barWasShown && strip == nil)
         return ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
                                  reserved: reserved)
     }
@@ -438,7 +444,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         settling?.cancel()
         settling = nil
         tabBar.selectedItem = NavEntry.all.firstIndex { $0.id == bar.active }.flatMap { tabBar.items?[$0] }
-        showColumn()
+        showInStrip()
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
@@ -446,7 +452,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         bridge.send("nav.select", ["id": entry.id])
         settling?.cancel()
         if entry.action != nil { return selectActive() }
-        showColumn()
+        showInStrip()
         // The web says where it went. When it stays where it is, so does the bar.
         settling = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -456,7 +462,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil) {
         tellInsets()
-        let nav: UIView = columnFrame == nil ? tabBar : column ?? tabBar
+        let nav: UIView = strip == nil ? tabBar : systemBar?.layer ?? tabBar
         // Opened or closed: the other one goes at once.
         let changed = navigation != nil && navigation !== nav
         if changed {
@@ -467,27 +473,34 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides)
         guard changed || shows != barIsShown else { return }
         barIsShown = shows
-        // Down and out, or out to its side.
-        let away = nav === tabBar ? CGAffineTransform(translationX: 0, y: tabBar.bounds.height)
-            : CGAffineTransform(translationX: (columnFrame?.minX == 0 ? -1 : 1) * nav.bounds.width, y: 0)
-        guard animated, !changed, !UIAccessibility.isReduceMotionEnabled else {
+        // Down and out. In the strip the system holds its bar in place against any move: there it comes with a fade and goes at
+        // once, as what the system draws of a pressed entry does not fade with it.
+        let height = tabBar.bounds.height
+        let place = { [tabBar] (shown: Bool) in
+            if nav === tabBar {
+                nav.transform = shown ? .identity : CGAffineTransform(translationX: 0, y: height)
+            } else {
+                nav.alpha = shown ? 1 : 0
+            }
+        }
+        guard animated, !changed, shows || nav === tabBar, !UIAccessibility.isReduceMotionEnabled else {
             slide?.stopAnimation(true)
-            nav.transform = shows ? .identity : away
+            place(shows)
             nav.isHidden = !shows
             return
         }
-        if nav.isHidden { nav.transform = away }
+        if nav.isHidden { place(false) }
         nav.isHidden = false
         slide?.stopAnimation(true)
         let animator = curve ?? UIViewPropertyAnimator(duration: 0.25, curve: .easeOut)
         slide = animator
-        animator.addAnimations { nav.transform = shows ? .identity : away }
+        animator.addAnimations { place(shows) }
         animator.addCompletion { _ in if !self.barIsShown { nav.isHidden = true } }
         animator.startAnimation()
     }
 
-    /// The bar gives way to any docked keyboard, the column only to one that covers it.
-    private var keyboardHides: Bool { columnFrame.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? keyboard }
+    /// The bar gives way to any docked keyboard, in the strip only to one that covers it.
+    private var keyboardHides: Bool { strip.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? keyboard }
 
     private var keyboardInView: CGRect {
         guard let screen = view.window?.screen else { return .zero }
@@ -502,7 +515,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let (was, hid) = (keyboard, keyboardHides)
         keyboardFrame = ShellRules.kept(end, on: screen.bounds)
         keyboard = isKeyboardDocked
-        // A docked keyboard can leave the column, or come to cover it.
+        // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int).flatMap(UIView.AnimationCurve.init) ?? .easeOut
@@ -565,7 +578,7 @@ struct ShellView: View {
 }
 
 /// An open iPhone Duo shows its status in a strip at the side unless told not to. A wide window has the web's sidebar, and
-/// takes the status along the top; a narrow one keeps the strip, for the column.
+/// takes the status along the top; a narrow one keeps the strip, for the system's bar.
 private struct FlatStatusWhereWide: ViewModifier {
     @State private var wide = false
 
