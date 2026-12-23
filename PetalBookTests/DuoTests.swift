@@ -600,7 +600,8 @@ import WebKit
     /// A web that would ask for the whole window does not see that it can: here only the tests ask.
     private func leaveTheStatusBarAlone() {
         let content = shell.page.webView.configuration.userContentController
-        let scripts = content.userScripts
+        // A copy: WebKit's own list grows with each one added, and going through it would never end.
+        let scripts = content.userScripts.map(\.self)
         content.removeAllUserScripts()
         content.addUserScript(WKUserScript(source: """
             const define = Object.defineProperty
