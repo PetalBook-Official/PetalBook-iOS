@@ -1,6 +1,7 @@
 #!/bin/sh
 # The trial on a real iPhone, unlocked and on a cable: device.sh <device name or identifier>
-# Needs a team in App/Local.xcconfig and build.sh to have run. Results: build/device/results.jsonl, plain.jsonl.
+# Needs build.sh to have run, a team in App/Local.xcconfig, and profiles for both identifiers on this Mac. It registers
+# nothing with the developer account: without them it stops and says so. Results: build/device/results.jsonl, plain.jsonl.
 set -eu
 device=${1:?usage: device.sh <device name or identifier>}
 cd "$(dirname "$0")"
@@ -8,7 +9,14 @@ id=app.petalbook.ios.enginep0; out=build/device; mkdir -p $out
 app() { # app <bundle identifier> <folder> [setting…]
   bundle=$1; folder=$2; shift 2
   xcodebuild -quiet -project App/EngineP0.xcodeproj -scheme EngineP0 -configuration Release -destination generic/platform=iOS \
-    -derivedDataPath build/$folder -allowProvisioningUpdates PRODUCT_BUNDLE_IDENTIFIER="$bundle" "$@" build
+    -derivedDataPath build/$folder PRODUCT_BUNDLE_IDENTIFIER="$bundle" "$@" build > $out/$folder.log 2>&1 || {
+    if grep -qiE 'provisioning profile|development team|no account|requires a team' $out/$folder.log; then
+      echo "$bundle cannot be signed: this needs a team in App/Local.xcconfig and a profile for that identifier." >&2
+      echo "Registering $id and $id.plain is for the account's owner to agree to; this script does not do it." >&2
+      exit 3
+    fi
+    cat $out/$folder.log >&2; exit 1
+  }
   xcrun devicectl device install app --device "$device" build/$folder/Build/Products/Release-iphoneos/EngineP0.app >/dev/null
 }
 start() { # start <bundle identifier> <operation>: ends the one before, and gives the process number
