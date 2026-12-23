@@ -14,7 +14,7 @@ A thin native shell around PetalBook's own web interface, which comes from
 packed into the app. Only data comes from the server.
 
 - **Native:** the bottom bar of a narrow window, back, notifications, the share
-  sheet, quick capture and the app lock.
+  sheet and quick capture.
 - **Web:** everything else: sign-in, pages and the editor, page lists, search,
   calendar, settings. A new feature is written once, for the web, and every
   platform has it. A screen becomes native later only if it is not good enough
