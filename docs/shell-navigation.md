@@ -17,6 +17,7 @@ without it, no bar is shown.
 |---|---|
 | The web decides | whether the bar shows, which entry is selected, how many are unread, whether something can be made; what each entry opens, and its place |
 | The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom and whether the bar is at the side, leaves out the bar on a page that has no room for it, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
+| A swipe back with something open over the page | The web says whether something is open that back closes (`nav.layers`). While it is, the app turns WebKit's own swipes off, forward too (only their recognizers, so that WebKit still pictures the page that is left), and watches the edge that reading starts at itself: a swipe that is let go sends `nav.back` once, one that is given up sends nothing, and the page does not move under the finger. The web closes the topmost layer, unless the touch that began the swipe closed one already. VoiceOver's scrub and Command-[ send the same. With nothing open, or with an interface that never says it, the swipes are WebKit's. That holds at every width of a touch screen |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -49,6 +50,12 @@ other entries still showed the pages of the person before.
 | iPhone Duo, a real one | **Not tested** | |
 | An iPhone on its side | **Not tested** | |
 | The swipe from the left edge with a finger | **Not tested** | |
+| The swipe back over what is open, by hand: Search opened from the bar over Me, and a filter over Search | One layer for each swipe, never two. 21 of 24 swipes were taken at the first try; one that was not had a gap of 340 ms in its touches, and the system's recognizer gave up | iPhone 18 Pro simulator, iOS 27.2, with a Core that says `nav.layers` |
+| The same: a touch that closes a menu, a given up drag, a finger that rested on text, the keyboard up, the strip of a closed Duo, an open Duo, an iPad, after the page's process ended, scrolling at the edge; and all of it with a finger | **Not tested** | |
+| The page left from Search is pictured under the next swipe back, not blank | **Not tested** | |
+| A layer opened while WebKit's own swipe is under way | **Not tested** | |
+| Right-to-left: the right edge | **Not tested** | |
+| VoiceOver's scrub and Command-[ with something open | **Not tested** | |
 | Split View (half, third); floating keyboard; hardware keyboard | **Not tested** | |
 | VoiceOver reads each button; Reduce Motion | **Not tested** | |
 

@@ -79,6 +79,14 @@ enum ShellRules {
     /// Of the open Duo's screen: controls this far in are clear of its round corners.
     private static let corner: CGFloat = 26
 
+    /// Whether a swipe back that was let go goes through: past half the width, the speed counting for a moment more of
+    /// travel. Both are counted away from the edge, so a drag on its way back is given up.
+    static func goesBack(travel: CGFloat, speed: CGFloat, width: CGFloat) -> Bool {
+        travel > 0 && travel + speed * 0.3 > width / 2
+    }
+
+    static func backEdge(_ direction: UIUserInterfaceLayoutDirection) -> UIRectEdge { direction == .rightToLeft ? .right : .left }
+
     /// What a closed iPhone Duo leaves beside the page: there the system has its bar. Nil where the bar belongs at the bottom.
     static func strip(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?) -> CGRect? {
         guard size.width < wide, let edge else { return nil }
@@ -146,6 +154,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
     let bridge: ShellBridge
     let tabBar = UITabBar()
+    /// The swipe back while the web has a layer open. It is of the whole window: it also starts beside the page, and stays
+    /// when the web view is replaced.
+    let swipe = BackSwipe()
+    /// `nav.layers`: something of the web's is open over its page. Then back closes it and the page stays, so WebKit's
+    /// swipe, which moves the page, is off and ours is on. Never told: as before.
+    var layersOpen = false {
+        didSet {
+            holdPageSwipes()
+            if let view = viewIfLoaded { swipe.edges = ShellRules.backEdge(view.effectiveUserInterfaceLayoutDirection) }
+            swipe.isEnabled = layersOpen
+        }
+    }
+    /// WebKit's swipes that are off while a layer is open.
+    private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
     private(set) var systemBar: SystemBar?
     private var strip: CGRect?
@@ -196,6 +218,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         view.backgroundColor = .page
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
         view.addSubview(tabBar)
+        swipe.addTarget(self, action: #selector(swipeMoves))
+        view.addGestureRecognizer(swipe)
         showPage()
         tabBar.delegate = self
         tabBar.tintColor = .brand
@@ -380,6 +404,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func documentStarts() {
         bar = NavBar()
         barWasShown = false
+        layersOpen = false
         share(false)
     }
 
@@ -532,12 +557,47 @@ final class ShellController: UIViewController, UITabBarDelegate {
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve))
     }
 
-    /// VoiceOver's two-finger scrub.
-    override func accessibilityPerformEscape() -> Bool {
+    // MARK: Back
+
+    /// WebKit's swipes are edge recognizers of the web view. Only those that are on are turned off, and on again later:
+    /// some stay off. Not `allowsBackForwardNavigationGestures`: without it WebKit takes no pictures of the pages left,
+    /// and the next swipe back shows a blank one.
+    private func holdPageSwipes() {
+        heldSwipes.forEach { $0.isEnabled = true }
+        let web = page.webView
+        heldSwipes = layersOpen ? (web.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer && $0.isEnabled } : []
+        heldSwipes.forEach { $0.isEnabled = false }
+        // None to be found: rather a blank picture than two swipes at once.
+        web.allowsBackForwardNavigationGestures = !(layersOpen && heldSwipes.isEmpty)
+    }
+
+    /// Nothing moves while the finger is down. Only a swipe that was let go says something: one that was cancelled, as
+    /// when the last layer closes under it, says nothing.
+    @objc private func swipeMoves() {
+        guard swipe.state == .ended else { return }
+        let away: CGFloat = swipe.edges == .right ? -1 : 1
+        swiped(travel: away * swipe.translation(in: view).x, speed: away * swipe.velocity(in: view).x, began: swipe.began)
+    }
+
+    func swiped(travel: CGFloat, speed: CGFloat, began: Int) {
+        guard ShellRules.goesBack(travel: travel, speed: speed, width: view.bounds.width) else { return }
+        // With the start of the touch: what that touch closed already was this swipe's one step.
+        bridge.send("nav.back", ["began": began])
+    }
+
+    /// One step back where there is no swipe: the layer on top, or else the page before.
+    @discardableResult func goBack() -> Bool {
+        if layersOpen {
+            bridge.send("nav.back", [:])
+            return true
+        }
         guard page.webView.canGoBack else { return false }
         page.back()
         return true
     }
+
+    /// VoiceOver's two-finger scrub.
+    override func accessibilityPerformEscape() -> Bool { goBack() }
 }
 
 /// Light, dark or the system's, as chosen in the web. Kept, so that the next start does not begin in the other one.

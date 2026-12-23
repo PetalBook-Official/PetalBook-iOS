@@ -144,6 +144,7 @@ import WebKit
             ("nav.bar", [:]), ("nav.bar", but("active", "elsewhere")), ("nav.bar", but("visible", 1)),
             ("nav.bar", but("unread", -1)), ("nav.bar", but("unread", NSNumber(value: true))), ("nav.bar", but("unread", 1.5)), ("nav.bar", but("room", 1)), ("nav.bar", but("room", "no")), ("nav.bar", but("room", NSNull())), ("theme.set", ["mode": "blue"]),
             ("link.openExternal", ["url": "file:///etc/hosts"]), ("link.openExternal", [:]),
+            ("nav.layers", [:]), ("nav.layers", ["open": 1]), ("nav.layers", ["open": "yes"]), ("nav.layers", ["open": NSNull()]),
         ]
         let shell = Shell.make()
         bridge.shell = shell
@@ -194,6 +195,103 @@ import WebKit
         #expect(!shell.tabBar.isHidden)
         shell.documentStarts()
         #expect(shell.tabBar.isHidden)
+    }
+
+    /// Past half the width, where the speed counts for 0.3 s of travel.
+    @Test(arguments: [(60.0, 600.0, true), (210, 0, true), (100, 50, false), (210, -400, false), (0, 900, false), (-20, 900, false)])
+    func aSwipeGoesBack(_ travel: CGFloat, _ speed: CGFloat, _ goes: Bool) {
+        #expect(ShellRules.goesBack(travel: travel, speed: speed, width: 390) == goes)
+    }
+
+    @Test func theEdgeFollowsTheReadingDirection() {
+        #expect(ShellRules.backEdge(.leftToRight) == .left)
+        #expect(ShellRules.backEdge(.rightToLeft) == .right)
+    }
+
+    /// The web compares it with its `Date.now()`: when the finger came down, not when the swipe ended.
+    @Test func aSwipeSaysWhenItsTouchBegan() {
+        #expect(BackSwipe.time(ofTouch: 100, uptime: 102.5, now: Date(timeIntervalSince1970: 1000.0009)) == 997_500)
+    }
+
+    /// The page's own swipes are edge recognizers of the web view. The property stays on: WebKit takes pictures of the
+    /// pages left only then.
+    private func pageSwipes(_ shell: ShellController) -> [UIGestureRecognizer] {
+        (shell.page.webView.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer }
+    }
+
+    @Test func whileALayerIsOpenOnlyOurSwipeIsOn() throws {
+        let shell = Shell.make()
+        // Not the real page: it would say its own.
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        shell.loadViewIfNeeded()
+        // Not all of them: WebKit keeps some of its own off, which must stay so.
+        let asMade = pageSwipes(shell).map(\.isEnabled)
+        #expect(asMade.contains(true), "WebKit's swipes are not to be found")
+        func expect(open: Bool, _ why: Comment) {
+            #expect(shell.page.webView.allowsBackForwardNavigationGestures, why)
+            #expect(pageSwipes(shell).map(\.isEnabled) == (open ? asMade.map { _ in false } : asMade), why)
+            #expect(shell.swipe.isEnabled == open, why)
+        }
+        func say(_ open: Bool) throws { _ = try shell.bridge.answer("nav.layers", ["open": open]) }
+        expect(open: false, "never told")
+        #expect(shell.swipe.view === shell.view, "not of one web view")
+        try say(true)
+        expect(open: true, "a layer is open")
+        try say(true)
+        try say(false)
+        expect(open: false, "all closed")
+        try say(true)
+        shell.documentStarts()
+        expect(open: false, "a new document")
+        try say(true)
+        shell.page.ended()
+        expect(open: false, "the process ended")
+        try say(true)
+        shell.page.startOver(at: AppScheme.start)
+        expect(open: false, "a new web view")
+        try say(true)
+        expect(open: true, "a layer in the new web view")
+    }
+
+    /// Should WebKit's recognizers be of another kind one day: rather a blank picture than two swipes at once.
+    @Test func withoutItsRecognizersTheWholeSwipeIsOff() throws {
+        let shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        shell.loadViewIfNeeded()
+        pageSwipes(shell).forEach { shell.page.webView.removeGestureRecognizer($0) }
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        #expect(!shell.page.webView.allowsBackForwardNavigationGestures)
+        _ = try shell.bridge.answer("nav.layers", ["open": false])
+        #expect(shell.page.webView.allowsBackForwardNavigationGestures)
+    }
+
+    /// As WebKit's own swipe: a finger that rested may select or begin a drag, and then the swipe is not one too.
+    @Test func onlyATapGoesAlongWithOurSwipe() {
+        let swipe = BackSwipe()
+        func along(_ other: UIGestureRecognizer) -> Bool { swipe.gestureRecognizer(swipe, shouldRecognizeSimultaneouslyWith: other) }
+        #expect(along(UITapGestureRecognizer()))
+        #expect(!along(UILongPressGestureRecognizer()))
+        #expect(!along(UIPanGestureRecognizer()))
+    }
+
+    @Test func thePageHearsNavBack() async throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let web = shell.page.webView
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .seconds(1))
+        _ = try await web.callAsyncJavaScript("""
+            window.backs = []
+            petalbookShell.on('nav.back', (p) => window.backs.push(JSON.stringify(p)))
+            """, contentWorld: .page)
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        shell.swiped(travel: 60, speed: 0, began: 1)
+        shell.swiped(travel: 300, speed: 0, began: 1_790_000_000_000)
+        // VoiceOver's scrub has no touch of the page's to compare with.
+        #expect(shell.accessibilityPerformEscape())
+        let heard = try await web.callAsyncJavaScript("return window.backs.join('|')", contentWorld: .page) as? String
+        #expect(heard == #"{"began":1790000000000}|{}"#)
     }
 
     @Test func thePageSeesTheBridge() async throws {
