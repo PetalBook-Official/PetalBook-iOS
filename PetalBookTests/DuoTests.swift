@@ -91,6 +91,7 @@ import WebKit
         let full = ShellInsets(top: 82, bottom: 34, row: .init(top: 20, height: 56, right: 140), corner: 26).payload
         #expect(full["corner"] as? CGFloat == 26)
         #expect((full["row"] as? [String: CGFloat]) == ["top": 20, "height": 56, "right": 140])
+        #expect(ShellInsets(barAtSide: true).payload["bar"] as? String == "side")
     }
 
     @Test func sharingIsATruthValue() throws {
@@ -175,8 +176,9 @@ import WebKit
         page.window.layoutIfNeeded()
         var count = 2
         switch meanwhile {
-        case "shared again meanwhile": try await page.share(true)
-        case "given up meanwhile": try await page.share(false)
+        // Not by the page: on a busy machine its call can take longer than the shell waits for the window.
+        case "shared again meanwhile": shell.share(true)
+        case "given up meanwhile": shell.share(false)
         case "reloaded meanwhile":
             shell.page.webView.reload()
             try await Task.sleep(for: .milliseconds(100))
@@ -311,9 +313,82 @@ import WebKit
         shell.systemEdge = { _ in .right }
         shell.additionalSafeAreaInsets.right = 84
         page.window.layoutIfNeeded()
-        #expect(shell.insets == ShellInsets(bottom: shell.view.safeAreaInsets.bottom.rounded()))
+        let beside = ShellInsets(bottom: shell.view.safeAreaInsets.bottom.rounded(), barAtSide: true)
+        #expect(shell.insets == beside)
         shell.set(NavBar(visible: false))
-        #expect(shell.insets == ShellInsets(bottom: shell.view.safeAreaInsets.bottom.rounded()), "hidden, the same")
+        #expect(shell.insets == beside, "hidden, the same")
+    }
+
+    /// The web says whether its page leaves room for the bar: a document leaves none, a page under a dialog does.
+    @Test func aPageWithoutRoomForTheBarReachesTheBottom() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        func bottom() -> CGFloat { shell.insets.bottom }
+        let bar = shell.tabBar.bounds.height.rounded(), safe = shell.view.safeAreaInsets.bottom.rounded()
+        shell.set(NavBar(visible: true, room: true))
+        #expect(bottom() == bar)
+        shell.set(NavBar(visible: false, room: true))
+        #expect(bottom() == bar, "under a dialog")
+        shell.set(NavBar(visible: false, room: false))
+        #expect(bottom() == safe, "a document")
+        shell.set(NavBar(visible: false))
+        #expect(bottom() == bar, "an interface that does not say it")
+
+        shell.documentStarts()
+        #expect(bottom() == safe, "nothing said yet")
+        shell.set(NavBar(visible: false, room: true))
+        #expect(bottom() == bar, "room for a bar that was not shown yet")
+    }
+
+    /// From the page's call to the event it hears.
+    @Test func thePageHearsWhatItsRoomChanges() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        try await page.barAppeared()
+        func say(_ room: Bool) async throws -> CGFloat? {
+            _ = try await page.js("await petalbookShell.call('nav.bar', { active: 'home', visible: false, unread: 0, canCreate: true, room: \(room) }); return 'ok'")
+            return try await page.heard().last?["bottom"] as? CGFloat
+        }
+        _ = try await page.listen()
+        #expect(try await say(true) == shell.tabBar.bounds.height.rounded())
+        #expect(try await say(false) == shell.view.safeAreaInsets.bottom.rounded())
+        #expect(try await say(true) == shell.tabBar.bounds.height.rounded())
+    }
+
+    /// The system names no edge for a moment while the phone opens or turns.
+    @Test func ourBarDoesNotFlashOverADocument() async throws {
+        let page = try await FakePage(edge: .right)
+        defer { page.close() }
+        page.leaveAStrip(.right)
+        let shell = page.shell
+        shell.set(NavBar(visible: true, room: false))
+        #expect(shell.systemBar?.layer.isHidden == false && shell.tabBar.isHidden)
+        shell.systemEdge = { _ in nil }
+        shell.view.setNeedsLayout()
+        page.window.layoutIfNeeded()
+        #expect(shell.tabBar.isHidden)
+    }
+
+    /// At the side there is nothing to leave room for: what the page keeps clear of beside it stays.
+    @Test(arguments: [ScreenSide.left, .right])
+    func roomChangesNothingBesideTheBarAtTheSide(_ side: ScreenSide) async throws {
+        let page = try await FakePage(edge: side)
+        defer { page.close() }
+        page.leaveAStrip(side)
+        let shell = page.shell
+        for shares in [false, true] {
+            shell.share(shares)
+            shell.set(NavBar(visible: true, room: true))
+            page.window.layoutIfNeeded()
+            let insets = shell.insets, frame = shell.page.webView.frame
+            #expect(insets.barAtSide)
+            #expect(shares ? (side == .left ? insets.left : insets.right) == 84 : frame.width <= shell.view.bounds.width - 84)
+            shell.set(NavBar(visible: true, room: false))
+            page.window.layoutIfNeeded()
+            #expect(shell.insets == insets && shell.page.webView.frame == frame)
+        }
     }
 
     @Test func theWebHidesAndShowsTheBarInTheStrip() async throws {

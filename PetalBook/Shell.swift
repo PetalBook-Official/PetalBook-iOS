@@ -7,6 +7,8 @@ struct NavBar: Equatable {
     var visible = false
     var unread = 0
     var canCreate = false
+    /// Whether the page keeps the height of a bar at the bottom free. Nil: an interface that does not say it.
+    var room: Bool?
 }
 
 /// The entries of the bar, from Core's `web/src/lib/navEntries.json`: the web and the apps have one list.
@@ -49,11 +51,14 @@ struct ShellInsets: Equatable {
     var left: CGFloat = 0
     var row: Row?
     var corner: CGFloat = 0
+    /// Where our bar has its place: at the side it covers nothing of the page, so the web need not hide it.
+    var barAtSide = false
 
     var payload: [String: Any] {
         var all: [String: Any] = ["top": top, "right": right, "bottom": bottom, "left": left]
         if let row { all["row"] = ["top": row.top, "height": row.height, "right": row.right] }
         if corner > 0 { all["corner"] = corner }
+        if barAtSide { all["bar"] = "side" }
         return all
     }
 }
@@ -62,8 +67,10 @@ struct ShellInsets: Equatable {
 enum ShellRules {
     static let wide: CGFloat = 768
 
-    static func showsBar(_ bar: NavBar, width: CGFloat, keyboard: Bool) -> Bool {
-        bar.visible && width < wide && !keyboard
+    /// At the side a document has the bar too, but at the bottom it leaves no room for it: that also counts in the moment when
+    /// the bar changes its place and the web has not heard of it.
+    static func showsBar(_ bar: NavBar, width: CGFloat, keyboard: Bool, atSide: Bool = false) -> Bool {
+        bar.visible && width < wide && !keyboard && (atSide || bar.room != false)
     }
 
     /// The row that the flat status of an open Duo lies in. The system says how wide it is, not how high: these put the
@@ -126,10 +133,11 @@ enum ShellRules {
     /// Nothing for a keyboard that has left the screen: its place means something else once the screen is turned.
     static func kept(_ keyboard: CGRect, on screen: CGRect) -> CGRect { keyboard.minY < screen.maxY ? keyboard : .zero }
 
-    /// What the shell covers at the bottom of the page. It stays while a dialog hides the bar, so that the page behind holds still.
-    static func bottomInset(width: CGFloat, bar: CGFloat, safe: CGFloat, keyboard: Bool, barWasShown: Bool) -> CGFloat {
+    /// What the page keeps clear at the bottom: the bar where the web says that its page leaves room for it, which stays while
+    /// a dialog hides the bar, so that the page behind holds still. An interface that does not say it: once the bar was shown.
+    static func bottomInset(width: CGFloat, bar: CGFloat, safe: CGFloat, keyboard: Bool, room: Bool) -> CGFloat {
         if keyboard { return 0 }
-        return width < wide && barWasShown ? bar : safe
+        return width < wide && room ? bar : safe
     }
 }
 
@@ -392,9 +400,11 @@ final class ShellController: UIViewController, UITabBarDelegate {
     var insets: ShellInsets {
         // The bar in the strip covers nothing at the bottom.
         let bottom = ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom,
-                                            keyboard: keyboard, barWasShown: barWasShown && strip == nil)
-        return ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
-                                 reserved: reserved)
+                                            keyboard: keyboard, room: (bar.room ?? barWasShown) && strip == nil)
+        var all = ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
+                                    reserved: reserved)
+        all.barAtSide = strip != nil
+        return all
     }
 
     private struct Shape: Equatable {
@@ -470,7 +480,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             navigation?.isHidden = true
         }
         navigation = nav
-        let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides)
+        let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides, atSide: strip != nil)
         guard changed || shows != barIsShown else { return }
         barIsShown = shows
         // Down and out. In the strip the system holds its bar in place against any move: there it comes with a fade and goes at

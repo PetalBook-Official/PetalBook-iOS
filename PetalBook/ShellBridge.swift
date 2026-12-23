@@ -89,7 +89,9 @@ import WebKit
             guard let active = payload["active"] as? String, NavEntry.all.contains(where: { $0.id == active }),
                   let visible = Self.bool(payload["visible"]), let canCreate = Self.bool(payload["canCreate"]),
                   Self.bool(payload["unread"]) == nil, let unread = payload["unread"] as? Int, unread >= 0 else { throw Refusal.denied }
-            shell?.set(NavBar(active: active, visible: visible, unread: unread, canCreate: canCreate))
+            let room = Self.bool(payload["room"])
+            guard room != nil || payload["room"] == nil else { throw Refusal.denied }
+            shell?.set(NavBar(active: active, visible: visible, unread: unread, canCreate: canCreate, room: room))
         case "theme.set":
             guard let theme = (payload["mode"] as? String).flatMap(Theme.init) else { throw Refusal.denied }
             shell?.set(theme)

@@ -10,12 +10,19 @@ import WebKit
         #expect(ShellRules.showsBar(NavBar(visible: visible), width: width, keyboard: keyboard) == shown)
     }
 
+    @Test func aDocumentHasTheBarOnlyAtTheSide() {
+        let document = NavBar(visible: true, room: false)
+        #expect(ShellRules.showsBar(document, width: 466, keyboard: false, atSide: true))
+        #expect(!ShellRules.showsBar(document, width: 466, keyboard: false, atSide: false))
+        #expect(ShellRules.showsBar(NavBar(visible: true, room: true), width: 466, keyboard: false, atSide: false))
+    }
+
     @Test func whatTheShellCoversAtTheBottom() {
-        func inset(_ width: CGFloat, keyboard: Bool = false, shown: Bool = true) -> CGFloat {
-            ShellRules.bottomInset(width: width, bar: 83, safe: 34, keyboard: keyboard, barWasShown: shown)
+        func inset(_ width: CGFloat, keyboard: Bool = false, room: Bool = true) -> CGFloat {
+            ShellRules.bottomInset(width: width, bar: 83, safe: 34, keyboard: keyboard, room: room)
         }
         #expect(inset(400) == 83)
-        #expect(inset(400, shown: false) == 34)
+        #expect(inset(400, room: false) == 34)
         #expect(inset(400, keyboard: true) == 0)
         #expect(inset(768) == 34)
     }
@@ -135,7 +142,7 @@ import WebKit
         func but(_ key: String, _ value: Any) -> [String: Any] { bar.merging([key: value]) { $1 } }
         let refused: [(String, [String: Any])] = [
             ("nav.bar", [:]), ("nav.bar", but("active", "elsewhere")), ("nav.bar", but("visible", 1)),
-            ("nav.bar", but("unread", -1)), ("nav.bar", but("unread", NSNumber(value: true))), ("nav.bar", but("unread", 1.5)), ("theme.set", ["mode": "blue"]),
+            ("nav.bar", but("unread", -1)), ("nav.bar", but("unread", NSNumber(value: true))), ("nav.bar", but("unread", 1.5)), ("nav.bar", but("room", 1)), ("nav.bar", but("room", "no")), ("nav.bar", but("room", NSNull())), ("theme.set", ["mode": "blue"]),
             ("link.openExternal", ["url": "file:///etc/hosts"]), ("link.openExternal", [:]),
         ]
         let shell = Shell.make()
