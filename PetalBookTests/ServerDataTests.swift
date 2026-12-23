@@ -56,10 +56,20 @@ import WebKit
         return answer
     }
 
+    /// At its start the app clears what is of no use from the folder of its interfaces: only from that of its server.
+    @Test func fetchedInterfacesAreOfOneServer() throws {
+        let mine = URL(string: "http://127.0.0.1:1")!, other = URL(string: "http://127.0.0.1:2")!
+        let folders = [mine, other].map { ServerData(server: $0).interfaces }
+        defer { folders.forEach { try? FileManager.default.removeItem(at: $0) } }
+        for folder in folders { try FileManager.default.createDirectory(at: folder.appending(path: "0.0.1"), withIntermediateDirectories: true) }
+        _ = Shell.make(server: mine)
+        #expect(folders.map { FileManager.default.fileExists(atPath: $0.appending(path: "0.0.1").path(percentEncoded: false)) } == [false, true])
+    }
+
     @Test func aCookieThatWentIsNotKept() async throws {
         let store = WKWebsiteDataStore.nonPersistent()
-        func cookie(_ name: String) throws -> HTTPCookie {
-            try #require(HTTPCookie(properties: [.domain: "one.example.com", .path: "/", .name: name, .value: "secret", .maximumAge: "9999", .version: "1"]))
+        func cookie(_ name: String, _ value: String = "secret") throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.domain: "one.example.com", .path: "/", .name: name, .value: value, .maximumAge: "9999", .version: "1"]))
         }
         let cookies = ServerCookies(store)
         await cookies.ready()
@@ -68,10 +78,12 @@ import WebKit
         cookies.keep()
         cookies.storage.deleteCookie(try cookie("session"))
         cookies.keep()
+        cookies.storage.setCookie(try cookie("other", "renewed"))
+        cookies.keep()
         await cookies.isKept()
         let next = ServerCookies(store)
         #expect(!next.isReady && next.storage.cookies == [])
         await next.ready()
-        #expect(next.isReady && next.storage.cookies?.map(\.name) == ["other"])
+        #expect(next.isReady && next.storage.cookies?.map { "\($0.name)=\($0.value)" } == ["other=renewed"])
     }
 }

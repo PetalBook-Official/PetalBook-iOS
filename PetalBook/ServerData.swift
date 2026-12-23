@@ -46,7 +46,9 @@ import WebKit
 
     /// After an answer that sets cookies. One after the other: the last change is the one that stays.
     func keep() {
-        let now = Set(storage.cookies ?? []), gone = known.subtracting(now), new = now.subtracting(known)
+        let now = Set(storage.cookies ?? []), new = now.subtracting(known)
+        // A new one takes the place of the one before it. To delete that first would sign out who ends the app just then.
+        let gone = known.subtracting(now).filter { old in !new.contains { ($0.name, $0.domain, $0.path) == (old.name, old.domain, old.path) } }
         guard !gone.isEmpty || !new.isEmpty else { return }
         known = now
         last = Task { [last, kept] in

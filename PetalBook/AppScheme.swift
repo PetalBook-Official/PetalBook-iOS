@@ -17,13 +17,13 @@ import WebKit
     }
 
     private let server: URL
+    private let cookies: ServerCookies
+    /// Asked for before the cookies were there.
+    private var early: [any WKURLSchemeTask] = []
     /// Of the interface that is shown; another folder only when a new interface does not start.
     var files: URL
     private var byTransfer: [Int: Forwarded] = [:]
     private var byTask: [ObjectIdentifier: Int] = [:]
-    /// Asked for before the cookies were there.
-    private var early: [any WKURLSchemeTask] = []
-    private let cookies: ServerCookies
     // UNTIL CORE PR 238 is in `vendor-web`: `unanswered`, `lastFailed` and `isServerSilent`, with their test.
     private var unanswered: Set<Int> = []
     private var lastFailed = false
