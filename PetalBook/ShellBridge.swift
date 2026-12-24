@@ -6,8 +6,8 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
-    nonisolated static let events = ["nav.select", "insets"]
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
+    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
@@ -16,6 +16,8 @@ import WebKit
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
     private var sent: ShellInsets?
+    private var sentKeyboard: CGFloat = 0
+    private var keyboardGoes: Task<Void, Never>?
     /// A new document hears them in the answer to its start, not twice.
     private var starting = false
 
@@ -24,8 +26,11 @@ import WebKit
           const port = webkit.messageHandlers.\(handler)
           const handlers = {}
           let insets = null
+          let keyboard = null
           const emit = (name, payload) => {
             if (name === 'insets') insets = payload
+            // Who starts to listen later has nothing to move along with.
+            if (name === 'keyboard') keyboard = { height: payload.height, duration: 0, curve: payload.curve }
             for (const handler of [...(handlers[name] ?? [])]) handler(payload)
           }
           Object.defineProperty(window, '\(emit)', { value: emit })
@@ -41,6 +46,7 @@ import WebKit
               const all = (handlers[name] ??= new Set())
               all.add(handler)
               if (name === 'insets' && insets) handler(insets)
+              if (name === 'keyboard' && keyboard) handler(keyboard)
               return () => void all.delete(handler)
             },
           }
@@ -54,6 +60,8 @@ import WebKit
         let content = configuration.userContentController
         content.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addScriptMessageHandler(self, contentWorld: .page, name: Self.handler)
+        content.addUserScript(WKUserScript(source: PageStill.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        content.add(PageStill(self), contentWorld: .defaultClient, name: PageStill.handler)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
@@ -102,10 +110,15 @@ import WebKit
         case "statusbar.share":
             guard let on = Self.bool(payload["on"]) else { throw Refusal.denied }
             shell?.share(on)
+        case "nav.layers":
+            guard let open = Self.bool(payload["open"]) else { throw Refusal.denied }
+            shell?.layersOpen = open
         case "app.ready":
             ready()
         case Self.starts:
             starting = true
+            sentKeyboard = 0
+            keyboardGoes?.cancel()
             shell?.documentStarts()
             starting = false
             sent = shell?.insets
@@ -127,6 +140,45 @@ import WebKit
         guard !starting, insets != sent else { return }
         sent = insets
         send("insets", insets.payload)
+    }
+
+    /// Before the keyboard moves, once for each height it comes to rest at: `KeyboardMove`.
+    /// While the window turns the system says that it is gone, with no animation, and some milliseconds later that it is
+    /// there. The page would change its layout twice, so such an end is only said once it lasts.
+    func setKeyboard(_ move: KeyboardMove) {
+        keyboardGoes?.cancel()
+        guard move.height == 0, move.duration == 0 else { return tell(move) }
+        keyboardGoes = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { self?.tell(move) }
+        }
+    }
+
+    private func tell(_ move: KeyboardMove) {
+        guard move.height != sentKeyboard else { return }
+        sentKeyboard = move.height
+        send("keyboard", ["height": move.height, "duration": (move.duration * 1000).rounded(), "curve": move.curve, "began": move.began])
+    }
+
+    /// `data-page-still` on `<html>`: the page brings what is written in into view itself (Core's `apps.md` §7.8). It is told
+    /// without an answer, so that it is known before anything the page does next is drawn.
+    private final class PageStill: NSObject, WKScriptMessageHandler {
+        static let handler = "petalbookPageStill"
+        static let script = """
+            (() => {
+              const root = document.documentElement
+              const tell = () => webkit.messageHandlers.\(handler).postMessage(root.hasAttribute('data-page-still'))
+              new MutationObserver(tell).observe(root, { attributeFilter: ['data-page-still'] })
+              tell()
+            })()
+            """
+        weak var bridge: ShellBridge?
+        init(_ bridge: ShellBridge) { self.bridge = bridge }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let shell = bridge?.shell, message.webView === shell.page.webView, message.frameInfo.isMainFrame else { return }
+            shell.pageIsStill = message.body as? Bool ?? false
+        }
     }
 
     func send(_ event: String, _ payload: [String: Any]) {

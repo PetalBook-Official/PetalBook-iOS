@@ -42,6 +42,46 @@ import WebKit
         #expect(!ShellRules.isDocked(ShellRules.kept(hidden, on: screen), in: CGRect(x: 0, y: 0, width: 834, height: 1210)))
     }
 
+    @Test(arguments: [(CGSize(width: 402, height: 874), true), (CGSize(width: 874, height: 402), false), (CGSize(width: 500, height: 402), false)])
+    func aTurnIsNotAChangeOfWidth(new: CGSize, turned: Bool) {
+        #expect(ShellRules.turns(CGSize(width: 874, height: 402), to: new) == turned)
+    }
+
+    @Test func theOldLayoutLiesOverThePageUntilTheNewOneIsDrawn() async throws {
+        let shell = Shell.make()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(window.backgroundColor == shell.view.backgroundColor)
+        // Long, so that it is the page that is waited for.
+        shell.pictureLimit = .seconds(60)
+        let turn = Turn(), size = shell.view.bounds.size, turned = CGSize(width: size.height, height: size.width)
+        shell.viewWillTransition(to: CGSize(width: size.width / 2, height: size.height), with: turn)
+        #expect(shell.picture == nil, "made narrower, not turned")
+        shell.viewWillTransition(to: turned, with: turn)
+        let picture = try #require(shell.picture)
+        let order = shell.view.subviews
+        #expect(try #require(order.firstIndex(of: picture)) == #require(order.firstIndex(of: shell.page.webView)) + 1)
+        #expect(!picture.isUserInteractionEnabled)
+        turn.begin()
+        for _ in 0..<200 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.picture == nil && picture.superview == nil)
+
+        // The system does not say that it turns, and then the app leaves the screen.
+        shell.pictureLimit = .milliseconds(100)
+        shell.viewWillTransition(to: turned, with: Turn())
+        #expect(shell.picture != nil)
+        for _ in 0..<100 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.picture == nil)
+        shell.pictureLimit = .seconds(60)
+        shell.viewWillTransition(to: turned, with: Turn())
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(shell.picture == nil)
+    }
+
     @Test func backKeepsAFailureWithNothingBehindIt() {
         let page = Shell.make().page
         page.webView(page.webView, didFail: nil, withError: URLError(.cannotConnectToHost))
@@ -144,6 +184,7 @@ import WebKit
             ("nav.bar", [:]), ("nav.bar", but("active", "elsewhere")), ("nav.bar", but("visible", 1)),
             ("nav.bar", but("unread", -1)), ("nav.bar", but("unread", NSNumber(value: true))), ("nav.bar", but("unread", 1.5)), ("nav.bar", but("room", 1)), ("nav.bar", but("room", "no")), ("nav.bar", but("room", NSNull())), ("theme.set", ["mode": "blue"]),
             ("link.openExternal", ["url": "file:///etc/hosts"]), ("link.openExternal", [:]),
+            ("nav.layers", [:]), ("nav.layers", ["open": 1]), ("nav.layers", ["open": "yes"]), ("nav.layers", ["open": NSNull()]),
         ]
         let shell = Shell.make()
         bridge.shell = shell
@@ -209,6 +250,115 @@ import WebKit
         #expect((info["build"] as? String)?.isEmpty == false)
     }
 
+    /// Past half the width, where the speed counts for 0.3 s of travel.
+    @Test(arguments: [(60.0, 600.0, true), (210, 0, true), (100, 50, false), (210, -400, false), (0, 900, false), (-20, 900, false)])
+    func aSwipeGoesBack(_ travel: CGFloat, _ speed: CGFloat, _ goes: Bool) {
+        #expect(ShellRules.goesBack(travel: travel, speed: speed, width: 390) == goes)
+    }
+
+    @Test func theEdgeFollowsTheReadingDirection() {
+        #expect(ShellRules.backEdge(.leftToRight) == .left)
+        #expect(ShellRules.backEdge(.rightToLeft) == .right)
+    }
+
+    /// The web compares it with its `Date.now()`: when the finger came down, not when the swipe ended.
+    @Test func aSwipeSaysWhenItsTouchBegan() {
+        #expect(BackSwipe.time(ofTouch: 100, uptime: 102.5, now: Date(timeIntervalSince1970: 1000.0009)) == 997_500)
+    }
+
+    /// The page's own swipes are edge recognizers of the web view. The property stays on: WebKit takes pictures of the
+    /// pages left only then.
+    private func pageSwipes(_ shell: ShellController) -> [UIGestureRecognizer] {
+        (shell.page.webView.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer }
+    }
+
+    @Test func whileALayerIsOpenOnlyOurSwipeIsOn() throws {
+        let shell = Shell.make()
+        // Not the real page: it would say its own.
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        shell.loadViewIfNeeded()
+        // Not all of them: WebKit keeps some of its own off, which must stay so.
+        let asMade = pageSwipes(shell).map(\.isEnabled)
+        #expect(asMade.contains(true), "WebKit's swipes are not to be found")
+        func expect(open: Bool, _ why: Comment) {
+            #expect(shell.page.webView.allowsBackForwardNavigationGestures, why)
+            #expect(pageSwipes(shell).map(\.isEnabled) == (open ? asMade.map { _ in false } : asMade), why)
+            #expect(shell.swipe.isEnabled == open, why)
+        }
+        func say(_ open: Bool) throws { _ = try shell.bridge.answer("nav.layers", ["open": open]) }
+        expect(open: false, "never told")
+        #expect(shell.swipe.view === shell.view, "not of one web view")
+        try say(true)
+        expect(open: true, "a layer is open")
+        try say(true)
+        try say(false)
+        expect(open: false, "all closed")
+        try say(true)
+        shell.documentStarts()
+        expect(open: false, "a new document")
+        try say(true)
+        shell.page.ended()
+        expect(open: false, "the process ended")
+        try say(true)
+        shell.page.startOver(at: AppScheme.start)
+        expect(open: false, "a new web view")
+        try say(true)
+        expect(open: true, "a layer in the new web view")
+    }
+
+    /// Should WebKit's recognizers be of another kind one day: rather a blank picture than two swipes at once.
+    @Test func withoutItsRecognizersTheWholeSwipeIsOff() throws {
+        let shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        shell.loadViewIfNeeded()
+        pageSwipes(shell).forEach { shell.page.webView.removeGestureRecognizer($0) }
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        #expect(!shell.page.webView.allowsBackForwardNavigationGestures)
+        _ = try shell.bridge.answer("nav.layers", ["open": false])
+        #expect(shell.page.webView.allowsBackForwardNavigationGestures)
+    }
+
+    /// A page that keeps a drag for itself says so through a recognizer of WebKit's that is of no public kind.
+    @Test func aPageThatKeepsADragDoesNotEndTheSwipe() {
+        let swipe = BackSwipe()
+        #expect(!swipe.canBePrevented(by: UIGestureRecognizer()))
+        #expect(swipe.canBePrevented(by: UILongPressGestureRecognizer()))
+        #expect(swipe.canBePrevented(by: UIPanGestureRecognizer()))
+    }
+
+    /// As WebKit's own swipe: a finger that rested may select or begin a drag, and then the swipe is not one too.
+    @Test func onlyATapGoesAlongWithOurSwipe() {
+        let swipe = BackSwipe()
+        func along(_ other: UIGestureRecognizer) -> Bool { swipe.gestureRecognizer(swipe, shouldRecognizeSimultaneouslyWith: other) }
+        #expect(along(UITapGestureRecognizer()))
+        #expect(!along(UILongPressGestureRecognizer()))
+        #expect(!along(UIPanGestureRecognizer()))
+    }
+
+    @Test func thePageHearsNavBack() async throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let web = shell.page.webView
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .seconds(1))
+        _ = try await web.callAsyncJavaScript("""
+            window.backs = []
+            petalbookShell.on('nav.back', (p) => window.backs.push(`${p.n} ${p.began}`))
+            """, contentWorld: .page)
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        shell.swiped(travel: 60, speed: 0, began: 1)
+        shell.swiped(travel: 300, speed: 0, began: 1_790_000_000_000)
+        // VoiceOver's scrub has no touch of the page's to compare with.
+        #expect(shell.accessibilityPerformEscape())
+        // A new document has a count of its own, the app goes on with its.
+        _ = try shell.bridge.answer("document.starts", [:])
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        shell.swiped(travel: 300, speed: 0, began: 1_790_000_000_001)
+        let heard = try await web.callAsyncJavaScript("return window.backs.join('|')", contentWorld: .page) as? String
+        #expect(heard == "1 1790000000000|2 undefined|3 1790000000001")
+    }
+
     @Test func thePageSeesTheBridge() async throws {
         let shell = Shell.make()
         shell.loadViewIfNeeded()
@@ -229,4 +379,180 @@ import WebKit
         shell.tabBar(shell.tabBar, didSelect: items[4])
         #expect(try await web.callAsyncJavaScript("return window.pressed.join()", contentWorld: .page) as? String == "notifications")
     }
+
+    /// The web view starts under the status bar, or beside a strip: only what is covered of it counts.
+    @Test func theKeyboardCountsAsFarAsItCoversThePage() {
+        let view = CGRect(x: 0, y: 0, width: 400, height: 800)
+        func height(_ keyboard: CGRect, web: CGRect? = nil) -> CGFloat {
+            KeyboardMove(keyboard, over: web ?? view, in: view, duration: 0.25, curve: 7, began: .now).height
+        }
+        let docked = CGRect(x: 0, y: 500, width: 400, height: 300)
+        #expect(height(docked) == 300)
+        #expect(height(docked, web: CGRect(x: 0, y: 60, width: 400, height: 740)) == 300)
+        #expect(height(docked, web: CGRect(x: 0, y: 0, width: 400, height: 700)) == 200)
+        #expect(height(CGRect(x: 0, y: 740, width: 400, height: 60)) == 0)
+        #expect(height(CGRect(x: 40, y: 300, width: 320, height: 260)) == 0)
+        #expect(height(.zero) == 0)
+    }
+
+    /// `KeyboardMove.bezier` against the spring it stands for.
+    @Test func theCurveIsNearTheKeyboards() {
+        let curve = KeyboardMove.bezier(7), end = 1 - 10.03 * exp(-9.03)
+        func at(_ u: Double, _ a: Double, _ b: Double) -> Double { 3 * u * (1 - u) * (1 - u) * a + 3 * u * u * (1 - u) * b + u * u * u }
+        for step in 0...200 {
+            let u = Double(step) / 200, s = at(u, curve[0], curve[2])
+            #expect(abs(at(u, curve[1], curve[3]) - (1 - (1 + 9.03 * s) * exp(-9.03 * s)) / end) < 0.03)
+        }
+    }
+
+    /// As the system says it, before the keyboard moves. The frames are those of the screen.
+    @Test func thePageHearsOfTheKeyboardBeforeItMoves() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let web = shell.page.webView
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let screen = window.screen.bounds
+        func keyboard(_ height: CGFloat, y: CGFloat? = nil, curve: Int = 7, duration: TimeInterval = 0.3833) {
+            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y ?? screen.height - height, width: screen.width, height: height),
+                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve])
+        }
+        func heard() async throws -> [String]? {
+            try await web.callAsyncJavaScript("return window.heard", contentWorld: .page) as? [String]
+        }
+        _ = try await web.callAsyncJavaScript("""
+            window.heard = []
+            petalbookShell.on('keyboard', (k) => window.heard.push([k.height, k.duration, k.curve].join(' ')))
+            """, contentWorld: .page)
+        #expect(try await web.callAsyncJavaScript("return petalbookShell.events.includes('keyboard')", contentWorld: .page) as? Bool == true)
+        keyboard(330)
+        keyboard(330) // Said twice by the system, once by us.
+        keyboard(380) // A row of candidates.
+        keyboard(330, y: screen.height - 600) // Floating.
+        keyboard(330)
+        keyboard(60) // The strip of a keyboard on the desk.
+        keyboard(330, curve: 2)
+        keyboard(330, y: screen.height)
+        let own = "383 0.3,0.54,0.09,0.99"
+        #expect(try await heard() == ["330 \(own)", "380 \(own)", "0 \(own)", "330 \(own)", "0 \(own)", "330 383 0,0,0.58,1", "0 \(own)"])
+        // When the system said it, not when the page heard it: here the page is busy meanwhile.
+        _ = try await web.callAsyncJavaScript("petalbookShell.on('keyboard', (k) => { if (k.height) window.late = [k.began, Date.now()] })", contentWorld: .page)
+        web.evaluateJavaScript("{ const until = Date.now() + 80; while (Date.now() < until); }", completionHandler: nil)
+        let before = Int(Date.now.timeIntervalSince1970 * 1000)
+        keyboard(330)
+        let after = Int(Date.now.timeIntervalSince1970 * 1000)
+        let late = try #require(try await web.callAsyncJavaScript("return window.late", contentWorld: .page) as? [Int])
+        #expect((before...after).contains(late[0]) && late[1] > after)
+        keyboard(330, y: screen.height)
+        // Who starts to listen while it is up hears it at once, and has nothing to move with.
+        keyboard(330)
+        #expect(try await web.callAsyncJavaScript("let now = 'nothing'; petalbookShell.on('keyboard', (k) => { now = [k.height, k.duration, k.began].join(' ') }); return now",
+                                                  contentWorld: .page) as? String == "330 0 ")
+        // A turn: gone and there again within some milliseconds, and later as high as the turned window has it.
+        _ = try await web.callAsyncJavaScript("window.heard.length = 0", contentWorld: .page)
+        keyboard(0, y: screen.height, duration: 0)
+        keyboard(330, duration: 0)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await heard() == [])
+        keyboard(224, duration: 0)
+        // Gone for good, with nothing that moves.
+        keyboard(0, y: screen.height, duration: 0)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await heard()?.map { $0.split(separator: " ").prefix(2).joined(separator: " ") } == ["224 0", "0 0"])
+    }
+
+    /// Without a change of ours within its animation the system takes the keyboard of an iPad's window away at once. That it
+    /// does not is only seen on a device: here, that something of ours goes with it.
+    @Test func somethingMovesWithAKeyboardThatGoes() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let screen = window.screen.bounds
+        func keyboard(up: Bool) {
+            shell.companion.layer.removeAllAnimations()
+            UIView.animate(withDuration: 0.3833) {
+                // Not posted: the shells of the tests that run meanwhile would hear it too.
+                shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7]))
+            }
+        }
+        func duration() -> TimeInterval? {
+            shell.companion.layer.animationKeys()?.first.flatMap { shell.companion.layer.animation(forKey: $0)?.duration }
+        }
+        for _ in 0..<2 {
+            keyboard(up: true)
+            keyboard(up: false)
+            #expect(duration() == 0.3833)
+        }
+    }
+
+    /// The system moves the page up as the keyboard comes. Not one that says that it brings the text into view itself.
+    @Test func aPageThatAsksForItIsHeldStillOverTheKeyboard() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let web = shell.page.webView, scroll = web.scrollView, screen = window.screen.bounds
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        func keyboard(_ up: Bool) {
+            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7])
+        }
+        func still(_ on: Bool) async throws {
+            _ = try await web.callAsyncJavaScript("document.documentElement.toggleAttribute('data-page-still', on)", arguments: ["on": on], contentWorld: .page)
+            for _ in 0..<50 where shell.pageIsStill != on { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(shell.pageIsStill == on)
+        }
+        func moved() -> CGFloat {
+            scroll.contentOffset = CGPoint(x: 0, y: 40)
+            defer { scroll.contentOffset = .zero }
+            return scroll.contentOffset.y
+        }
+        try await still(false)
+        keyboard(true)
+        #expect(moved() == 40)
+        try await still(true)
+        #expect(moved() == 0)
+        keyboard(false)
+        #expect(moved() == 40)
+        keyboard(true)
+        shell.documentStarts()
+        #expect(moved() == 40)
+    }
+}
+
+/// The system's word that the window turns.
+@MainActor private final class Turn: NSObject, UIViewControllerTransitionCoordinator {
+    private var alongside: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    func begin() { alongside?(self) }
+
+    func animate(alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                 completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool {
+        alongside = animation
+        return true
+    }
+    func animateAlongsideTransition(in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                    completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool { false }
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    let isAnimated = true, presentationStyle = UIModalPresentationStyle.none, initiallyInteractive = false
+    let isInterruptible = false, isInteractive = false, isCancelled = false, transitionDuration = 0.3
+    let percentComplete: CGFloat = 0, completionVelocity: CGFloat = 0, completionCurve = UIView.AnimationCurve.easeInOut
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+    let containerView = UIView(), targetTransform = CGAffineTransform.identity
 }

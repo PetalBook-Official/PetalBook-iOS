@@ -177,5 +177,6 @@ $('paste').onclick = async () => {
 }
 addEventListener('paste', async (e) => report('paste event', { types: [...e.clipboardData.types], files: [...e.clipboardData.files].map((f) => [f.type, f.size]) }))
 $('blob').href = URL.createObjectURL(new Blob([pattern(300_000)]))
+$('both').onclick = () => { $('blob').click(); document.querySelector('a[href$="file.bin"]').click() }
 const asked = new URLSearchParams(location.search).get('run')
 if (asked) run(asked === 'all' ? Object.keys(checks).filter((n) => n !== 'cut') : asked.split(','))
