@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"petalbook.app/core/engine/filestore"
 	"petalbook.app/core/engine/index"
 	"petalbook.app/core/engine/page"
 	"petalbook.app/core/engine/space"
@@ -81,7 +82,7 @@ func Open(dir string) (*Trial, error) {
 		return nil, err
 	}
 	var err error
-	t.x, err = index.Open(filepath.Join(dir, "index.db"), t.src.root)
+	t.x, err = index.OpenWith(filepath.Join(dir, "index.db"), t.src.root, Limits)
 	return t, err
 }
 
@@ -189,7 +190,9 @@ func (t *Trial) search(q string) (int, error) {
 	return len(r.Items), err
 }
 
-func body(n int) string { return fmt.Sprintf("counter%09d\n\n", n) + text(rand.New(rand.NewPCG(3, uint64(n))), 4000) }
+func body(n int) string {
+	return fmt.Sprintf("counter%09d\n\n", n) + text(rand.New(rand.NewPCG(3, uint64(n))), 4000)
+}
 
 // SaveForever saves pages in turn and notes every save that was answered, until the process ends or stop is closed.
 func (t *Trial) SaveForever(stop <-chan struct{}) error {
@@ -253,6 +256,9 @@ func (t *Trial) Check() (acked int, problems []string, err error) {
 	return acked, problems, err
 }
 
+// Limits are what the index may use: the phone's, or none, which is what a computer has.
+var Limits = filestore.PhoneIndex
+
 // Result is what one operation gives, as JSON for the app.
 type Result map[string]any
 
@@ -260,7 +266,14 @@ func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 
 // Run does one operation in dir/<pages>.
 func Run(dir, op string, pages int) (res Result) {
-	res = Result{"op": op, "pages": pages}
+	// "computer:index" is "index" with the limits of a computer.
+	Limits = filestore.PhoneIndex
+	res = Result{"limits": "phone"}
+	if rest, ok := strings.CutPrefix(op, "computer:"); ok {
+		op, Limits = rest, index.Limits{}
+		res["limits"] = "computer"
+	}
+	res["op"], res["pages"] = op, pages
 	fail := func(err error) Result { res["error"] = err.Error(); return res }
 	home := filepath.Join(dir, strconv.Itoa(pages))
 	if op == "git" {
@@ -281,7 +294,7 @@ func Run(dir, op string, pages int) (res Result) {
 	if err != nil {
 		return fail(err)
 	}
-	defer t.Close()
+	defer func() { t.Close() }()
 	res["openMs"] = ms(time.Since(start))
 	switch op {
 	case "open":
@@ -332,6 +345,40 @@ func Run(dir, op string, pages int) (res Result) {
 		res["each"] = slices.Clone(all)
 		slices.Sort(all)
 		res["medianMs"], res["p95Ms"], res["maxMs"] = all[24], all[47], all[49]
+	case "index-saving":
+		// The whole index again, from nothing, with saves all the while: the longest is what someone writing waits for.
+		if err := t.Close(); err != nil {
+			return fail(err)
+		}
+		for _, f := range []string{"", "-wal", "-shm"} {
+			if err := os.Remove(filepath.Join(home, "index.db"+f)); err != nil && !os.IsNotExist(err) {
+				return fail(err)
+			}
+		}
+		if t, err = Open(home); err != nil {
+			return fail(err)
+		}
+		done := make(chan error, 1)
+		s := time.Now()
+		go func() { _, err := t.x.Sync(t.src, true); done <- err }()
+		var all []float64
+		for n, indexing := 0, true; indexing; n++ {
+			b := time.Now()
+			if err := t.Save(n%50, body(n)); err != nil {
+				return fail(err)
+			}
+			all = append(all, ms(time.Since(b)))
+			select {
+			case err = <-done:
+				indexing = false
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		res["ms"], res["saves"] = ms(time.Since(s)), len(all)
+		slices.Sort(all)
+		res["medianMs"], res["maxMs"] = all[len(all)/2], all[len(all)-1]
+		n, e := t.x.Count()
+		res["count"], err = n, errors.Join(err, e)
 	case "check":
 		var problems []string
 		res["acked"], problems, err = t.Check()

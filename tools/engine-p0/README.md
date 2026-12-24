@@ -13,9 +13,38 @@ GOWORK=$PWD/build/go.work go run ./cmd/gitcalls   # which git commands each oper
 ./device.sh <iPhone>                  # on a phone; needs a team and profiles for two identifiers, registers nothing
 ```
 
-`device.sh` measures, starts the app ten times with and ten times without the library, and ends it 20 times in the middle
-of saving. It has not run yet. By hand afterwards: "Sleep and wake" in the app. Every result is a line in
+`device.sh` measures three times with the phone's limits (`filestore.PhoneIndex`) and three times without, starts the app
+ten times with and ten times without the library, and ends it 20 times in the middle of saving. A wildcard profile is
+enough to sign both apps. By hand afterwards: "Sleep and wake" in the app. Every result is a line in
 `build/device/results.jsonl`; `each` holds the single saves.
+
+## On an iPhone 18 Pro Max
+
+2026-12-24, iOS 27.2.1, Core 25e59ea1, on the cable, charging, never warm (thermal state nominal throughout). Three
+rounds, taken in turn; the three values, or their range.
+
+| | 1,000 pages, phone limits | 1,000, no limits | 10,000 pages, phone limits | 10,000, no limits |
+|---|---|---|---|---|
+| First index | 0.40-0.41 s | 0.35-0.36 s | 4.3, 4.3, 4.4 s | 3.6, 3.6, 3.7 s |
+| More memory for it | 18-20 MB | 21-22 MB | **31, 32, 32 MB** | 80, 82, 83 MB |
+| Most memory of the app | 43-45 MB | 46-47 MB | 75 MB | 125-128 MB |
+| Open and count | 1 ms | 1 ms | 1.1-1.2 ms | 1.0-1.1 ms |
+| Search, median (longest) | 0.5-0.6 (1.6) ms | 0.6-0.7 (1.5) ms | 4.2-4.7 (8.8) ms | 4.2-4.5 (8.8) ms |
+| 50 saves, median (longest) | 7-14 (45) ms | 9-14 (30) ms | 9-15 (20) ms | 14-15 (23) ms |
+| Saves during the index, median (longest) | 18-20 (28) ms | 23-27 (35) ms | 20-24 (**50**) ms | 31-33 (53) ms |
+
+- 20 kills in the middle of saving: 4,979 saves had been answered, none was lost, and the check found no problem.
+- 81 seconds behind another app while saving: it went on saving afterwards, no problem found. Locked: not tried.
+- First view after the start of the process, median of ten: 76 ms with the library, 74 ms without; the index is ready at
+  79 ms.
+- The page and its scheme: 86,038 bytes there and back unchanged in 24-26 ms.
+- `git init` is refused, as meant.
+
+What this does not show: each round ran 1,000 and then 10,000 pages in one process, so the memory before the larger
+index already holds what the smaller one left; "open" is with the files still in the system's cache, not after a restart
+of the phone; a kill is not a loss of power; no kill fell in the middle of an index; one recent phone, not an old one.
+
+## On a Mac
 
 10,000 pages indexed on a Mac (M4 Pro), medians of five rounds, more memory than before the sync:
 

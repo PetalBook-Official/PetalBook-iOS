@@ -60,7 +60,7 @@ import SwiftUI
             case "measure":
                 note(await run("git", 0))
                 for pages in [1000, 10_000] {
-                    for step in ["generate", "index", "open", "search", "save"] {
+                    for step in ["generate", "index", "open", "search", "save", "index-saving"] {
                         title = "\(pages) pages: \(step)"
                         note(await run(step, pages))
                     }
@@ -104,13 +104,17 @@ import SwiftUI
         }
     }
 
+    /// -limits computer: without the phone's limits, to compare.
     private func run(_ op: String, _ pages: Int) async -> [String: Any] {
-        await Task.detached { Answer(value: Engine.run(op, pages: pages)) }.value.value
+        let limits = UserDefaults.standard.string(forKey: "limits") == "computer" ? "computer:" : ""
+        return await Task.detached { Answer(value: Engine.run(limits + op, pages: pages)) }.value.value
     }
 
     private func note(_ result: [String: Any]) {
         var result = result
         result["system"] = UIDevice.current.systemVersion
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        result["battery"] = UIDevice.current.batteryState.rawValue // 1 on battery, 2 charging, 3 full
         result["thermal"] = ProcessInfo.processInfo.thermalState.rawValue
         guard let data = try? JSONSerialization.data(withJSONObject: result, options: .sortedKeys) else { return }
         result["each"] = nil
