@@ -590,10 +590,29 @@ import WebKit
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
         shell.systemEdge = { _ in edge }
+        leaveTheStatusBarAlone()
         window.rootViewController = shell
         window.frame = CGRect(x: 0, y: 0, width: min(scene.screen.bounds.width, 500), height: scene.screen.bounds.height)
         window.isHidden = false
         try await loaded()
+    }
+
+    /// A web that would ask for the whole window does not see that it can: here only the tests ask.
+    private func leaveTheStatusBarAlone() {
+        let content = shell.page.webView.configuration.userContentController
+        // A copy: WebKit's own list grows with each one added, and going through it would never end.
+        let scripts = content.userScripts.map(\.self)
+        content.removeAllUserScripts()
+        content.addUserScript(WKUserScript(source: """
+            const define = Object.defineProperty
+            Object.defineProperty = (on, name, as) => {
+                if (name !== 'petalbookShell') return define(on, name, as)
+                Object.defineProperty = define
+                const calls = as.value.calls.filter((call) => call !== 'statusbar.share')
+                return define(on, name, { value: Object.freeze({ ...as.value, calls }) })
+            }
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.forEach(content.addUserScript)
     }
 
     func close() {

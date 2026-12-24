@@ -42,6 +42,46 @@ import WebKit
         #expect(!ShellRules.isDocked(ShellRules.kept(hidden, on: screen), in: CGRect(x: 0, y: 0, width: 834, height: 1210)))
     }
 
+    @Test(arguments: [(CGSize(width: 402, height: 874), true), (CGSize(width: 874, height: 402), false), (CGSize(width: 500, height: 402), false)])
+    func aTurnIsNotAChangeOfWidth(new: CGSize, turned: Bool) {
+        #expect(ShellRules.turns(CGSize(width: 874, height: 402), to: new) == turned)
+    }
+
+    @Test func theOldLayoutLiesOverThePageUntilTheNewOneIsDrawn() async throws {
+        let shell = Shell.make()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(window.backgroundColor == shell.view.backgroundColor)
+        // Long, so that it is the page that is waited for.
+        shell.pictureLimit = .seconds(60)
+        let turn = Turn(), size = shell.view.bounds.size, turned = CGSize(width: size.height, height: size.width)
+        shell.viewWillTransition(to: CGSize(width: size.width / 2, height: size.height), with: turn)
+        #expect(shell.picture == nil, "made narrower, not turned")
+        shell.viewWillTransition(to: turned, with: turn)
+        let picture = try #require(shell.picture)
+        let order = shell.view.subviews
+        #expect(try #require(order.firstIndex(of: picture)) == #require(order.firstIndex(of: shell.page.webView)) + 1)
+        #expect(!picture.isUserInteractionEnabled)
+        turn.begin()
+        for _ in 0..<200 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.picture == nil && picture.superview == nil)
+
+        // The system does not say that it turns, and then the app leaves the screen.
+        shell.pictureLimit = .milliseconds(100)
+        shell.viewWillTransition(to: turned, with: Turn())
+        #expect(shell.picture != nil)
+        for _ in 0..<100 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.picture == nil)
+        shell.pictureLimit = .seconds(60)
+        shell.viewWillTransition(to: turned, with: Turn())
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(shell.picture == nil)
+    }
+
     @Test func backKeepsAFailureWithNothingBehindIt() {
         let page = Shell.make().page
         page.webView(page.webView, didFail: nil, withError: URLError(.cannotConnectToHost))
@@ -322,4 +362,26 @@ import WebKit
         shell.tabBar(shell.tabBar, didSelect: items[4])
         #expect(try await web.callAsyncJavaScript("return window.pressed.join()", contentWorld: .page) as? String == "notifications")
     }
+}
+
+/// The system's word that the window turns.
+@MainActor private final class Turn: NSObject, UIViewControllerTransitionCoordinator {
+    private var alongside: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    func begin() { alongside?(self) }
+
+    func animate(alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                 completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool {
+        alongside = animation
+        return true
+    }
+    func animateAlongsideTransition(in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                    completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool { false }
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    let isAnimated = true, presentationStyle = UIModalPresentationStyle.none, initiallyInteractive = false
+    let isInterruptible = false, isInteractive = false, isCancelled = false, transitionDuration = 0.3
+    let percentComplete: CGFloat = 0, completionVelocity: CGFloat = 0, completionCurve = UIView.AnimationCurve.easeInOut
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+    let containerView = UIView(), targetTransform = CGAffineTransform.identity
 }
