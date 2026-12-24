@@ -202,6 +202,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             swipe.isEnabled = layersOpen
         }
     }
+    private var backs = 0
     /// WebKit's swipes that are off while a layer is open.
     private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
@@ -706,7 +707,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func swiped(travel: CGFloat, speed: CGFloat, began: Int) {
         guard ShellRules.goesBack(travel: travel, speed: speed, width: view.bounds.width) else { return }
         // With the start of the touch: what that touch closed already was this swipe's one step.
-        bridge.send("nav.back", ["began": began])
+        sendBack(["began": began])
+    }
+
+    /// Each has a number, one more every time for as long as the app runs, over a new document too: so the web knows them
+    /// apart (Core's `apps.md` §7.6).
+    private func sendBack(_ payload: [String: Int] = [:]) {
+        backs += 1
+        bridge.send("nav.back", payload.merging(["n": backs]) { own, _ in own })
     }
 
     /// One step back where there is no swipe: the layer on top, or else the page before.
@@ -714,7 +722,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // The page waits for its answer: a step kept for later would come as a surprise.
         if page.question?.isOpen == true { return false }
         if layersOpen {
-            bridge.send("nav.back", [:])
+            sendBack()
             return true
         }
         guard page.webView.canGoBack else { return false }

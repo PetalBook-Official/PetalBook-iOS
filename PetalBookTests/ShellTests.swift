@@ -331,15 +331,19 @@ import WebKit
         try await Task.sleep(for: .seconds(1))
         _ = try await web.callAsyncJavaScript("""
             window.backs = []
-            petalbookShell.on('nav.back', (p) => window.backs.push(JSON.stringify(p)))
+            petalbookShell.on('nav.back', (p) => window.backs.push(`${p.n} ${p.began}`))
             """, contentWorld: .page)
         _ = try shell.bridge.answer("nav.layers", ["open": true])
         shell.swiped(travel: 60, speed: 0, began: 1)
         shell.swiped(travel: 300, speed: 0, began: 1_790_000_000_000)
         // VoiceOver's scrub has no touch of the page's to compare with.
         #expect(shell.accessibilityPerformEscape())
+        // A new document has a count of its own, the app goes on with its.
+        _ = try shell.bridge.answer("document.starts", [:])
+        _ = try shell.bridge.answer("nav.layers", ["open": true])
+        shell.swiped(travel: 300, speed: 0, began: 1_790_000_000_001)
         let heard = try await web.callAsyncJavaScript("return window.backs.join('|')", contentWorld: .page) as? String
-        #expect(heard == #"{"began":1790000000000}|{}"#)
+        #expect(heard == "1 1790000000000|2 undefined|3 1790000000001")
     }
 
     @Test func thePageSeesTheBridge() async throws {
