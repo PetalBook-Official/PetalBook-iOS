@@ -335,7 +335,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private func letPictureGo() {
         guard let picture else { return }
         Task { [weak self] in
-            await self?.settlingShape?.value
+            // Each change of the window ends the wait before it and starts one of its own.
+            while let wait = self?.settlingShape { await wait.value }
             guard let web = self?.page.webView else { return }
             // WebKit answers when the page has drawn itself as it now is. The image itself is not used.
             let one = WKSnapshotConfiguration()
