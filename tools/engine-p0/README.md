@@ -39,7 +39,8 @@ rounds, taken in turn; the three values, or their range.
   index made in one go (every path, words in the bodies, a tag, 104 titles). Five were in the index as opening makes it,
   which keeps what it has every 5 seconds: nothing was there yet, and it began again (3.8-5.2 s). Five were in a sync in
   short parts: 136 to 8,368 pages were there, and the rest took 1.3-3.7 s.
-- 81 seconds behind another app while saving: it went on saving afterwards, no problem found. Locked: not tried.
+- 81 seconds behind another app while saving: it went on saving afterwards, no problem found. The
+  same with the phone locked by hand for 48 seconds.
 - First view after the start of the process, median of ten: 76 ms with the library, 74 ms without; the index is ready at
   79 ms.
 - The page and its scheme: 86,038 bytes there and back unchanged in 24-26 ms.
