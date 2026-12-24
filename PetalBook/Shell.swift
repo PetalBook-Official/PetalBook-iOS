@@ -691,6 +691,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// One step back where there is no swipe: the layer on top, or else the page before.
     @discardableResult func goBack() -> Bool {
+        // The page waits for its answer: a step kept for later would come as a surprise.
+        if page.question?.isOpen == true { return false }
         if layersOpen {
             bridge.send("nav.back", [:])
             return true
@@ -720,7 +722,7 @@ enum Theme: String {
 }
 
 struct ShellView: View {
-    @Bindable var page: WebPageModel
+    let page: WebPageModel
     let controller: ShellController
 
     var body: some View {
@@ -729,7 +731,6 @@ struct ShellView: View {
             .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
-            .fileMover(isPresented: Binding(get: { page.downloaded != nil }, set: { if !$0 { page.downloaded = nil } }), file: page.downloaded) { _ in }
             .overlay {
                 if page.failed {
                     ContentUnavailableView {

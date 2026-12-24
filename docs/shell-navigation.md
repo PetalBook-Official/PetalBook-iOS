@@ -19,6 +19,7 @@ without it, no bar is shown.
 | The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom and whether the bar is at the side, leaves out the bar on a page that has no room for it, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
 | The keyboard | Before it moves the app sends `keyboard {height, duration, curve}`: how much of the web view it will cover, in CSS pixels, 0 when it goes and for one that floats or is only the strip of a keyboard on the desk; milliseconds; and the four numbers of a CSS `cubic-bezier`. Once for each height it comes to rest at, so also for a row of candidates and after a turn. Who starts to listen while it is up hears it at once, with a duration of 0. During a turn the system says for some milliseconds that it is gone: that is not passed on. The keyboard's own curve is a spring; the numbers `0.3, 0.54, 0.09, 0.99` are the nearest to it, at most 2.6 % away (`KeyboardMove.bezier`) |
 | A swipe back with something open over the page | The web says whether something is open that back closes (`nav.layers`). While it is, the app turns WebKit's own swipes off, forward too (only their recognizers, so that WebKit still pictures the page that is left), and watches the edge that reading starts at itself: a swipe that is let go sends `nav.back` once, one that is given up sends nothing, and the page does not move under the finger. The web closes the topmost layer, unless the touch that began the swipe closed one already. VoiceOver's scrub and Command-[ send the same. With nothing open, or with an interface that never says it, the swipes are WebKit's. That holds at every width of a touch screen |
+| A question the page asks with `alert`, `confirm` or `prompt` | The app shows it in the system's dialog, over whatever is open, with its own words on the buttons and without an address. Only the page itself may ask, no frame and no other origin: they get a cancel. A cancel is also the answer when the dialog goes without a press: the page is replaced, its process ends, what lies under the dialog closes. The page stands still until it is answered, so if the window is turned meanwhile, the page behind is blank until then. A file that has arrived meanwhile is offered afterwards, and several files one after another |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -75,6 +76,9 @@ other entries still showed the pages of the person before.
   system works.
 - The bar is in the system's language and the web in the account's; they can differ (request 29).
 - Most iPhones on their side are wider than 768 pt, so by the rule above they show the web's sidebar, without a bar.
+- On an iPad, a swipe with two fingers on a trackpad does not close what is open over the page: the app's own edge swipe
+  takes only touches, and WebKit's swipes, which take a trackpad too, are off meanwhile. This is read from the
+  recognizers; it is still to be tried on a device with a trackpad.
 
 ## Pictures
 
