@@ -218,6 +218,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// On the screen, as last told.
     private var keyboardFrame = CGRect.zero
     private var keyboard = false
+    /// The page needs no help of the system to show what is written in: `data-page-still`.
+    var pageIsStill = false
+    private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
@@ -461,6 +464,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private func showPage() {
         view.insertSubview(page.webView, at: 0)
         view.setNeedsLayout()
+        pan = page.webView.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in
+            MainActor.assumeIsolated { self?.holdStill(scroll) }
+        }
         colorSources = [
             page.webView.observe(\.isLoading, options: .initial) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.followPageColor() }
@@ -474,6 +480,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
                 MainActor.assumeIsolated { self?.followPageColor() }
             },
         ]
+    }
+
+    /// As the keyboard comes the system moves the page up to show the cursor, and with it the buttons at the top. A page that
+    /// does this itself would take it back, and the buttons would be seen to jump. Only with the keyboard there: a page
+    /// that is left for a list finds the list where it was.
+    private func holdStill(_ scroll: UIScrollView) {
+        guard pageIsStill, keyboard, scroll.zoomScale == 1, scroll.contentOffset != .zero else { return }
+        scroll.contentOffset = .zero
     }
 
     /// The entries of the interface that is shown.
@@ -508,6 +522,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         bar = NavBar()
         barWasShown = false
         layersOpen = false
+        pageIsStill = false
         share(false)
     }
 

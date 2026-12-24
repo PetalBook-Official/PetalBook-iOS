@@ -439,6 +439,44 @@ import WebKit
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await heard()?.map { $0.split(separator: " ").prefix(2).joined(separator: " ") } == ["224 0", "0 0"])
     }
+
+    /// The system moves the page up as the keyboard comes. Not one that says that it brings the text into view itself.
+    @Test func aPageThatAsksForItIsHeldStillOverTheKeyboard() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let web = shell.page.webView, scroll = web.scrollView, screen = window.screen.bounds
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        func keyboard(_ up: Bool) {
+            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7])
+        }
+        func still(_ on: Bool) async throws {
+            _ = try await web.callAsyncJavaScript("document.documentElement.toggleAttribute('data-page-still', on)", arguments: ["on": on], contentWorld: .page)
+            for _ in 0..<50 where shell.pageIsStill != on { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(shell.pageIsStill == on)
+        }
+        func moved() -> CGFloat {
+            scroll.contentOffset = CGPoint(x: 0, y: 40)
+            defer { scroll.contentOffset = .zero }
+            return scroll.contentOffset.y
+        }
+        try await still(false)
+        keyboard(true)
+        #expect(moved() == 40)
+        try await still(true)
+        #expect(moved() == 0)
+        keyboard(false)
+        #expect(moved() == 40)
+        keyboard(true)
+        shell.documentStarts()
+        #expect(moved() == 40)
+    }
 }
 
 /// The system's word that the window turns.

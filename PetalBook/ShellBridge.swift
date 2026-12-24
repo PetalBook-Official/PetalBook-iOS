@@ -60,6 +60,8 @@ import WebKit
         let content = configuration.userContentController
         content.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addScriptMessageHandler(self, contentWorld: .page, name: Self.handler)
+        content.addUserScript(WKUserScript(source: PageStill.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        content.add(PageStill(self), contentWorld: .defaultClient, name: PageStill.handler)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
@@ -152,6 +154,27 @@ import WebKit
         guard move.height != sentKeyboard else { return }
         sentKeyboard = move.height
         send("keyboard", ["height": move.height, "duration": (move.duration * 1000).rounded(), "curve": move.curve])
+    }
+
+    /// `data-page-still` on `<html>`: the page brings what is written in into view itself (Core's `apps.md` §7.8). It is told
+    /// without an answer, so that it is known before anything the page does next is drawn.
+    private final class PageStill: NSObject, WKScriptMessageHandler {
+        static let handler = "petalbookPageStill"
+        static let script = """
+            (() => {
+              const root = document.documentElement
+              const tell = () => webkit.messageHandlers.\(handler).postMessage(root.hasAttribute('data-page-still'))
+              new MutationObserver(tell).observe(root, { attributeFilter: ['data-page-still'] })
+              tell()
+            })()
+            """
+        weak var bridge: ShellBridge?
+        init(_ bridge: ShellBridge) { self.bridge = bridge }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let shell = bridge?.shell, message.webView === shell.page.webView, message.frameInfo.isMainFrame else { return }
+            shell.pageIsStill = message.body as? Bool ?? false
+        }
     }
 
     func send(_ event: String, _ payload: [String: Any]) {
