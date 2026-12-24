@@ -25,6 +25,12 @@ final class BackSwipe: UIScreenEdgePanGestureRecognizer, UIGestureRecognizerDele
         Int(((now.timeIntervalSince1970 - (uptime - timestamp)) * 1000).rounded(.down))
     }
 
+    /// A page may keep a drag for itself (`preventDefault`), as the editor's sheet over the keyboard does. WebKit says so with
+    /// a recognizer of its own, which would end a swipe that has begun. Only a finger that holds or drags something does.
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool {
+        other is UILongPressGestureRecognizer || other is UIPanGestureRecognizer
+    }
+
     /// The page's scroller waits for this one, which away from the edge fails at once.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         other is UIPanGestureRecognizer

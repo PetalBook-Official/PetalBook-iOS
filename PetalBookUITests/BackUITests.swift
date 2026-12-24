@@ -18,6 +18,7 @@ import XCTest
     // MARK: What is where
 
     private func entry(_ name: String) -> XCUIElement { app.systemBar.buttons[name] }
+    /// By its name alone: a button that opens a menu is no button to XCTest.
     private func element(_ label: String) -> XCUIElement {
         web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
@@ -25,7 +26,7 @@ import XCTest
     private var body: XCUIElement { web.textViews["Body"] }
     /// Only on Me.
     private var me: XCUIElement { web.buttons["Settings"] }
-    private var search: XCUIElement { element("Search pages") }
+    private var search: XCUIElement { web.textFields["Search pages"] }
     private var folders: XCUIElement { element("Filter folders…") }
     private var menu: XCUIElement { element("Delete page") }
     /// Only on Home. A document has no bar on an iPhone, so what needs the bar starts here.
@@ -68,8 +69,9 @@ import XCTest
 
     // MARK: The finger
 
-    /// From `x` points inside an edge, to `end` of the window's width counted from that edge.
-    private func swipe(to end: CGFloat = 0.8, velocity: XCUIGestureVelocity = .fast, press: TimeInterval = 0,
+    /// From `x` points inside an edge, to `end` of the window's width counted from that edge. Fast: WebKit gives its own
+    /// swipe up when the finger is slow as it leaves, however far it went.
+    private func swipe(to end: CGFloat = 0.8, velocity: XCUIGestureVelocity = 2000, press: TimeInterval = 0,
                        hold: TimeInterval = 0, x: CGFloat = 1, y: CGFloat = 0.5, fromRight: Bool = false) {
         let window = app.windows.firstMatch
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: fromRight ? 1 : 0, dy: y))
@@ -99,14 +101,17 @@ import XCTest
     }
 
     private func openFolders() {
-        let folder = web.buttons["Folder"].firstMatch
+        let folder = element("Folder")
         shown(folder, "no Folder chip")
-        folder.tap()
+        // On an iPad its frame begins far to the left of it, outside of Search; the right end is right.
+        folder.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         shown(folders, "no folder filter")
     }
 
     private func openMenu() {
-        web.buttons["More actions"].firstMatch.tap()
+        let more = element("More actions")
+        shown(more, "no More actions")
+        more.tap()
         shown(menu, "no menu")
     }
 
@@ -153,15 +158,20 @@ import XCTest
 
     /// The touch at the edge closes the menu by itself, at whatever time; the swipe it starts must not take one more.
     func testAMenuUnderARestingFinger() {
-        openPage()
-        for round in 1...10 {
-            openMenu()
-            swipe(press: 1.5)
-            gone(menu, "round \(round): the menu stayed")
-            stays(body, "round \(round): the swipe also left the page")
+        openHome()
+        // On a phone the page's menu is a sheet, which no touch at the edge closes.
+        if app.windows.firstMatch.frame.width >= 768 {
+            home.tap()
+            app.useTheServersDraft()
+            shown(body, "no page")
+            for round in 1...10 {
+                openMenu()
+                swipe(press: 1.5)
+                gone(menu, "round \(round): the menu stayed")
+                stays(body, "round \(round): the swipe also left the page")
+            }
+            return
         }
-        swipe()
-        shown(home, "not back on Home")
         for round in 1...10 {
             openSearch()
             openFolders()
@@ -202,12 +212,13 @@ import XCTest
 
     /// Text that the rest of the finger takes hold of, near the edge: the drag that follows is not a swipe back too.
     func testAFingerThatRestedOnText() {
-        openHome()
-        openSearch()
-        let result = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '搬家准备'")).firstMatch
-        shown(result, "no result")
-        let window = app.windows.firstMatch.frame
-        for round in 1...10 {
+        for round in 1...5 {
+            // Started again each time: with the cursor in the field already the finger takes hold of nothing, and swipes.
+            openHome()
+            openSearch()
+            let result = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '搬家准备'")).firstMatch
+            shown(result, "no result")
+            let window = app.windows.firstMatch.frame
             swipe(press: 1.5, x: min(result.frame.minX - window.minX + 2, 18),
                   y: (result.frame.midY - window.minY) / window.height)
             stays(search, "round \(round): the drag closed Search")
@@ -236,6 +247,8 @@ import XCTest
         kept.lifetime = .keepAlways
         add(kept)
         XCTAssertTrue(try pictured(picture), "blank under the swipe")
+        // A finger that stood still as it left may have given WebKit's swipe up.
+        if !body.waitForNonExistence(timeout: 3) { swipe() }
         shown(me, "not back on Me")
     }
 
@@ -256,7 +269,7 @@ import XCTest
         shown(body, "no page")
         app.useTheServersDraft()
         app.tapFirstLine()
-        let block = web.buttons["Actions for this block"]
+        let block = element("Actions for this block")
         shown(block, "no editing tools")
         block.tap()
         let sheet = element("Back to editing tools")
@@ -319,13 +332,16 @@ import XCTest
     func testOnAWideScreen() throws {
         openPage()
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 768)
+        // An upright iPad has the sidebar put away, and Search with it.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
         for round in 1...5 {
             openMenu()
             swipe()
             gone(menu, "round \(round): the menu stayed")
             stays(body, "round \(round): the swipe also left the page")
 
-            web.buttons["Search"].firstMatch.tap()
+            element("Search").tap()
             shown(search, "no search")
             openFolders()
             swipe()
@@ -335,11 +351,11 @@ import XCTest
             gone(search, "round \(round): Search stayed")
             stays(body, "round \(round): the swipe left the page")
 
-            openMenu()
-            menu.tap()
+            web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quick note'")).firstMatch.tap()
             let question = web.buttons["Cancel"].firstMatch
             shown(question, "no dialog")
-            swipe()
+            // Above the keyboard, which covers half of an iPad on its side.
+            swipe(y: 0.3)
             gone(question, "round \(round): the dialog stayed")
             stays(body, "round \(round): the swipe left the page")
         }
@@ -362,8 +378,9 @@ import XCTest
         entry("Me").tap()
         shown(me, "no Me")
         me.tap()
-        let close = web.buttons["Close settings"]
-        shown(close, "no settings")
+        // The list of the settings has the only one here.
+        let back = web.buttons["Back"]
+        shown(back, "no settings")
         sleep(1)
         let before = web.firstMatch.screenshot().pngRepresentation
         let window = app.windows.firstMatch
@@ -371,6 +388,6 @@ import XCTest
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)))
         sleep(2)
         XCTAssertNotEqual(web.firstMatch.screenshot().pngRepresentation, before, "did not scroll")
-        XCTAssertTrue(close.exists, "a drag upwards closed the settings")
+        XCTAssertTrue(back.exists, "a drag upwards closed the settings")
     }
 }

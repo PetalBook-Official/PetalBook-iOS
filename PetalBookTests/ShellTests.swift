@@ -265,6 +265,14 @@ import WebKit
         #expect(shell.page.webView.allowsBackForwardNavigationGestures)
     }
 
+    /// A page that keeps a drag for itself says so through a recognizer of WebKit's that is of no public kind.
+    @Test func aPageThatKeepsADragDoesNotEndTheSwipe() {
+        let swipe = BackSwipe()
+        #expect(!swipe.canBePrevented(by: UIGestureRecognizer()))
+        #expect(swipe.canBePrevented(by: UILongPressGestureRecognizer()))
+        #expect(swipe.canBePrevented(by: UIPanGestureRecognizer()))
+    }
+
     /// As WebKit's own swipe: a finger that rested may select or begin a drag, and then the swipe is not one too.
     @Test func onlyATapGoesAlongWithOurSwipe() {
         let swipe = BackSwipe()
