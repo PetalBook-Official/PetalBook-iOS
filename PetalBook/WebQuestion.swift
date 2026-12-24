@@ -51,7 +51,11 @@ import WebKit
         while isOpen, ContinuousClock.now < limit, let root = web.window?.rootViewController {
             var top = root
             while let next = top.presentedViewController { top = next }
-            if !top.isBeingPresented, !top.isBeingDismissed { return top.present(alert, animated: true) }
+            if !top.isBeingPresented, !top.isBeingDismissed {
+                top.present(alert, animated: true)
+                // Refused while something is on its way that cannot be seen yet, as the window for a file.
+                if alert.presentingViewController != nil { return }
+            }
             try? await Task.sleep(for: .milliseconds(30))
         }
         answer(nil)

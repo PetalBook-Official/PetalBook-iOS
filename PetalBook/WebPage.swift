@@ -69,9 +69,9 @@ final class WebPageModel: NSObject {
     @ObservationIgnored private let configuration: WKWebViewConfiguration
     @ObservationIgnored private let openExternal: (URL) -> Void
     @ObservationIgnored private var lastEnd: ContinuousClock.Instant?
-    /// A file the page gave, to be kept by the person.
-    var downloaded: URL?
-    @ObservationIgnored private var destination: URL?
+    @ObservationIgnored private lazy var offers = FileOffers(page: self)
+    /// Where WebKit puts what it loads now.
+    @ObservationIgnored private var destinations: [ObjectIdentifier: URL] = [:]
     /// What the page asks now. It lives as long as its dialog.
     @ObservationIgnored private(set) weak var question: WebQuestion?
     @ObservationIgnored private let scheme: AppScheme?
@@ -223,11 +223,7 @@ extension WebPageModel: WKNavigationDelegate {
     }
 
     func kept(_ file: URL) {
-        Task {
-            // The system shows one of the two, and does not try the other again. The question is there until its dialog is.
-            while question != nil { try? await Task.sleep(for: .milliseconds(100)) }
-            downloaded = file
-        }
+        offers.add(file)
         #if DEBUG
         if let data = try? Data(contentsOf: file) {
             Measuring.report(["check": "download", "name": file.lastPathComponent, "size": data.count,
@@ -304,15 +300,18 @@ extension WebPageModel: WKDownloadDelegate {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: URL(filePath: suggestedFilename).lastPathComponent)
-        destination = file
+        destinations[ObjectIdentifier(download)] = file
         return file
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        if let destination { kept(destination) }
+        if let file = destinations.removeValue(forKey: ObjectIdentifier(download)) { kept(file) }
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        if let file = destinations.removeValue(forKey: ObjectIdentifier(download)) {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
         #if DEBUG
         Measuring.report(["check": "download", "failed": "\(error as NSError)"])
         #endif

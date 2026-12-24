@@ -694,7 +694,7 @@ enum Theme: String {
 }
 
 struct ShellView: View {
-    @Bindable var page: WebPageModel
+    let page: WebPageModel
     let controller: ShellController
 
     var body: some View {
@@ -703,7 +703,6 @@ struct ShellView: View {
             .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
-            .fileMover(isPresented: Binding(get: { page.downloaded != nil }, set: { if !$0 { page.downloaded = nil } }), file: page.downloaded) { _ in }
             .overlay {
                 if page.failed {
                     ContentUnavailableView {
