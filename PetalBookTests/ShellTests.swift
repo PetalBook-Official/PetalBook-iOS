@@ -453,6 +453,36 @@ import WebKit
         #expect(try await heard()?.map { $0.split(separator: " ").prefix(2).joined(separator: " ") } == ["224 0", "0 0"])
     }
 
+    /// Without a change of ours within its animation the system takes the keyboard of an iPad's window away at once. That it
+    /// does not is only seen on a device: here, that something of ours goes with it.
+    @Test func somethingMovesWithAKeyboardThatGoes() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let screen = window.screen.bounds
+        func keyboard(up: Bool) {
+            shell.companion.layer.removeAllAnimations()
+            UIView.animate(withDuration: 0.3833) {
+                // Not posted: the shells of the tests that run meanwhile would hear it too.
+                shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7]))
+            }
+        }
+        func duration() -> TimeInterval? {
+            shell.companion.layer.animationKeys()?.first.flatMap { shell.companion.layer.animation(forKey: $0)?.duration }
+        }
+        for _ in 0..<2 {
+            keyboard(up: true)
+            keyboard(up: false)
+            #expect(duration() == 0.3833)
+        }
+    }
+
     /// The system moves the page up as the keyboard comes. Not one that says that it brings the text into view itself.
     @Test func aPageThatAsksForItIsHeldStillOverTheKeyboard() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

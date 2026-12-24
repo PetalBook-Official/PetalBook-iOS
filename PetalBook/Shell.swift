@@ -210,6 +210,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var strip: CGRect?
     /// The one of the two that was last shown or hidden.
     private weak var navigation: UIView?
+    /// Nothing to see: it goes with the keyboard, `keyboardMoves`.
+    let companion = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     /// The page asked for the whole window: `statusbar.share`.
     private var shares = false
     /// The window as it was last laid out, and the wait for it to stand still.
@@ -261,6 +263,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // Above the page, behind the clock: in the page's own color.
         view.backgroundColor = .page
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
+        companion.isUserInteractionEnabled = false
+        view.addSubview(companion)
         view.addSubview(tabBar)
         swipe.addTarget(self, action: #selector(swipeMoves))
         view.addGestureRecognizer(swipe)
@@ -667,7 +671,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     private var isKeyboardDocked: Bool { ShellRules.isDocked(keyboardInView, in: view.bounds) }
 
-    @objc private func keyboardMoves(_ note: Notification) {
+    @objc func keyboardMoves(_ note: Notification) {
         let began = Date.now
         guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let screen = view.window?.screen else { return }
@@ -677,6 +681,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int
         bridge.setKeyboard(KeyboardMove(keyboardInView, over: page.webView.frame, in: view.bounds, duration: duration, curve: curve ?? 7, began: began))
+        // The system says it within the keyboard's animation. In an iPad's window it ends that animation at once unless a view
+        // of ours changes within it: the keyboard is then gone within a frame, ahead of the page (iPadOS 27.2.1). What is
+        // set here counts, an animation of our own started here does not.
+        if keyboardFrame.isEmpty { companion.transform.ty = companion.transform.ty == 0 ? 40 : 0 }
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
