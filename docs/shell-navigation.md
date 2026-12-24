@@ -74,6 +74,9 @@ other entries still showed the pages of the person before.
   system works.
 - The bar is in the system's language and the web in the account's; they can differ (request 29).
 - Most iPhones on their side are wider than 768 pt, so by the rule above they show the web's sidebar, without a bar.
+- On an iPad, a swipe with two fingers on a trackpad does not close what is open over the page: the app's own edge swipe
+  takes only touches, and WebKit's swipes, which take a trackpad too, are off meanwhile. This is read from the
+  recognizers; it is still to be tried on a device with a trackpad.
 
 ## Pictures
 
