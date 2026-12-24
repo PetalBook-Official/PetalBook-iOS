@@ -69,9 +69,11 @@ final class WebPageModel: NSObject {
     @ObservationIgnored private let configuration: WKWebViewConfiguration
     @ObservationIgnored private let openExternal: (URL) -> Void
     @ObservationIgnored private var lastEnd: ContinuousClock.Instant?
-    /// A file the page gave, to be kept by the person.
-    var downloaded: URL?
-    @ObservationIgnored private var destination: URL?
+    @ObservationIgnored private lazy var offers = FileOffers(page: self)
+    /// Where WebKit puts what it loads now.
+    @ObservationIgnored private var destinations: [ObjectIdentifier: URL] = [:]
+    /// What the page asks now. It lives as long as its dialog.
+    @ObservationIgnored private(set) weak var question: WebQuestion?
     @ObservationIgnored private let scheme: AppScheme?
     init(origin: Origin, start: URL? = nil, configuration: WKWebViewConfiguration = WKWebViewConfiguration(),
          scheme: AppScheme? = nil,
@@ -118,6 +120,7 @@ final class WebPageModel: NSObject {
         let old = webView
         old.navigationDelegate = nil
         old.uiDelegate = nil
+        question?.cancel()
         webView = EditorWebView(frame: old.frame, configuration: configuration)
         prepare()
         replaced(old)
@@ -126,6 +129,8 @@ final class WebPageModel: NSObject {
 
     func load(_ url: URL) {
         failed = false
+        // A page that waits for its answer cannot be left.
+        question?.cancel()
         addressToRetry = url
         webView.load(URLRequest(url: url))
     }
@@ -217,8 +222,8 @@ extension WebPageModel: WKNavigationDelegate {
         }
     }
 
-    private func kept(_ file: URL) {
-        downloaded = file
+    func kept(_ file: URL) {
+        offers.add(file)
         #if DEBUG
         if let data = try? Data(contentsOf: file) {
             Measuring.report(["check": "download", "name": file.lastPathComponent, "size": data.count,
@@ -244,6 +249,7 @@ extension WebPageModel: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        question?.cancel()
         ended()
         let now = ContinuousClock.now
         defer { lastEnd = now }
@@ -262,22 +268,48 @@ extension WebPageModel: WKUIDelegate {
         if let url = action.request.url { openWindow(url) }
         return nil
     }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable () -> Void) {
+        ask(.alert, message, webView, frame) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable (Bool) -> Void) {
+        ask(.confirm, message, webView, frame) { completionHandler($0 != nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (String?) -> Void) {
+        ask(.prompt(defaultText), prompt, webView, frame, reply: completionHandler)
+    }
+
+    /// Only our own page asks, not a frame in it.
+    private func ask(_ kind: WebQuestion.Kind, _ message: String, _ web: WKWebView, _ frame: WKFrameInfo,
+                     reply: @escaping @MainActor @Sendable (String?) -> Void) {
+        let asker = frame.securityOrigin
+        let port = asker.port == 0 ? nil : asker.port
+        guard web === webView, frame.isMainFrame, origin.isSame(scheme: asker.protocol, host: asker.host, port: port) else { return reply(nil) }
+        question?.cancel()
+        question = WebQuestion(kind, message, over: web, reply: reply)
+    }
 }
 
 extension WebPageModel: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: URL(filePath: suggestedFilename).lastPathComponent)
-        destination = file
+        guard let file = try? FileOffers.place(for: suggestedFilename) else { return nil }
+        destinations[ObjectIdentifier(download)] = file
         return file
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        if let destination { kept(destination) }
+        if let file = destinations.removeValue(forKey: ObjectIdentifier(download)) { kept(file) }
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        if let file = destinations.removeValue(forKey: ObjectIdentifier(download)) {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
         #if DEBUG
         Measuring.report(["check": "download", "failed": "\(error as NSError)"])
         #endif

@@ -17,6 +17,10 @@ without it, no bar is shown.
 |---|---|
 | The web decides | whether the bar shows, which entry is selected, how many are unread, whether something can be made; what each entry opens, and its place |
 | The app | draws the system's bar, reports every press, tells the web how much is covered at the bottom and whether the bar is at the side, leaves out the bar on a page that has no room for it, and gives way to the keyboard. At the side the bar covers nothing at the bottom, and gives way only to a keyboard that covers it |
+| The keyboard | Before it moves the app sends `keyboard {height, duration, curve, began}`: how much of the web view it will cover, in CSS pixels, 0 when it goes and for one that floats or is only the strip of a keyboard on the desk; milliseconds; the four numbers of a CSS `cubic-bezier`; and when the system announced it, in milliseconds since 1970, as the page hears of it a little later and the keyboard does not wait. Once for each height it comes to rest at, so also for a row of candidates and after a turn. Who starts to listen while it is up hears it at once, with a duration of 0 and no `began`. During a turn the system says for some milliseconds that it is gone: that is not passed on. The keyboard's own curve is a spring; the numbers `0.3, 0.54, 0.09, 0.99` are the nearest to it, at most 2.6 % away (`KeyboardMove.bezier`) |
+| The page while the keyboard comes | The system moves the whole page up to show the cursor. Where the page says that it does that itself (`data-page-still` on `<html>`), the app keeps it in its place as long as the keyboard is there: moved and taken back, the buttons at the top were seen to jump by 38 points and to slide back for 0.2 s |
+| A swipe back with something open over the page | The web says whether something is open that back closes (`nav.layers`). While it is, the app turns WebKit's own swipes off, forward too (only their recognizers, so that WebKit still pictures the page that is left), and watches the edge that reading starts at itself: a swipe that is let go sends `nav.back` once, with a number that goes up by one each time and when the finger came down, one that is given up sends nothing, and the page does not move under the finger. The web closes the topmost layer, unless the touch that began the swipe closed one already. VoiceOver's scrub and Command-[ send the same. With nothing open, or with an interface that never says it, the swipes are WebKit's. That holds at every width of a touch screen |
+| A question the page asks with `alert`, `confirm` or `prompt` | The app shows it in the system's dialog, over whatever is open, with its own words on the buttons and without an address. Only the page itself may ask, no frame and no other origin: they get a cancel. A cancel is also the answer when the dialog goes without a press: the page is replaced, its process ends, what lies under the dialog closes. The page stands still until it is answered, so if the window is turned meanwhile, the page behind is blank until then. A file that has arrived meanwhile is offered afterwards, and several files one after another |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -49,6 +53,15 @@ other entries still showed the pages of the person before.
 | iPhone Duo, a real one | **Not tested** | |
 | An iPhone on its side | **Not tested** | |
 | The swipe from the left edge with a finger | **Not tested** | |
+| The swipe back over what is open, by hand: Search opened from the bar over Me, and a filter over Search | One layer for each swipe, never two. 21 of 24 swipes were taken at the first try; one that was not had a gap of 340 ms in its touches, and the system's recognizer gave up | iPhone 18 Pro simulator, iOS 27.2, with a Core that says `nav.layers` |
+| The same by UI test (`BackUITests`): a touch that closes a menu, a given up drag, a finger that rested on text, the keyboard up, after the page's process ended, scrolling at the edge; the page left from Search is pictured under the next swipe | Works. XCTest's finger has no mark that it came from the edge of the screen, without which no edge recognizer begins, so these tests are skipped unless `TEST_RUNNER_PB_EDGE_TOUCH=1` is set before `xcodebuild test`: a Debug build then adds the mark (`DebugEdgeTouch.swift`) | iPhone 18 Pro simulator, iOS 27.3 |
+| The same: menu, filter, Search and a dialog on a wide screen; the strip of a closed Duo | Works, with the same mark | iPad Pro 11-inch (M5) and iPhone Duo simulators, iOS 27.3 |
+| Each dialog and menu of a page, Search, Home and Me, one after the other | One swipe closes one, and the page stays. The system's own menu of a choice and its calendar close, and the same swipe goes back a page too | iPhone 18 Pro simulator, iOS 27.3, with the same mark |
+| A swipe back with nothing open that is slow as the finger leaves | WebKit gives it up below about 2000 points a second, however far it went. Whether a real finger meets this is **not tested** | iPhone 18 Pro simulator, iOS 27.3 |
+| All of it with a finger; an open Duo | **Not tested** | |
+| A layer opened while WebKit's own swipe is under way | **Not tested** | |
+| Right-to-left: the right edge | **Not tested** | |
+| VoiceOver's scrub and Command-[ with something open | **Not tested** | |
 | Split View (half, third); floating keyboard; hardware keyboard | **Not tested** | |
 | VoiceOver reads each button; Reduce Motion | **Not tested** | |
 
@@ -64,6 +77,9 @@ other entries still showed the pages of the person before.
   system works.
 - The bar is in the system's language and the web in the account's; they can differ (request 29).
 - Most iPhones on their side are wider than 768 pt, so by the rule above they show the web's sidebar, without a bar.
+- On an iPad, a swipe with two fingers on a trackpad does not close what is open over the page: the app's own edge swipe
+  takes only touches, and WebKit's swipes, which take a trackpad too, are off meanwhile. This is read from the
+  recognizers; it is still to be tried on a device with a trackpad.
 
 ## Pictures
 

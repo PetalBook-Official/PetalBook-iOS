@@ -26,12 +26,13 @@ struct Origin: Equatable {
         guard let scheme = target.scheme?.lowercased(), target.user() == nil, target.password() == nil else { return .drop }
         if scheme == "mailto" { return .external }
         guard let host = target.host()?.lowercased() else { return .drop }
-        let same = scheme == url.scheme?.lowercased() && host == url.host()?.lowercased() && Self.port(target) == Self.port(url)
-        if same { return .inside }
+        if isSame(scheme: scheme, host: host, port: target.port) { return .inside }
         return scheme == "http" || scheme == "https" ? .external : .drop
     }
 
-    private static func port(_ url: URL) -> Int {
-        url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+    /// No port is the scheme's own.
+    func isSame(scheme: String, host: String, port: Int?) -> Bool {
+        let own = scheme.lowercased() == "https" ? 443 : 80
+        return scheme.lowercased() == url.scheme?.lowercased() && host.lowercased() == url.host()?.lowercased() && port ?? own == url.port ?? own
     }
 }

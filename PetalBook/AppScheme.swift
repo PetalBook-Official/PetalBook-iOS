@@ -136,10 +136,11 @@ import WebKit
         guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
         let (temporary, response) = try await session.download(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: URL(filePath: http.suggestedFilename ?? "download").lastPathComponent)
-        try FileManager.default.moveItem(at: temporary, to: file)
+        let file = try FileOffers.place(for: http.suggestedFilename)
+        do { try FileManager.default.moveItem(at: temporary, to: file) } catch {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            throw error
+        }
         return file
     }
 

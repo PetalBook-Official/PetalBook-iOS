@@ -65,6 +65,11 @@ struct ShellInsets: Equatable {
 
 /// Who navigates: under this width the bar at the bottom, from it the web's own sidebar. The same limit as the web's.
 enum ShellRules {
+    /// A window that is turned, not one that is made wider or narrower by hand.
+    static func turns(_ old: CGSize, to new: CGSize) -> Bool {
+        old.width != old.height && old.width == new.height && old.height == new.width
+    }
+
     static let wide: CGFloat = 768
 
     /// At the side a document has the bar too, but at the bottom it leaves no room for it: that also counts in the moment when
@@ -78,6 +83,14 @@ enum ShellRules {
     private static let rowHeight: CGFloat = 56, underRow: CGFloat = 6
     /// Of the open Duo's screen: controls this far in are clear of its round corners.
     private static let corner: CGFloat = 26
+
+    /// Whether a swipe back that was let go goes through: past half the width, the speed counting for a moment more of
+    /// travel. Both are counted away from the edge, so a drag on its way back is given up.
+    static func goesBack(travel: CGFloat, speed: CGFloat, width: CGFloat) -> Bool {
+        travel > 0 && travel + speed * 0.3 > width / 2
+    }
+
+    static func backEdge(_ direction: UIUserInterfaceLayoutDirection) -> UIRectEdge { direction == .rightToLeft ? .right : .left }
 
     /// What a closed iPhone Duo leaves beside the page: there the system has its bar. Nil where the bar belongs at the bottom.
     static func strip(_ size: CGSize, safe: UIEdgeInsets, edge: ScreenSide?) -> CGRect? {
@@ -141,16 +154,64 @@ enum ShellRules {
     }
 }
 
+/// What the page hears of the keyboard: how much of the web view it will cover, and how it gets there.
+struct KeyboardMove {
+    var height: CGFloat
+    var duration: TimeInterval
+    /// The four numbers of a CSS `cubic-bezier`.
+    var curve: [Double]
+    /// When the system announced it, in ms since 1970, as the web's `Date.now()` counts. The page hears of it some
+    /// milliseconds later, and the keyboard does not wait. Rounded down: the web does not use a time that lies ahead.
+    var began: Int
+
+    init(_ keyboard: CGRect, over web: CGRect, in view: CGRect, duration: TimeInterval, curve: Int, began: Date) {
+        height = ShellRules.isDocked(keyboard, in: view) ? keyboard.intersection(web).height.rounded() : 0
+        self.duration = duration
+        self.curve = Self.bezier(curve)
+        self.began = Int((began.timeIntervalSince1970 * 1000).rounded(.down))
+    }
+
+    /// The keyboard's curve, 7, has no public name. What follows `keyboardLayoutGuide` moves with a critically damped spring of
+    /// mass 1 and stiffness 555 for 383 ms (iOS 27.3): `1 - (1 + 9.03 s) e^(-9.03 s)`, with `s` from 0 to 1. The four numbers
+    /// are the nearest to it, at most 2.6 % away. `UIView` given the 7 moves with another spring, for 500 ms.
+    static func bezier(_ curve: Int) -> [Double] {
+        switch UIView.AnimationCurve(rawValue: curve) {
+        case .easeInOut: [0.42, 0, 0.58, 1]
+        case .easeIn: [0.42, 0, 1, 1]
+        case .easeOut: [0, 0, 0.58, 1]
+        case .linear: [0, 0, 1, 1]
+        default: [0.3, 0.54, 0.09, 0.99]
+        }
+    }
+}
+
 /// One web view for the whole window, replaced only when an update of the interface does not start, and the system's bar over it where the window is narrow.
 final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
     let bridge: ShellBridge
     let tabBar = UITabBar()
+    /// The swipe back while the web has a layer open. It is of the whole window: it also starts beside the page, and stays
+    /// when the web view is replaced.
+    let swipe = BackSwipe()
+    /// `nav.layers`: something of the web's is open over its page. Then back closes it and the page stays, so WebKit's
+    /// swipe, which moves the page, is off and ours is on. Never told: as before.
+    var layersOpen = false {
+        didSet {
+            holdPageSwipes()
+            if let view = viewIfLoaded { swipe.edges = ShellRules.backEdge(view.effectiveUserInterfaceLayoutDirection) }
+            swipe.isEnabled = layersOpen
+        }
+    }
+    private var backs = 0
+    /// WebKit's swipes that are off while a layer is open.
+    private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
     private(set) var systemBar: SystemBar?
     private var strip: CGRect?
     /// The one of the two that was last shown or hidden.
     private weak var navigation: UIView?
+    /// Nothing to see: it goes with the keyboard, `keyboardMoves`.
+    let companion = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     /// The page asked for the whole window: `statusbar.share`.
     private var shares = false
     /// The window as it was last laid out, and the wait for it to stand still.
@@ -164,6 +225,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// On the screen, as last told.
     private var keyboardFrame = CGRect.zero
     private var keyboard = false
+    /// The page needs no help of the system to show what is written in: `data-page-still`.
+    var pageIsStill = false
+    private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
@@ -190,12 +254,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Of the page as it was before the window turned.
+    private(set) var picture: UIView?
+    var pictureLimit = Duration.milliseconds(800)
+
     override func viewDidLoad() {
         super.viewDidLoad()
         // Above the page, behind the clock: in the page's own color.
         view.backgroundColor = .page
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
+        companion.isUserInteractionEnabled = false
+        view.addSubview(companion)
         view.addSubview(tabBar)
+        swipe.addTarget(self, action: #selector(swipeMoves))
+        view.addGestureRecognizer(swipe)
         showPage()
         tabBar.delegate = self
         tabBar.tintColor = .brand
@@ -220,6 +292,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(dropPicture), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
@@ -251,12 +324,78 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let color = page.webView.underPageBackgroundColor
         guard view.backgroundColor != color else { return false }
         view.backgroundColor = color
+        view.window?.backgroundColor = color
         return true
     }
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         view.window?.overrideUserInterfaceStyle = Theme.saved.style
+        // Seen while the window turns and this view has not its new size yet. Black without it.
+        view.window?.backgroundColor = view.backgroundColor
+    }
+
+    // MARK: Turning
+
+    /// The page takes its new layout some frames after the window has turned, all at once. So a picture of the old
+    /// layout lies over it meanwhile, and fades when the new one is drawn.
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // In the background the system turns the app only to take its own pictures.
+        guard ShellRules.turns(view.bounds.size, to: size), UIApplication.shared.applicationState != .background else { return }
+        holdPicture()
+        coordinator.animate { [weak self] _ in
+            // The new size first, from the window down: what is waited for is a page of that size.
+            self?.view.window?.layoutIfNeeded()
+            self?.letPictureGo()
+        }
+    }
+
+    private func holdPicture() {
+        dropPicture()
+        guard page.webView.window != nil, let old = page.webView.snapshotView(afterScreenUpdates: false) else { return }
+        old.frame = page.webView.frame
+        let ground = UIView(frame: view.bounds)
+        ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        ground.backgroundColor = view.backgroundColor
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityElementsHidden = true
+        ground.addSubview(old)
+        view.insertSubview(ground, aboveSubview: page.webView)
+        picture = ground
+        // A page that hangs must not stay behind its picture. (A Duo's page hears late what to keep clear of.)
+        let limit = hasSideBars ? pictureLimit + .milliseconds(700) : pictureLimit
+        Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            self?.fade(ground)
+        }
+    }
+
+    private func letPictureGo() {
+        guard let picture else { return }
+        Task { [weak self] in
+            // Each change of the window ends the wait before it and starts one of its own.
+            while let wait = self?.settlingShape { await wait.value }
+            guard let web = self?.page.webView else { return }
+            // WebKit answers when the page has drawn itself as it now is. The image itself is not used.
+            let one = WKSnapshotConfiguration()
+            one.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+            _ = try? await web.takeSnapshot(configuration: one)
+            self?.fade(picture)
+        }
+    }
+
+    private func fade(_ old: UIView) {
+        guard picture === old, old.alpha == 1 else { return }
+        if UIAccessibility.isReduceMotionEnabled { return dropPicture() }
+        UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) { old.alpha = 0 } completion: { [weak self] _ in
+            if self?.picture === old { self?.dropPicture() }
+        }
+    }
+
+    @objc private func dropPicture() {
+        picture?.removeFromSuperview()
+        picture = nil
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -334,6 +473,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private func showPage() {
         view.insertSubview(page.webView, at: 0)
         view.setNeedsLayout()
+        pan = page.webView.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in
+            MainActor.assumeIsolated { self?.holdStill(scroll) }
+        }
         colorSources = [
             page.webView.observe(\.isLoading, options: .initial) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.followPageColor() }
@@ -347,6 +489,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
                 MainActor.assumeIsolated { self?.followPageColor() }
             },
         ]
+    }
+
+    /// As the keyboard comes the system moves the page up to show the cursor, and with it the buttons at the top. A page that
+    /// does this itself would take it back, and the buttons would be seen to jump. Only with the keyboard there: a page
+    /// that is left for a list finds the list where it was.
+    private func holdStill(_ scroll: UIScrollView) {
+        guard pageIsStill, keyboard, scroll.zoomScale == 1, scroll.contentOffset != .zero else { return }
+        scroll.contentOffset = .zero
     }
 
     /// The entries of the interface that is shown.
@@ -380,6 +530,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func documentStarts() {
         bar = NavBar()
         barWasShown = false
+        layersOpen = false
+        pageIsStill = false
         share(false)
     }
 
@@ -519,25 +671,75 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     private var isKeyboardDocked: Bool { ShellRules.isDocked(keyboardInView, in: view.bounds) }
 
-    @objc private func keyboardMoves(_ note: Notification) {
+    @objc func keyboardMoves(_ note: Notification) {
+        let began = Date.now
         guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let screen = view.window?.screen else { return }
         let (was, hid) = (keyboard, keyboardHides)
         keyboardFrame = ShellRules.kept(end, on: screen.bounds)
         keyboard = isKeyboardDocked
+        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int
+        bridge.setKeyboard(KeyboardMove(keyboardInView, over: page.webView.frame, in: view.bounds, duration: duration, curve: curve ?? 7, began: began))
+        // The system says it within the keyboard's animation. In an iPad's window it ends that animation at once unless a view
+        // of ours changes within it: the keyboard is then gone within a frame, ahead of the page (iPadOS 27.2.1). What is
+        // set here counts, an animation of our own started here does not.
+        if keyboardFrame.isEmpty { companion.transform.ty = companion.transform.ty == 0 ? 40 : 0 }
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
-        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int).flatMap(UIView.AnimationCurve.init) ?? .easeOut
-        update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve))
+        update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
     }
 
-    /// VoiceOver's two-finger scrub.
-    override func accessibilityPerformEscape() -> Bool {
+    // MARK: Back
+
+    /// WebKit's swipes are edge recognizers of the web view. Only those that are on are turned off, and on again later:
+    /// some stay off. Not `allowsBackForwardNavigationGestures`: without it WebKit takes no pictures of the pages left,
+    /// and the next swipe back shows a blank one.
+    private func holdPageSwipes() {
+        heldSwipes.forEach { $0.isEnabled = true }
+        let web = page.webView
+        heldSwipes = layersOpen ? (web.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer && $0.isEnabled } : []
+        heldSwipes.forEach { $0.isEnabled = false }
+        // None to be found: rather a blank picture than two swipes at once.
+        web.allowsBackForwardNavigationGestures = !(layersOpen && heldSwipes.isEmpty)
+    }
+
+    /// Nothing moves while the finger is down. Only a swipe that was let go says something: one that was cancelled, as
+    /// when the last layer closes under it, says nothing.
+    @objc private func swipeMoves() {
+        guard swipe.state == .ended else { return }
+        let away: CGFloat = swipe.edges == .right ? -1 : 1
+        swiped(travel: away * swipe.translation(in: view).x, speed: away * swipe.velocity(in: view).x, began: swipe.began)
+    }
+
+    func swiped(travel: CGFloat, speed: CGFloat, began: Int) {
+        guard ShellRules.goesBack(travel: travel, speed: speed, width: view.bounds.width) else { return }
+        // With the start of the touch: what that touch closed already was this swipe's one step.
+        sendBack(["began": began])
+    }
+
+    /// Each has a number, one more every time for as long as the app runs, over a new document too: so the web knows them
+    /// apart (Core's `apps.md` §7.6).
+    private func sendBack(_ payload: [String: Int] = [:]) {
+        backs += 1
+        bridge.send("nav.back", payload.merging(["n": backs]) { own, _ in own })
+    }
+
+    /// One step back where there is no swipe: the layer on top, or else the page before.
+    @discardableResult func goBack() -> Bool {
+        // The page waits for its answer: a step kept for later would come as a surprise.
+        if page.question?.isOpen == true { return false }
+        if layersOpen {
+            sendBack()
+            return true
+        }
         guard page.webView.canGoBack else { return false }
         page.back()
         return true
     }
+
+    /// VoiceOver's two-finger scrub.
+    override func accessibilityPerformEscape() -> Bool { goBack() }
 }
 
 /// Light, dark or the system's, as chosen in the web. Kept, so that the next start does not begin in the other one.
@@ -556,7 +758,7 @@ enum Theme: String {
 }
 
 struct ShellView: View {
-    @Bindable var page: WebPageModel
+    let page: WebPageModel
     let controller: ShellController
 
     var body: some View {
@@ -565,7 +767,6 @@ struct ShellView: View {
             .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
-            .fileMover(isPresented: Binding(get: { page.downloaded != nil }, set: { if !$0 { page.downloaded = nil } }), file: page.downloaded) { _ in }
             .overlay {
                 if page.failed {
                     ContentUnavailableView {

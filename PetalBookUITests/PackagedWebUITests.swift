@@ -51,6 +51,40 @@ import XCTest
         }
     }
 
+    /// The one that comes second waits for the first to be answered, with whatever answer.
+    func testTwoDownloadsAtOnce() {
+        launch("/probe/")
+        let both = web.buttons["Download both"]
+        XCTAssertTrue(both.waitForExistence(timeout: 20))
+        let button = { (names: String) in self.app.buttons.matching(NSPredicate(format: "label IN \(names)")).firstMatch }
+        let cancel = button("{'Cancel', 'Close', '取消', '关闭'}"), save = button("{'Save', 'Move', '存储', '移动'}")
+        // On an iPad the finger of a test does not get hold of the window.
+        for answer in UIDevice.current.userInterfaceIdiom == .pad ? ["cancel", "save"] : ["cancel", "pull down", "save"] {
+            both.tap()
+            var offered: [String] = []
+            for file in 1...2 {
+                XCTAssertTrue(cancel.waitForExistence(timeout: 10), "\(answer): no window for file \(file)")
+                sleep(1)
+                if let name = app.textFields.firstMatch.value as? String { offered.append(name) }
+                switch answer {
+                case "cancel": cancel.tap()
+                case "save": save.tap()
+                default:
+                    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: cancel.frame.midY))
+                    top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)), withVelocity: .fast, thenHoldForDuration: 0)
+                }
+                if answer == "save" {
+                    // Of a run before.
+                    let replace = button("{'Replace', 'Keep Both', '替换', '保留两者'}")
+                    if replace.waitForExistence(timeout: 2) { replace.tap() }
+                }
+                sleep(2)
+            }
+            XCTAssertFalse(cancel.exists, "\(answer): a third window")
+            XCTAssertEqual(Set(offered), ["blob", "probe"], answer)
+        }
+    }
+
     /// A web address: iOS has no menu of its own for the app's own addresses.
     func testLongPressOnALinkOpensNoPreview() {
         launch("/probe/")
