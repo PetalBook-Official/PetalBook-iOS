@@ -297,9 +297,7 @@ extension WebPageModel: WKUIDelegate {
 
 extension WebPageModel: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: URL(filePath: suggestedFilename).lastPathComponent)
+        guard let file = try? FileOffers.place(for: suggestedFilename) else { return nil }
         destinations[ObjectIdentifier(download)] = file
         return file
     }

@@ -6,10 +6,20 @@ import UIKit
     private weak var page: WebPageModel?
     /// Each lies in a folder of its own.
     private var files: [URL] = []
-    private var offering: UIDocumentPickerViewController?
+    /// The windows shown for the first of them. Any may answer: one that was late can still be used, and the answer to a
+    /// slow save can come when the next one is there.
+    private var windows: [UIViewController] = []
     private var isAnswered = false
 
     init(page: WebPageModel) { self.page = page }
+
+    /// Where a file waits, in a new folder of its own. A name that is none, or that would lead out of the folder, is replaced.
+    nonisolated static func place(for name: String?) throws -> URL {
+        let last = URL(filePath: name ?? "").lastPathComponent
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appending(path: name?.isEmpty != false || [".", "..", "/", ""].contains(last) ? "download" : last)
+    }
 
     func add(_ file: URL) {
         files.append(file)
@@ -19,7 +29,7 @@ import UIKit
     private func offerAll() async {
         while let file = files.first {
             await offer(file)
-            // Not there any more if it was kept. The folder goes only if nothing else is in it.
+            // The folder goes only if nothing else is in it.
             try? FileManager.default.removeItem(at: file)
             rmdir(file.deletingLastPathComponent().path)
             files.removeFirst()
@@ -28,11 +38,13 @@ import UIKit
 
     private func offer(_ file: URL) async {
         isAnswered = false
-        while !isAnswered, let page {
+        // The system ends the app if it is given a file that is not there.
+        while !isAnswered, FileManager.default.fileExists(atPath: file.path), let page {
             if let root = page.webView.window?.rootViewController, root.presentedViewController == nil {
-                let picker = UIDocumentPickerViewController(forExporting: [file])
+                // A copy: the file is ours to delete, and still there if an answer was missed.
+                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
                 picker.delegate = self
-                offering = picker
+                windows.append(picker)
                 root.present(picker, animated: true)
                 picker.presentationController?.delegate = self
                 // The first one can take a while to come. One that was refused never does.
@@ -43,13 +55,15 @@ import UIKit
             // The answer may come a little after the window has gone.
             await pause(500)
         }
-        offering = nil
+        // Answered in another one than the last.
+        for window in windows where !window.isBeingDismissed { window.presentingViewController?.dismiss(animated: true) }
+        windows = []
     }
 
     private func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
 
     private func answered(_ picker: UIViewController) {
-        if picker === offering { isAnswered = true }
+        if windows.contains(picker) { isAnswered = true }
     }
 }
 

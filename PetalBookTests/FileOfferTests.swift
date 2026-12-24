@@ -130,15 +130,52 @@ import WebKit
         try await until("the file is removed") { isGone(first) }
     }
 
+    /// The system ends the app for a window without its file.
+    @Test func aFileThatIsGoneIsNotOfferedAgain() async throws {
+        let first = try file("a.txt"), second = try file("b.txt")
+        page.kept(first)
+        _ = try await offered()
+        try FileManager.default.removeItem(at: first)
+        await dismiss()
+        try await until("its folder is removed") { isGone(first) }
+        page.kept(second)
+        await cancel(try await offered())
+        try await until("the second is removed") { isGone(second) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(host.presentedViewController == nil)
+    }
+
+    /// The answer of a window can come when the next one is there already.
+    @Test func anyWindowOfAFileMayAnswer() async throws {
+        let first = try file("a.txt")
+        page.kept(first)
+        let early = try await offered()
+        await dismiss()
+        let late = try await offered()
+        #expect(late !== early)
+        early.delegate?.documentPicker?(early, didPickDocumentsAt: [first])
+        try await until("the file is removed") { isGone(first) }
+        try await until("the window that is not needed goes") { host.presentedViewController == nil }
+    }
+
     @Test func aFileThatIsKeptLeavesNothingBehind() async throws {
         let first = try file("a.txt")
         page.kept(first)
         let picker = try await offered()
-        // The system moves it to the place that was chosen.
-        try FileManager.default.removeItem(at: first)
         await dismiss()
         picker.delegate?.documentPicker?(picker, didPickDocumentsAt: [first])
         try await until("its folder is removed") { isGone(first) }
+    }
+
+    @Test(arguments: [("a.txt", "a.txt"), ("x/a.txt", "a.txt"), ("../a.txt", "a.txt"), ("..", "download"), (".", "download"),
+                      ("/", "download"), ("", "download"), (nil, "download")] as [(String?, String)])
+    func aFileStaysInAFolderOfItsOwn(_ name: String?, _ kept: String) throws {
+        let file = try FileOffers.place(for: name)
+        files.append(file)
+        #expect(file.lastPathComponent == kept)
+        let folder = file.deletingLastPathComponent()
+        #expect(UUID(uuidString: folder.lastPathComponent) != nil)
+        #expect(folder.deletingLastPathComponent().standardizedFileURL == URL.temporaryDirectory.standardizedFileURL)
     }
 
     @Test func twoDownloadsAtOnceStayApart() async throws {

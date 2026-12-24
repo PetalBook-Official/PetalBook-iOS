@@ -70,6 +70,10 @@ An iPad; the iPhone without any network and without a cable; "Take Video" in a f
 file and opening it again; the place in a long page after the web process ended. A failed
 download needs a message. Add the results to [`packaged-web.md`](packaged-web.md).
 
+Two things about downloads that wait to be kept: when the app is ended, nobody clears their
+temporary folders; and after signing out, those of the account before are still offered to
+whoever is there now. Signing out should drop them.
+
 `https` and a real server follow with sign-in.
 
 ## 5. Updates of the interface, chosen by the app's version
