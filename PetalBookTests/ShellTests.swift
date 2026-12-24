@@ -367,7 +367,7 @@ import WebKit
     @Test func theKeyboardCountsAsFarAsItCoversThePage() {
         let view = CGRect(x: 0, y: 0, width: 400, height: 800)
         func height(_ keyboard: CGRect, web: CGRect? = nil) -> CGFloat {
-            KeyboardMove(keyboard, over: web ?? view, in: view, duration: 0.25, curve: 7).height
+            KeyboardMove(keyboard, over: web ?? view, in: view, duration: 0.25, curve: 7, began: .now).height
         }
         let docked = CGRect(x: 0, y: 500, width: 400, height: 300)
         #expect(height(docked) == 300)
@@ -423,10 +423,19 @@ import WebKit
         keyboard(330, y: screen.height)
         let own = "383 0.3,0.54,0.09,0.99"
         #expect(try await heard() == ["330 \(own)", "380 \(own)", "0 \(own)", "330 \(own)", "0 \(own)", "330 383 0,0,0.58,1", "0 \(own)"])
+        // When the system said it, not when the page heard it: here the page is busy meanwhile.
+        _ = try await web.callAsyncJavaScript("petalbookShell.on('keyboard', (k) => { if (k.height) window.late = [k.began, Date.now()] })", contentWorld: .page)
+        web.evaluateJavaScript("{ const until = Date.now() + 80; while (Date.now() < until); }", completionHandler: nil)
+        let before = Int(Date.now.timeIntervalSince1970 * 1000)
+        keyboard(330)
+        let after = Int(Date.now.timeIntervalSince1970 * 1000)
+        let late = try #require(try await web.callAsyncJavaScript("return window.late", contentWorld: .page) as? [Int])
+        #expect((before...after).contains(late[0]) && late[1] > after)
+        keyboard(330, y: screen.height)
         // Who starts to listen while it is up hears it at once, and has nothing to move with.
         keyboard(330)
-        #expect(try await web.callAsyncJavaScript("let now = 'nothing'; petalbookShell.on('keyboard', (k) => { now = [k.height, k.duration].join(' ') }); return now",
-                                                  contentWorld: .page) as? String == "330 0")
+        #expect(try await web.callAsyncJavaScript("let now = 'nothing'; petalbookShell.on('keyboard', (k) => { now = [k.height, k.duration, k.began].join(' ') }); return now",
+                                                  contentWorld: .page) as? String == "330 0 ")
         // A turn: gone and there again within some milliseconds, and later as high as the turned window has it.
         _ = try await web.callAsyncJavaScript("window.heard.length = 0", contentWorld: .page)
         keyboard(0, y: screen.height, duration: 0)

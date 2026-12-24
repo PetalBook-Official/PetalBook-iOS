@@ -30,7 +30,7 @@ import WebKit
           const emit = (name, payload) => {
             if (name === 'insets') insets = payload
             // Who starts to listen later has nothing to move along with.
-            if (name === 'keyboard') keyboard = { ...payload, duration: 0 }
+            if (name === 'keyboard') keyboard = { height: payload.height, duration: 0, curve: payload.curve }
             for (const handler of [...(handlers[name] ?? [])]) handler(payload)
           }
           Object.defineProperty(window, '\(emit)', { value: emit })
@@ -153,7 +153,7 @@ import WebKit
     private func tell(_ move: KeyboardMove) {
         guard move.height != sentKeyboard else { return }
         sentKeyboard = move.height
-        send("keyboard", ["height": move.height, "duration": (move.duration * 1000).rounded(), "curve": move.curve])
+        send("keyboard", ["height": move.height, "duration": (move.duration * 1000).rounded(), "curve": move.curve, "began": move.began])
     }
 
     /// `data-page-still` on `<html>`: the page brings what is written in into view itself (Core's `apps.md` §7.8). It is told

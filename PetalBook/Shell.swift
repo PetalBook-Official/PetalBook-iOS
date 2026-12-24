@@ -160,11 +160,15 @@ struct KeyboardMove {
     var duration: TimeInterval
     /// The four numbers of a CSS `cubic-bezier`.
     var curve: [Double]
+    /// When the system announced it, in ms since 1970, as the web's `Date.now()` counts. The page hears of it some
+    /// milliseconds later, and the keyboard does not wait. Rounded down: the web does not use a time that lies ahead.
+    var began: Int
 
-    init(_ keyboard: CGRect, over web: CGRect, in view: CGRect, duration: TimeInterval, curve: Int) {
+    init(_ keyboard: CGRect, over web: CGRect, in view: CGRect, duration: TimeInterval, curve: Int, began: Date) {
         height = ShellRules.isDocked(keyboard, in: view) ? keyboard.intersection(web).height.rounded() : 0
         self.duration = duration
         self.curve = Self.bezier(curve)
+        self.began = Int((began.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
     /// The keyboard's curve, 7, has no public name. What follows `keyboardLayoutGuide` moves with a critically damped spring of
@@ -663,6 +667,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var isKeyboardDocked: Bool { ShellRules.isDocked(keyboardInView, in: view.bounds) }
 
     @objc private func keyboardMoves(_ note: Notification) {
+        let began = Date.now
         guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
               let screen = view.window?.screen else { return }
         let (was, hid) = (keyboard, keyboardHides)
@@ -670,7 +675,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         keyboard = isKeyboardDocked
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int
-        bridge.setKeyboard(KeyboardMove(keyboardInView, over: page.webView.frame, in: view.bounds, duration: duration, curve: curve ?? 7))
+        bridge.setKeyboard(KeyboardMove(keyboardInView, over: page.webView.frame, in: view.bounds, duration: duration, curve: curve ?? 7, began: began))
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
