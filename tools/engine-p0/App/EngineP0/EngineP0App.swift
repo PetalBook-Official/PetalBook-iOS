@@ -74,6 +74,10 @@ import SwiftUI
             case "check":
                 note(await run("check", 1000))
                 title = "Checked"
+            case "index-anew", "index-slices", "recover":
+                title = op
+                note(await run(op, 10_000))
+                title += ": done"
             case "sleep":
                 title = "Lock the phone now, and come back after a minute or more"
                 asleep = true

@@ -4,11 +4,13 @@
 package p0
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -256,6 +258,82 @@ func (t *Trial) Check() (acked int, problems []string, err error) {
 	return acked, problems, err
 }
 
+// drop closes the index and removes it; the next Open makes an empty one.
+func (t *Trial) drop() error {
+	if err := t.Close(); err != nil {
+		return err
+	}
+	for _, f := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(t.x.Path() + f); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// all gives the path of every page that q finds.
+func all(x *index.Index, q string) (map[string]bool, error) {
+	found := map[string]bool{}
+	for next := ""; ; {
+		r, err := x.List(index.Query{Text: q, Limit: 200, Cursor: next})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range r.Items {
+			found[item.Path] = true
+		}
+		if next = r.Next; next == "" {
+			return found, nil
+		}
+	}
+}
+
+// Compare looks for differences between the index and one made from the same files in one go: every page, and what
+// words in the bodies, a tag and titles find.
+func (t *Trial) Compare() (problems []string, err error) {
+	fresh := &Trial{dir: t.dir, src: t.src}
+	if fresh.x, err = index.OpenWith(filepath.Join(t.dir, "fresh.db"), t.src.root, Limits); err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, fresh.drop()) }()
+	if _, err := fresh.x.Sync(t.src, true); err != nil {
+		return nil, err
+	}
+	a, err := t.x.PagePaths()
+	if err != nil {
+		return nil, err
+	}
+	b, err := fresh.x.PagePaths()
+	if err != nil {
+		return nil, err
+	}
+	if !maps.Equal(a, b) {
+		problems = append(problems, fmt.Sprintf("%d pages, a new index has %d", len(a), len(b)))
+	}
+	queries := []string{"meeting", "会议", "release design", "离线", "counter", "deadline 搜索", "#t7"}
+	for n := 0; n < len(b); n += 97 {
+		queries = append(queries, fmt.Sprintf("Page %05d", n))
+	}
+	for _, q := range queries {
+		a, err := all(t.x, q)
+		if err != nil {
+			return nil, err
+		}
+		b, err := all(fresh.x, q)
+		if err != nil {
+			return nil, err
+		}
+		if !maps.Equal(a, b) || strings.HasPrefix(q, "Page") && len(b) == 0 {
+			problems = append(problems, fmt.Sprintf("%q finds %d, in a new index %d", q, len(a), len(b)))
+		}
+	}
+	ps, err := t.x.Problems()
+	for _, p := range ps {
+		problems = append(problems, fmt.Sprintf("index: %+v", p))
+	}
+	return problems, err
+}
+
 // Limits are what the index may use: the phone's, or none, which is what a computer has.
 var Limits = filestore.PhoneIndex
 
@@ -347,13 +425,8 @@ func Run(dir, op string, pages int) (res Result) {
 		res["medianMs"], res["p95Ms"], res["maxMs"] = all[24], all[47], all[49]
 	case "index-saving":
 		// The whole index again, from nothing, with saves all the while: the longest is what someone writing waits for.
-		if err := t.Close(); err != nil {
+		if err := t.drop(); err != nil {
 			return fail(err)
-		}
-		for _, f := range []string{"", "-wal", "-shm"} {
-			if err := os.Remove(filepath.Join(home, "index.db"+f)); err != nil && !os.IsNotExist(err) {
-				return fail(err)
-			}
 		}
 		if t, err = Open(home); err != nil {
 			return fail(err)
@@ -379,6 +452,40 @@ func Run(dir, op string, pages int) (res Result) {
 		res["medianMs"], res["maxMs"] = all[len(all)/2], all[len(all)-1]
 		n, e := t.x.Count()
 		res["count"], err = n, errors.Join(err, e)
+	case "index-anew", "index-slices":
+		// The first index of a space, the way opening one makes it, in parts of up to 5 seconds, or in short parts, as a
+		// sync does later. The process may be ended in the middle.
+		if err := t.drop(); err != nil {
+			return fail(err)
+		}
+		if t, err = Open(home); err != nil {
+			return fail(err)
+		}
+		s := time.Now()
+		if op == "index-anew" {
+			_, err = t.x.SyncOpening(context.Background(), t.src)
+		} else {
+			_, err = t.x.Sync(t.src, false)
+		}
+		res["ms"] = ms(time.Since(s))
+	case "recover":
+		// Opened again after that: what was there, and whether opening finishes it.
+		n, e := t.x.Count()
+		if e != nil {
+			return fail(e)
+		}
+		s := time.Now()
+		if _, err := t.x.SyncOpening(context.Background(), t.src); err != nil {
+			return fail(err)
+		}
+		res["before"], res["ms"] = n, ms(time.Since(s))
+		if n, err = t.x.Count(); err != nil {
+			return fail(err)
+		}
+		res["count"] = n
+		var problems []string
+		problems, err = t.Compare()
+		res["problems"] = append([]string{}, problems...)
 	case "check":
 		var problems []string
 		res["acked"], problems, err = t.Check()

@@ -34,6 +34,11 @@ rounds, taken in turn; the three values, or their range.
 | Saves during the index, median (longest) | 18-20 (28) ms | 23-27 (35) ms | 20-24 (**50**) ms | 31-33 (53) ms |
 
 - 20 kills in the middle of saving: 4,979 saves had been answered, none was lost, and the check found no problem.
+- 10 kills in the middle of the first index of 10,000 pages, 0.2 to 3.4 s after the start of the app was asked for:
+  every time, opening the space again finished the index by itself, with all 10,000 pages, and it found the same as an
+  index made in one go (every path, words in the bodies, a tag, 104 titles). Five were in the index as opening makes it,
+  which keeps what it has every 5 seconds: nothing was there yet, and it began again (3.8-5.2 s). Five were in a sync in
+  short parts: 136 to 8,368 pages were there, and the rest took 1.3-3.7 s.
 - 81 seconds behind another app while saving: it went on saving afterwards, no problem found. Locked: not tried.
 - First view after the start of the process, median of ten: 76 ms with the library, 74 ms without; the index is ready at
   79 ms.
@@ -42,7 +47,7 @@ rounds, taken in turn; the three values, or their range.
 
 What this does not show: each round ran 1,000 and then 10,000 pages in one process, so the memory before the larger
 index already holds what the smaller one left; "open" is with the files still in the system's cache, not after a restart
-of the phone; a kill is not a loss of power; no kill fell in the middle of an index; one recent phone, not an old one.
+of the phone; a kill is not a loss of power; one recent phone, not an old one.
 
 ## On a Mac
 
