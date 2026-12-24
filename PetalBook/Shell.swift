@@ -663,6 +663,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// One step back where there is no swipe: the layer on top, or else the page before.
     @discardableResult func goBack() -> Bool {
+        // The page waits for its answer: a step kept for later would come as a surprise.
+        if page.question?.isOpen == true { return false }
         if layersOpen {
             bridge.send("nav.back", [:])
             return true
