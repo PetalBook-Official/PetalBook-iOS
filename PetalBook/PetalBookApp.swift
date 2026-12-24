@@ -13,7 +13,7 @@ struct PetalBookApp: App {
         }
         .commands {
             CommandGroup(before: .sidebar) {
-                Button("Back") { shell.page.back() }
+                Button("Back") { shell.goBack() }
                     .keyboardShortcut("[")
             }
         }

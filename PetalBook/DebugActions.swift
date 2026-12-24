@@ -8,6 +8,7 @@ final class DebugActions: NSObject, UIApplicationDelegate {
     static weak var webView: WKWebView?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        DebugEdgeTouch.installIfAsked()
         application.shortcutItems = [UIApplicationShortcutItem(type: "end-web-process", localizedTitle: "End web process")]
         return true
     }
