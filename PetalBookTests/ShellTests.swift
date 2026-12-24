@@ -256,6 +256,83 @@ import WebKit
         shell.tabBar(shell.tabBar, didSelect: items[4])
         #expect(try await web.callAsyncJavaScript("return window.pressed.join()", contentWorld: .page) as? String == "notifications")
     }
+
+    /// The web view starts under the status bar, or beside a strip: only what is covered of it counts.
+    @Test func theKeyboardCountsAsFarAsItCoversThePage() {
+        let view = CGRect(x: 0, y: 0, width: 400, height: 800)
+        func height(_ keyboard: CGRect, web: CGRect? = nil) -> CGFloat {
+            KeyboardMove(keyboard, over: web ?? view, in: view, duration: 0.25, curve: 7).height
+        }
+        let docked = CGRect(x: 0, y: 500, width: 400, height: 300)
+        #expect(height(docked) == 300)
+        #expect(height(docked, web: CGRect(x: 0, y: 60, width: 400, height: 740)) == 300)
+        #expect(height(docked, web: CGRect(x: 0, y: 0, width: 400, height: 700)) == 200)
+        #expect(height(CGRect(x: 0, y: 740, width: 400, height: 60)) == 0)
+        #expect(height(CGRect(x: 40, y: 300, width: 320, height: 260)) == 0)
+        #expect(height(.zero) == 0)
+    }
+
+    /// `KeyboardMove.bezier` against the spring it stands for.
+    @Test func theCurveIsNearTheKeyboards() {
+        let curve = KeyboardMove.bezier(7), end = 1 - 10.03 * exp(-9.03)
+        func at(_ u: Double, _ a: Double, _ b: Double) -> Double { 3 * u * (1 - u) * (1 - u) * a + 3 * u * u * (1 - u) * b + u * u * u }
+        for step in 0...200 {
+            let u = Double(step) / 200, s = at(u, curve[0], curve[2])
+            #expect(abs(at(u, curve[1], curve[3]) - (1 - (1 + 9.03 * s) * exp(-9.03 * s)) / end) < 0.03)
+        }
+    }
+
+    /// As the system says it, before the keyboard moves. The frames are those of the screen.
+    @Test func thePageHearsOfTheKeyboardBeforeItMoves() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let web = shell.page.webView
+        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let screen = window.screen.bounds
+        func keyboard(_ height: CGFloat, y: CGFloat? = nil, curve: Int = 7, duration: TimeInterval = 0.3833) {
+            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y ?? screen.height - height, width: screen.width, height: height),
+                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve])
+        }
+        func heard() async throws -> [String]? {
+            try await web.callAsyncJavaScript("return window.heard", contentWorld: .page) as? [String]
+        }
+        _ = try await web.callAsyncJavaScript("""
+            window.heard = []
+            petalbookShell.on('keyboard', (k) => window.heard.push([k.height, k.duration, k.curve].join(' ')))
+            """, contentWorld: .page)
+        #expect(try await web.callAsyncJavaScript("return petalbookShell.events.includes('keyboard')", contentWorld: .page) as? Bool == true)
+        keyboard(330)
+        keyboard(330) // Said twice by the system, once by us.
+        keyboard(380) // A row of candidates.
+        keyboard(330, y: screen.height - 600) // Floating.
+        keyboard(330)
+        keyboard(60) // The strip of a keyboard on the desk.
+        keyboard(330, curve: 2)
+        keyboard(330, y: screen.height)
+        let own = "383 0.3,0.54,0.09,0.99"
+        #expect(try await heard() == ["330 \(own)", "380 \(own)", "0 \(own)", "330 \(own)", "0 \(own)", "330 383 0,0,0.58,1", "0 \(own)"])
+        // Who starts to listen while it is up hears it at once, and has nothing to move with.
+        keyboard(330)
+        #expect(try await web.callAsyncJavaScript("let now = 'nothing'; petalbookShell.on('keyboard', (k) => { now = [k.height, k.duration].join(' ') }); return now",
+                                                  contentWorld: .page) as? String == "330 0")
+        // A turn: gone and there again within some milliseconds, and later as high as the turned window has it.
+        _ = try await web.callAsyncJavaScript("window.heard.length = 0", contentWorld: .page)
+        keyboard(0, y: screen.height, duration: 0)
+        keyboard(330, duration: 0)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await heard() == [])
+        keyboard(224, duration: 0)
+        // Gone for good, with nothing that moves.
+        keyboard(0, y: screen.height, duration: 0)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await heard()?.map { $0.split(separator: " ").prefix(2).joined(separator: " ") } == ["224 0", "0 0"])
+    }
 }
 
 /// The system's word that the window turns.

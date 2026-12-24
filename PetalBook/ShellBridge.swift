@@ -7,7 +7,7 @@ import WebKit
 
     /// Without the entries there is no bar to draw: the web then draws its own.
     static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
-    nonisolated static let events = ["nav.select", "insets"]
+    nonisolated static let events = ["nav.select", "insets", "keyboard"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
@@ -16,6 +16,8 @@ import WebKit
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
     private var sent: ShellInsets?
+    private var sentKeyboard: CGFloat = 0
+    private var keyboardGoes: Task<Void, Never>?
     /// A new document hears them in the answer to its start, not twice.
     private var starting = false
 
@@ -24,8 +26,11 @@ import WebKit
           const port = webkit.messageHandlers.\(handler)
           const handlers = {}
           let insets = null
+          let keyboard = null
           const emit = (name, payload) => {
             if (name === 'insets') insets = payload
+            // Who starts to listen later has nothing to move along with.
+            if (name === 'keyboard') keyboard = { ...payload, duration: 0 }
             for (const handler of [...(handlers[name] ?? [])]) handler(payload)
           }
           Object.defineProperty(window, '\(emit)', { value: emit })
@@ -41,6 +46,7 @@ import WebKit
               const all = (handlers[name] ??= new Set())
               all.add(handler)
               if (name === 'insets' && insets) handler(insets)
+              if (name === 'keyboard' && keyboard) handler(keyboard)
               return () => void all.delete(handler)
             },
           }
@@ -102,6 +108,8 @@ import WebKit
             ready()
         case Self.starts:
             starting = true
+            sentKeyboard = 0
+            keyboardGoes?.cancel()
             shell?.documentStarts()
             starting = false
             sent = shell?.insets
@@ -123,6 +131,24 @@ import WebKit
         guard !starting, insets != sent else { return }
         sent = insets
         send("insets", insets.payload)
+    }
+
+    /// Before the keyboard moves, once for each height it comes to rest at: `KeyboardMove`.
+    /// While the window turns the system says that it is gone, with no animation, and some milliseconds later that it is
+    /// there. The page would change its layout twice, so such an end is only said once it lasts.
+    func setKeyboard(_ move: KeyboardMove) {
+        keyboardGoes?.cancel()
+        guard move.height == 0, move.duration == 0 else { return tell(move) }
+        keyboardGoes = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { self?.tell(move) }
+        }
+    }
+
+    private func tell(_ move: KeyboardMove) {
+        guard move.height != sentKeyboard else { return }
+        sentKeyboard = move.height
+        send("keyboard", ["height": move.height, "duration": (move.duration * 1000).rounded(), "curve": move.curve])
     }
 
     func send(_ event: String, _ payload: [String: Any]) {

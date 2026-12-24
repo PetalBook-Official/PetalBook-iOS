@@ -146,6 +146,33 @@ enum ShellRules {
     }
 }
 
+/// What the page hears of the keyboard: how much of the web view it will cover, and how it gets there.
+struct KeyboardMove {
+    var height: CGFloat
+    var duration: TimeInterval
+    /// The four numbers of a CSS `cubic-bezier`.
+    var curve: [Double]
+
+    init(_ keyboard: CGRect, over web: CGRect, in view: CGRect, duration: TimeInterval, curve: Int) {
+        height = ShellRules.isDocked(keyboard, in: view) ? keyboard.intersection(web).height.rounded() : 0
+        self.duration = duration
+        self.curve = Self.bezier(curve)
+    }
+
+    /// The keyboard's curve, 7, has no public name. What follows `keyboardLayoutGuide` moves with a critically damped spring of
+    /// mass 1 and stiffness 555 for 383 ms (iOS 27.3): `1 - (1 + 9.03 s) e^(-9.03 s)`, with `s` from 0 to 1. The four numbers
+    /// are the nearest to it, at most 2.6 % away. `UIView` given the 7 moves with another spring, for 500 ms.
+    static func bezier(_ curve: Int) -> [Double] {
+        switch UIView.AnimationCurve(rawValue: curve) {
+        case .easeInOut: [0.42, 0, 0.58, 1]
+        case .easeIn: [0.42, 0, 1, 1]
+        case .easeOut: [0, 0, 0.58, 1]
+        case .linear: [0, 0, 1, 1]
+        default: [0.3, 0.54, 0.09, 0.99]
+        }
+    }
+}
+
 /// One web view for the whole window, replaced only when an update of the interface does not start, and the system's bar over it where the window is narrow.
 final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
@@ -601,11 +628,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let (was, hid) = (keyboard, keyboardHides)
         keyboardFrame = ShellRules.kept(end, on: screen.bounds)
         keyboard = isKeyboardDocked
+        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int
+        bridge.setKeyboard(KeyboardMove(keyboardInView, over: page.webView.frame, in: view.bounds, duration: duration, curve: curve ?? 7))
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
-        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int).flatMap(UIView.AnimationCurve.init) ?? .easeOut
-        update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve))
+        update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
     }
 
     /// VoiceOver's two-finger scrub.
