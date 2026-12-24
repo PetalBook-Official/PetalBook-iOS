@@ -2,15 +2,19 @@ import XCTest
 
 /// The swipe back over what is open over a page (`nav.layers`, `nav.back`). Needs an interface that says both in
 /// `vendor-web`. How the swipe looks is for the eye: record the screen while these run.
+/// Skipped unless `TEST_RUNNER_PB_EDGE_TOUCH=1` is given: see `DebugEdgeTouch`. All of them, as some would pass without
+/// a swipe that ever began.
 @MainActor final class BackUITests: XCTestCase {
     private var app: XCUIApplication!
     private var midSwipe: XCUIScreenshot?
     private var web: XCUIElementQuery { app.webViews }
 
     override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PB_EDGE_TOUCH"] == "1",
+                          "XCTest's finger has no mark of the screen's edge: set TEST_RUNNER_PB_EDGE_TOUCH=1 for a Debug build that adds it")
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-PBEdgeTouch", "1"]
     }
 
     override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
