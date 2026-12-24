@@ -222,8 +222,12 @@ extension WebPageModel: WKNavigationDelegate {
         }
     }
 
-    private func kept(_ file: URL) {
-        downloaded = file
+    func kept(_ file: URL) {
+        Task {
+            // The system shows one of the two, and does not try the other again. The question is there until its dialog is.
+            while question != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            downloaded = file
+        }
         #if DEBUG
         if let data = try? Data(contentsOf: file) {
             Measuring.report(["check": "download", "name": file.lastPathComponent, "size": data.count,
@@ -288,7 +292,8 @@ extension WebPageModel: WKUIDelegate {
     private func ask(_ kind: WebQuestion.Kind, _ message: String, _ web: WKWebView, _ frame: WKFrameInfo,
                      reply: @escaping @MainActor @Sendable (String?) -> Void) {
         let asker = frame.securityOrigin
-        guard web === webView, frame.isMainFrame, origin.isSame(scheme: asker.protocol, host: asker.host, port: asker.port) else { return reply(nil) }
+        let port = asker.port == 0 ? nil : asker.port
+        guard web === webView, frame.isMainFrame, origin.isSame(scheme: asker.protocol, host: asker.host, port: port) else { return reply(nil) }
         question?.cancel()
         question = WebQuestion(kind, message, over: web, reply: reply)
     }

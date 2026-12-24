@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -33,9 +34,9 @@ import WebKit
         try await until("the page is there") { page.webView.title == title && !page.webView.isLoading }
     }
 
-    private func until(_ what: Comment, _ done: () -> Bool) async throws {
+    private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
         for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
-        try #require(done(), what)
+        try #require(done(), what, sourceLocation: place)
     }
 
     /// What the page's script came to. Nil while it waits.
@@ -185,6 +186,27 @@ import WebKit
         root.dismiss(animated: false)
         try await until("the page has its answer") { script.result != nil }
         #expect(script.result == "false")
+    }
+
+    /// The system shows one thing at a time: a file that arrives during a question is offered after it.
+    @Test func aDownloadDuringAQuestionIsStillOffered() async throws {
+        let shell = ShellController(page: page, bridge: ShellBridge())
+        let host = UIHostingController(rootView: ShellView(page: page, controller: shell))
+        window.rootViewController = host
+        try await until("the page is on the screen") { page.webView.window != nil }
+        let script = run("confirm('Leave?')")
+        try await until("the question is there") { host.presentedViewController is UIAlertController && !host.presentedViewController!.isBeingPresented }
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+        try Data("a".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        page.kept(file)
+        try await Task.sleep(for: .milliseconds(500))
+        await press(1, of: try #require(host.presentedViewController as? UIAlertController))
+        try await until("the page has its answer") { script.result != nil }
+        #expect(script.result == "true")
+        try await until("the file is offered") { host.presentedViewController != nil }
+        #expect(!(host.presentedViewController is UIAlertController))
+        await withCheckedContinuation { done in host.dismiss(animated: false) { done.resume() } }
     }
 
     @Test func aQuestionWaitsForWhatIsOnItsWay() async throws {
