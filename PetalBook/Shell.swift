@@ -115,11 +115,11 @@ enum ShellRules {
     }
 
     /// What the menu of an entry is opened from: the system lays a menu over it, and over the entry itself that hid half of the
-    /// bar. So it is beside the bar, towards the page, with a little room between. The system puts the middle of the menu on
-    /// the middle of it: at the side it is as wide as a menu is (250 pt, iOS 27.3).
+    /// bar. So it is beside the bar, towards the page. The system puts the middle of the menu on the middle of it, and then
+    /// moves the menu, however wide, until it is clear of the safe area: at the side that is the strip.
     static func menuEdge(at entry: CGRect, strip: CGRect?) -> CGRect {
         guard let strip else { return CGRect(x: entry.minX, y: entry.minY - 13, width: entry.width, height: 1) }
-        return CGRect(x: strip.minX == 0 ? entry.maxX + 10 : entry.minX - 260, y: entry.minY, width: 250, height: entry.height)
+        return CGRect(x: strip.minX == 0 ? strip.maxX : strip.minX - 1, y: entry.minY, width: 1, height: entry.height)
     }
 
     /// A keyboard that stops short of the strip leaves the bar in it.
