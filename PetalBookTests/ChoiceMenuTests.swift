@@ -167,8 +167,8 @@ import WebKit
 
     @Test func theMenuHidesNothingOfTheBar() {
         let entry = CGRect(x: 396, y: 494, width: 44, height: 58)
-        #expect(ShellRules.menuEdge(at: entry, strip: CGRect(x: 382, y: 0, width: 84, height: 678)) == CGRect(x: 136, y: 494, width: 250, height: 58))
-        #expect(ShellRules.menuEdge(at: entry.offsetBy(dx: -368, dy: 0), strip: CGRect(x: 0, y: 0, width: 84, height: 466)) == CGRect(x: 82, y: 494, width: 250, height: 58))
+        #expect(ShellRules.menuEdge(at: entry, strip: CGRect(x: 382, y: 0, width: 84, height: 678)) == CGRect(x: 381, y: 494, width: 1, height: 58))
+        #expect(ShellRules.menuEdge(at: entry.offsetBy(dx: -368, dy: 0), strip: CGRect(x: 0, y: 0, width: 84, height: 466)) == CGRect(x: 84, y: 494, width: 1, height: 58))
         #expect(ShellRules.menuEdge(at: entry, strip: nil) == CGRect(x: 396, y: 481, width: 44, height: 1))
     }
 

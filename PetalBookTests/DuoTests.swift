@@ -85,6 +85,31 @@ import WebKit
         #expect(insets(open, flat, top: 82, bottom: 34, reserved: [CGRect(x: 867, y: 0, width: 84, height: 124)]) == ShellInsets(top: 82, bottom: 34))
     }
 
+    /// Of no device: nothing at the top or very much, one side alone, a strip as wide as none is.
+    @Test(arguments: [0, 16, 62, 110] as [CGFloat], [UIEdgeInsets.zero, UIEdgeInsets(top: 0, left: 130, bottom: 0, right: 0), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 37)])
+    func madeUpWindows(top: CGFloat, sides: UIEdgeInsets) {
+        for size in [CGSize(width: 320, height: 480), CGSize(width: 700, height: 300), CGSize(width: 1400, height: 500)] {
+            var safe = sides
+            safe.top = top
+            let side = ShellRules.side(size, safe: safe, edge: nil), narrow = size.width < ShellRules.wide
+            #expect(side?.width == (narrow && sides != .zero ? sides.left + sides.right : nil))
+            let web = ShellRules.webFrame(size, top: top, side: side, shared: false)
+            #expect(web.minY == top && web.maxY == size.height)
+            #expect(web.minX == (narrow ? sides.left : 0) && web.maxX == size.width - (narrow ? sides.right : 0))
+            #expect(insets(size, safe, top: top, bottom: 0) == ShellInsets(top: top, right: sides.right, left: sides.left))
+            // The system's bar, where it asks for one: in what is covered at that side, and nowhere else.
+            for edge in [ScreenSide.left, .right] {
+                let covered = edge == .left ? sides.left : sides.right
+                let strip = ShellRules.strip(size, safe: safe, edge: edge)
+                #expect(strip?.width == (narrow && covered > 0 ? covered : nil))
+                if let strip {
+                    let entry = CGRect(x: strip.midX - 10, y: 100, width: 20, height: 40), menu = ShellRules.menuEdge(at: entry, strip: strip)
+                    #expect(!menu.intersects(strip) && menu.minX >= 0 && menu.maxX <= size.width && menu.midY == entry.midY)
+                }
+            }
+        }
+    }
+
     /// Measured on an iPad Pro, iPadOS 27.2.1: a small window, one that touches the status, and full screen.
     @Test func theButtonsOfAWindowAreInItsTopRow() {
         func controls(_ under: CGFloat, _ beside: UIEdgeInsets) -> ShellInsets.Controls? {
