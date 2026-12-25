@@ -230,6 +230,7 @@ private final class SignInServer: @unchecked Sendable {
         sessionStorage.setItem('t', '1')
         """
     private static let left = "return Object.keys(localStorage).sort().join() + '|' + sessionStorage.length"
+    private static let all = "pb.capture.u1,pb.draft2.a,pb.draft2.b,pb.source.a,pb.space|1"
     private static let unsent = "pb.capture.u1,pb.draft2.a,pb.source.a|0"
 
     @Test func signingOut() async throws {
@@ -251,6 +252,53 @@ private final class SignInServer: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(200))
         #expect(!app.clearing.isUnderWay)
         #expect(app.told == ["u1", nil])
+    }
+
+    /// The page has asked: with text that stays its storage is left as it is, without it nothing is.
+    @Test(arguments: [true, false]) func whatThePageSaysStays(_ keep: Bool) async throws {
+        let server = try await SignInServer(), app = try await App(server), bridge = ShellBridge()
+        bridge.signIn = app.signIn
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        let file = app.folder.appending(path: "tmp/x/report.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        _ = try await bridge.answerOfAccount("account.signOut", ["keep": keep])
+        #expect(try await app.run(Self.left) == (keep ? Self.all : "|0"))
+        #expect(await app.store.httpCookieStore.allCookies().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: file.path()))
+        #expect(await app.signIn.renew() == .ended)
+        guard keep else { return }
+        // The next start has nothing to do, and whoever comes next gets the text alone.
+        app.clearing.giveUp()
+        let next = try await App(server, after: app)
+        #expect(try await next.run(Self.left)?.contains("pb.space") == true)
+        server.person("u2", "d2")
+        try await next.enterAndFinish()
+        #expect(try await next.run(Self.left)?.contains("pb.space") == false)
+        #expect(try await next.run(Self.left)?.contains("pb.capture.u1") == true)
+    }
+
+    @Test(arguments: [true, false], [true, false]) func aSignOutThatWasCutOffKeepsWhatWasSaid(_ keep: Bool, _ isSignedOut: Bool) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        try app.clearing.begin(keep ? .nothing : .everything)
+        if isSignedOut { app.clearing.signedOut() }
+        let next = try await App(server, after: app)
+        let left = try await next.run(Self.left) ?? ""
+        #expect(left.contains("pb.space") == keep && left.contains("pb.capture.u1") == keep && left.contains("pb.draft2.b") == keep)
+        #expect(await next.signIn.renew() == (isSignedOut ? .ok : .ended))
+    }
+
+    @Test(arguments: [true, false]) func anUnfinishedSignInTakesNothingStored(_ keep: Bool) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try await app.enter()
+        _ = try await app.run(Self.fill)
+        try await app.signIn.signOut(keep: keep)
+        #expect(try await app.run(Self.left) == Self.all)
+        #expect(await app.signIn.renew() == .ok)
     }
 
     @Test func signingOutWithoutAConnection() async throws {
@@ -659,7 +707,7 @@ private final class SignInServer: @unchecked Sendable {
         } catch { #expect(error as? ShellBridge.Refusal == .unsupported) }
         bridge.signIn = app.signIn
         for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]),
-                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("unsent.changed", ["count": -1]),
+                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("unsent.changed", ["count": -1]),
                                 ("unsent.changed", ["count": true])] as [(String, [String: Any])] {
             do {
                 _ = try await bridge.answerOfAccount(name, payload)

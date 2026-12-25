@@ -82,7 +82,8 @@ app works fully without updates, and they can be turned off for iOS.
   nothing is deleted.
 - **Signing out** asks the server to revoke the token and, without waiting for it, clears
   the cookies, what the page stored, caches, and files that were fetched or wait to be
-  kept. Text that no server has stays. Without a connection the token waits, for nothing
+  kept. Of text that no server has the page asks first: when some stays
+  (`keep: true`) the page's storage is left as it is, else all of it goes. Without a connection the token waits, for nothing
   else, until it can be revoked. A sign-out that is cut off goes on at the next start.
 - **When somebody else signs in**, what the person before left in the page is cleared in
   the same way, also when the app was ended in between.

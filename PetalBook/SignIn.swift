@@ -89,7 +89,8 @@ import WebKit
             }
             return
         }
-        clearing.prepare(content)
+        let stored = clearing.stored
+        clearing.prepare(content, stored)
         clearing.clearFiles()
         let isHalf = !clearing.isSignedOut
         if isHalf {
@@ -101,7 +102,7 @@ import WebKit
             await scheme.cookies.ready()
             await scheme.cookies.isKept()
             if isHalf { clearing.signedOut() }
-            await clearing.clearStored(keepsTab: false)
+            await clearing.clearStored(stored, keepsTab: false)
             clearing.end()
         }
     }
@@ -357,14 +358,16 @@ import WebKit
 
     // MARK: Signing out
 
-    /// `account.signOut`. In a sign-in that is not finished it ends that alone.
-    func signOut() async throws {
+    /// `account.signOut`. In a sign-in that is not finished it ends that alone, and takes nothing of what is stored.
+    /// `keep`: text stays that no server has, and the page's storage with it. Without it none is there, or none is wanted.
+    /// A page that does not say has not asked.
+    func signOut(keep: Bool? = nil) async throws {
         if let leaving { return try await leaving.value }
         going?.cancel()
         sheet.close()
         let task = Task {
             defer { leaving = nil }
-            if isBetween { await leaveSignIn() } else { try await leave() }
+            if isBetween { await leaveSignIn() } else { try await leave(keep.map { $0 ? .nothing : .everything } ?? .butUnsent) }
         }
         leaving = task
         try await task.value
@@ -379,9 +382,9 @@ import WebKit
         Task { _ = await settled() }
     }
 
-    private func leave() async throws {
+    private func leave(_ stored: Clearing.Stored) async throws {
         // First what makes it final: from here on a start of the app goes on with it.
-        try clearing.begin()
+        try clearing.begin(stored)
         let end = account.isSignedIn ? account.revokeWaiting : endOfPagesSession()
         do { try account.signOut() } catch {
             clearing.giveUp()
@@ -394,7 +397,7 @@ import WebKit
         let told = Task { await end() }
         await scheme.cookies.removeAll()
         clearing.signedOut()
-        await clearing.clearStored(keepsTab: false)
+        await clearing.clearStored(stored, keepsTab: false)
         clearing.clearFiles()
         clearing.end()
         unsent = 0

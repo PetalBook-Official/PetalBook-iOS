@@ -8,7 +8,7 @@ import WebKit
     /// Without the entries there is no bar to draw: the web then draws its own.
     static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
     nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
-    private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "unsent.changed", "signin.external", "signin.finish"]
+    private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
@@ -148,7 +148,9 @@ import WebKit
         case "account.renew":
             return ["result": await signIn.renew().rawValue]
         case "account.signOut":
-            do { try await signIn.signOut() } catch { throw Refusal.failed }
+            let keep = Self.bool(payload["keep"])
+            guard keep != nil || payload["keep"] == nil else { throw Refusal.denied }
+            do { try await signIn.signOut(keep: keep) } catch { throw Refusal.failed }
         case "unsent.changed":
             guard Self.bool(payload["count"]) == nil, let count = payload["count"] as? Int, count >= 0 else { throw Refusal.denied }
             signIn.unsent = count
