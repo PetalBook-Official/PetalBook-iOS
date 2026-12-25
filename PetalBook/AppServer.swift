@@ -38,20 +38,25 @@ struct AppServer: Sendable {
     var client: String { "\(origin)/oauth/clients/ios" }
 
     func post(_ path: String, form: [(String, String)]) async throws -> Answer {
-        let text = form.map { "\(Self.escaped($0))=\(Self.escaped($1))" }.joined(separator: "&")
-        return try await send(path, "application/x-www-form-urlencoded", Data(text.utf8), [:])
+        try await send(path, ("application/x-www-form-urlencoded", Data(Self.form(form).utf8)), [:])
     }
+
+    static func form(_ all: [(String, String)]) -> String { all.map { "\(escaped($0))=\(escaped($1))" }.joined(separator: "&") }
 
     func post(_ path: String, json: [String: String] = [:], headers: [String: String]) async throws -> Answer {
-        try await send(path, "application/json", JSONEncoder().encode(json), headers)
+        try await send(path, ("application/json", JSONEncoder().encode(json)), headers)
     }
 
-    private func send(_ path: String, _ type: String, _ body: Data, _ headers: [String: String]) async throws -> Answer {
+    func get(_ path: String, headers: [String: String]) async throws -> Answer { try await send(path, nil, headers) }
+
+    private func send(_ path: String, _ body: (type: String, data: Data)?, _ headers: [String: String]) async throws -> Answer {
         guard let address = URL(string: origin + path) else { throw URLError(.badURL) }
         var request = URLRequest(url: address)
-        request.httpMethod = "POST"
-        request.httpBody = body
-        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body.data
+            request.setValue(body.type, forHTTPHeaderField: "Content-Type")
+        }
         request.setValue(Self.identity, forHTTPHeaderField: "PetalBook-Client")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await session.data(for: request)

@@ -1,0 +1,437 @@
+import CryptoKit
+import Foundation
+import Testing
+import WebKit
+@testable import PetalBook
+
+@MainActor private final class FakeSheet: SignInSheet {
+    var shown: [URL] = []
+    /// What the provider's way ends with, from the address that was opened.
+    var answer: ((URL) -> SheetEnd)?
+    private var waiting: CheckedContinuation<SheetEnd, Never>?
+    var isOpen: Bool { waiting != nil }
+
+    func show(_ url: URL, callback: URL, for limit: Duration) async -> SheetEnd {
+        shown.append(url)
+        if let answer { return answer(url) }
+        return await withCheckedContinuation { waiting = $0 }
+    }
+    func close() { waiting?.resume(returning: .closed); waiting = nil }
+}
+
+/// What a server does for the sign-in of an app, as far as it matters here.
+private final class SignInServer: @unchecked Sendable {
+    let http: TestServer
+    private let lock = NSLock()
+    private var count = 0
+    private var given: [String: (Int, String)] = [:]
+    private var user = "u1", device = "d1"
+
+    init() async throws {
+        http = try await TestServer(cookie: "seen=1; Path=/")
+        for path in ["/api/app/signin", "/api/app/signin/code", "/api/app/signin/finish", "/api/app/session", "/api/session", "/oauth/token", "/oauth/revoke", "/api/logout", "/api/login"] {
+            http.set(path, .made { [weak self] in self?.answer(path, $0) ?? (500, "", "") })
+        }
+    }
+
+    func set(_ path: String, _ status: Int, _ body: String = "{}") { lock.withLock { given[path] = (status, body) } }
+    func reset(_ path: String) { lock.withLock { given[path] = nil } }
+    func person(_ user: String, _ device: String) { lock.withLock { (self.user, self.device) = (user, device) } }
+    func heads(_ path: String) -> [String] { http.heads.filter { $0.hasPrefix("POST \(path) ") || $0.hasPrefix("GET \(path) ") } }
+
+    private func answer(_ path: String, _ request: String) -> (Int, String, String) {
+        lock.withLock {
+            if let (status, body) = given[path] { return (status, "", body) }
+            count += 1
+            let cookie = "Set-Cookie: petalbook_session=\(path == "/api/app/session" ? "app" : "signin")\(count); Path=/; Max-Age=86400; HttpOnly\r\n"
+            return switch path {
+            case "/api/app/signin": (200, "", #"{"secret":"pbs_\#(count)","attempt":"at\#(count)","expires":"2026-12-25T00:00:00Z"}"#)
+            case "/api/app/signin/finish":
+                (200, "", #"{"device":{"id":"\#(device)","name":"iPhone"},"access_token":"a\#(count)","token_type":"Bearer","expires_in":600,"refresh_token":"r\#(count)"}"#)
+            case "/oauth/token": (200, "", #"{"access_token":"a\#(count)","expires_in":600,"refresh_token":"r\#(count)"}"#)
+            case "/api/session": (200, "", #"{"mode":"accounts","user":{"id":"\#(user)"}}"#)
+            case "/api/app/session", "/api/app/signin/code", "/api/login": (path == "/api/login" ? 200 : 204, cookie, path == "/api/login" ? "{}" : "")
+            default: (200, "", "{}")
+            }
+        }
+    }
+}
+
+@MainActor struct SignInTests {
+    /// An app with its page.
+    @MainActor private final class App {
+        let secrets: FakeSecrets
+        let folder: URL
+        let store: WKWebsiteDataStore
+        let sheet = FakeSheet(), scheme: AppScheme, account: Account, signIn: SignIn, clearing: Clearing, web: WKWebView
+        var told: [String?] = []
+        var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")) }
+
+        /// `after`: the next start of that one.
+        init(_ server: SignInServer, after: App? = nil) async throws {
+            secrets = after?.secrets ?? FakeSecrets()
+            folder = after?.folder ?? URL.temporaryDirectory.appending(path: UUID().uuidString)
+            store = after?.store ?? .nonPersistent()
+            try FileManager.default.createDirectory(at: folder.appending(path: "files"), withIntermediateDirectories: true)
+            try Data("<!doctype html><title>x</title>".utf8).write(to: folder.appending(path: "files/index.html"))
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = store
+            scheme = AppScheme(server: server.http.url, files: folder.appending(path: "files"), store: store)
+            configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+            let app = AppServer(server.http.url, timeout: 3)
+            account = Account(server: app, kept: Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")))
+            clearing = Clearing(mark: folder.appending(path: "out"), store: store, temporary: folder.appending(path: "tmp"))
+            signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, clearing: clearing)
+            signIn.goOn(configuration.userContentController)
+            web = WKWebView(frame: .zero, configuration: configuration)
+            clearing.page = { [weak web] in web }
+            signIn.changed = { [weak self] in self?.told.append($0) }
+            web.load(URLRequest(url: AppScheme.start))
+            for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+
+        func run(_ script: String) async throws -> String? { try await web.callAsyncJavaScript(script, contentWorld: .page) as? String }
+
+        /// The page signs in with a password.
+        func enter() async throws {
+            #expect(await signIn.begin() == .ok)
+            _ = try await run("return String((await fetch('/api/login', { method: 'POST', body: '{}' })).status)")
+        }
+        func enterAndFinish() async throws {
+            try await enter()
+            #expect(await signIn.finish()["result"] == "done")
+        }
+    }
+
+    private func result(_ reply: SignIn.Reply) -> String { [reply["result"], reply["code"]].compactMap { $0 }.joined(separator: " ") }
+
+    // MARK: Beginning and finishing
+
+    @Test func aSignInFromBeginToEnd() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        #expect(await app.signIn.renew() == .ended)
+        #expect(await app.signIn.begin() == .ok)
+        #expect(await app.signIn.begin() == .ok)
+        #expect(server.heads("/api/app/signin").count == 1)
+        #expect(result(await app.signIn.finish()) == "failed signin_expired")
+        try await app.enterAndFinish()
+        let secret = try #require(server.heads("/api/login").first?.components(separatedBy: "\r\n").first { $0.hasPrefix("PetalBook-Signin: ") })
+        let finish = try #require(server.heads("/api/app/signin/finish").first)
+        #expect(finish.contains(secret) && finish.contains("Cookie: petalbook_session=signin"))
+        #expect(try app.kept.device()?.user == "u1")
+        #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
+        #expect(app.scheme.attempt == nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(app.told == ["u1"])
+    }
+
+    @Test func anotherIsBegunOnlyWhenThePageSaysSo() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        _ = await app.signIn.begin()
+        let first = app.scheme.attempt
+        #expect(await app.signIn.begin(again: true) == .ok)
+        #expect(app.scheme.attempt != nil && app.scheme.attempt != first)
+        // The server forgot it, as the page's requests found.
+        app.scheme.attempt = nil
+        #expect(await app.signIn.begin() == .ok)
+        #expect(server.heads("/api/app/signin").count == 3)
+    }
+
+    @Test(arguments: [(500, "{}", SignIn.Answer.offline), (429, #"{"error":"rate_limited"}"#, .offline), (403, "<html>", .offline),
+                      (403, #"{"error":"app_refused"}"#, .ended), (404, #"{"error":"not_found"}"#, .ended)])
+    func noBegin(_ status: Int, _ body: String, _ answer: SignIn.Answer) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        server.set("/api/app/signin", status, body)
+        #expect(await app.signIn.begin() == answer)
+        #expect(app.scheme.attempt == nil)
+    }
+
+    @Test func whatIsStillNeeded() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enter()
+        server.set("/api/app/signin/finish", 409, #"{"error":"signin_unfinished","message":"m","needs":"terms","layer":"site","termsUrl":"t","privacyUrl":"p","version":"3","secret":"no"}"#)
+        #expect(await app.signIn.finish() == ["needs": "terms", "layer": "site", "termsUrl": "t", "privacyUrl": "p", "version": "3"])
+        server.reset("/api/app/signin/finish")
+        #expect(result(await app.signIn.finish()) == "done")
+    }
+
+    @Test(arguments: [(409, #"{"error":"device_limit"}"#, "failed device_limit"), (409, #"{"error":"signin_expired"}"#, "failed signin_expired"),
+                      (403, #"{"error":"app_refused"}"#, "failed app_refused"), (403, #"{"error":"forbidden"}"#, "failed different_account"),
+                      (500, "", "failed"), (200, "<html>", "failed")])
+    func noFinish(_ status: Int, _ body: String, _ said: String) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enter()
+        server.set("/api/app/signin/finish", status, body)
+        #expect(result(await app.signIn.finish()) == said)
+        #expect(try app.kept.device() == nil)
+        #expect(app.scheme.cookies.session?.value.hasPrefix("signin") == true)
+    }
+
+    /// The device has its credential, and only the page's session is missing: it is not finished a second time.
+    @Test func aFinishThatIsCutOffGoesOn() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enter()
+        server.set("/api/app/session", 500)
+        #expect(result(await app.signIn.finish()) == "failed")
+        server.reset("/api/app/session")
+        #expect(result(await app.signIn.finish()) == "done")
+        #expect(server.heads("/api/app/signin/finish").count == 1)
+    }
+
+    // MARK: Renewing
+
+    @Test func renewing() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        let before = app.scheme.cookies.session?.value
+        async let one = app.signIn.renew(), two = app.signIn.renew()
+        #expect(await [one, two] == [.ok, .ok])
+        #expect(app.scheme.cookies.session?.value != before)
+        #expect(server.heads("/api/app/session").count == 2)
+        server.set("/api/app/session", 503)
+        #expect(await app.signIn.renew() == .offline)
+        #expect(app.scheme.cookies.session != nil)
+    }
+
+    @Test func anotherStartIsStillSignedIn() async throws {
+        let server = try await SignInServer(), first = try await App(server)
+        try await first.enterAndFinish()
+        let next = try await App(server, after: first)
+        #expect(await next.signIn.renew() == .ok)
+        #expect(server.heads("/oauth/token").count == 1)
+        server.set("/oauth/token", 400, #"{"error":"invalid_grant","petalbook_reason":"device_signed_out"}"#)
+        let last = try await App(server, after: next)
+        #expect(await last.signIn.renew() == .ended)
+        #expect(try last.kept.device()?.id == "d1")
+    }
+
+    // MARK: Signing out
+
+    private static let fill = """
+        localStorage.setItem('pb.space', 'x')
+        localStorage.setItem('pb.capture.u1', 'typed')
+        localStorage.setItem('pb.source.a', 'typed')
+        localStorage.setItem('pb.draft2.a', JSON.stringify({ text: 'typed' }))
+        localStorage.setItem('pb.draft2.b', JSON.stringify({ text: 'sent', confirmed: 'v1' }))
+        sessionStorage.setItem('t', '1')
+        """
+    private static let left = "return Object.keys(localStorage).sort().join() + '|' + sessionStorage.length"
+    private static let unsent = "pb.capture.u1,pb.draft2.a,pb.source.a|0"
+
+    @Test func signingOut() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        let file = app.folder.appending(path: "tmp/x/report.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        app.clearing.written = .milliseconds(10)
+        try await app.signIn.signOut()
+        #expect(server.heads("/oauth/revoke").count == 1)
+        #expect(app.scheme.cookies.storage.cookies == [])
+        #expect(await app.store.httpCookieStore.allCookies().isEmpty)
+        #expect(try await app.run(Self.left) == Self.unsent)
+        #expect(!FileManager.default.fileExists(atPath: file.path()))
+        #expect(try app.kept.device()?.refresh == nil)
+        #expect(await app.signIn.renew() == .ended)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!app.clearing.isUnderWay)
+        #expect(app.told == ["u1", nil])
+    }
+
+    @Test func signingOutWithoutAConnection() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        server.set("/oauth/revoke", 503)
+        try await app.signIn.signOut()
+        #expect(app.scheme.cookies.session == nil)
+        #expect(try app.kept.toRevoke().count == 1)
+        // Somebody signs in before the server was told: the two do not touch each other.
+        try await app.enterAndFinish()
+        server.reset("/oauth/revoke")
+        // The first may still be the one that began with the sign-in, and was refused.
+        for _ in 0..<2 { await app.account.revokeWaiting() }
+        #expect(try app.kept.toRevoke().isEmpty)
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    @Test func aKeychainThatRefusesKeepsThePersonSignedIn() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.secrets.refusesWrites = true
+        await #expect(throws: (any Error).self) { try await app.signIn.signOut() }
+        #expect(!app.clearing.isUnderWay)
+        #expect(app.scheme.cookies.session != nil)
+    }
+
+    /// The app was ended right after the person had asked for it.
+    @Test func aSignOutThatWasCutOffIsFinishedAtTheNextStart() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        try app.clearing.begin()
+        let next = try await App(server, after: app)
+        #expect(try await next.run("return String((await fetch('/api/session')).status)") == "200")
+        #expect(server.heads("/api/session").last?.contains("petalbook_session") == false)
+        #expect(try await next.run(Self.left)?.contains("pb.space") == false)
+        #expect(await next.signIn.renew() == .ended)
+        #expect(try next.kept.toRevoke().count == 1)
+        #expect(await next.store.httpCookieStore.allCookies().allSatisfy { !Account.isSession($0) })
+    }
+
+    /// Only the clearing was left, and somebody had signed in again.
+    @Test func whoSignedInSinceStaysSignedIn() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try app.clearing.begin()
+        app.clearing.signedOut()
+        let next = try await App(server, after: app)
+        #expect(await next.signIn.renew() == .ok)
+    }
+
+    @Test func anUnfinishedSignInIsLeftAlone() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try await app.enter()
+        #expect(await app.signIn.renew() == .ended)
+        try await app.signIn.signOut()
+        #expect(server.heads("/api/logout").count == 1)
+        #expect(server.heads("/oauth/revoke").isEmpty)
+        #expect(app.scheme.attempt == nil)
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    @Test func somebodyElseTakesThePlaceOnlyAtTheEnd() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        let first = try app.kept.device()?.refresh
+        server.person("u2", "d2")
+        try await app.enter()
+        #expect(try app.kept.device()?.refresh == first)
+        #expect(result(await app.signIn.finish()) == "done")
+        for _ in 0..<100 where server.heads("/oauth/revoke").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(server.heads("/oauth/revoke").first?.contains("token=\(first!)&") == true)
+        #expect(try app.kept.device()?.user == "u2")
+        #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.source.a|1")
+        #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
+    }
+
+    // MARK: A provider
+
+    private static func query(_ url: URL) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    }
+    private static func back(_ url: URL, _ change: (inout [String: String]) -> Void = { _ in }) -> SheetEnd {
+        let asked = query(url)
+        var all = ["code": "c1", "state": asked["state"]!, "iss": asked["redirect_uri"]!.replacingOccurrences(of: "/app/callback/ios", with: "")]
+        change(&all)
+        return .back(URL(string: asked["redirect_uri"]! + "?" + AppServer.form(all.map { ($0, $1) }))!)
+    }
+
+    @Test func aProvider() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(.init(provider: "acme", address: "a+b@example.com", invite: "i&1"))) == "signedIn")
+        let asked = Self.query(try #require(app.sheet.shown.first)), origin = server.http.url.absoluteString
+        #expect(app.sheet.shown[0].absoluteString.contains("login_hint=a%2Bb%40example.com&invite=i%261"))
+        #expect(asked["client_id"] == "\(origin)/oauth/clients/ios" && asked["resource"] == "\(origin)/api/app" && asked["provider"] == "acme")
+        #expect(asked["attempt"]?.hasPrefix("at") == true && asked["state"]?.count == 43)
+        #expect(!app.sheet.shown[0].absoluteString.contains("pbs_"))
+        let sent = try #require(server.heads("/api/app/signin/code").first)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(sent.components(separatedBy: "\r\n\r\n")[1].utf8)) as? [String: String])
+        let challenge = Data(SHA256.hash(data: Data(body["verifier"]!.utf8))).base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "")
+        #expect(body["code"] == "c1" && challenge == asked["code_challenge"])
+        #expect(result(await app.signIn.finish()) == "done")
+    }
+
+    @Test func answersThatAreNotTaken() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        let answers: [((URL) -> SheetEnd, String)] = [
+            ({ Self.back($0) { $0["state"] = "another" } }, "failed"), ({ Self.back($0) { $0["state"] = nil } }, "failed"),
+            ({ Self.back($0) { $0["iss"] = "https://elsewhere.example" } }, "failed"), ({ Self.back($0) { $0["iss"] = nil } }, "failed"),
+            ({ Self.back($0) { $0["code"] = nil } }, "failed"),
+            ({ _ in .back(URL(string: "https://elsewhere.example/app/callback/ios?code=1")!) }, "failed"),
+            ({ Self.back($0) { $0["code"] = nil; $0["error"] = "not_allowed" } }, "failed not_allowed"),
+            ({ Self.back($0) { $0["code"] = nil; $0["state"] = nil; $0["error"] = "expired" } }, "failed expired"),
+            ({ _ in .closed }, "canceled"), ({ _ in .late }, "failed expired"), ({ _ in .notOpened }, "failed"),
+        ]
+        for (answer, said) in answers {
+            app.sheet.answer = answer
+            #expect(result(await app.signIn.go(.init(provider: "acme"))) == said)
+        }
+        #expect(server.heads("/api/app/signin/code").isEmpty)
+        app.sheet.answer = { Self.back($0) }
+        server.set("/api/app/signin/code", 409, #"{"error":"signin_failed","code":"join_waiting"}"#)
+        #expect(result(await app.signIn.go(.init(provider: "acme"))) == "failed join_waiting")
+        #expect(app.scheme.cookies.session == nil)
+    }
+
+    @Test func aNewOneEndsTheOneBefore() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        async let first = app.signIn.go(.init(provider: "acme"))
+        while !app.sheet.isOpen { try await Task.sleep(for: .milliseconds(10)) }
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(.init(provider: "other"))) == "signedIn")
+        #expect(result(await first) == "canceled")
+    }
+
+    @Test func aSheetThatDoesNotOpenInTime() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        server.http.set("/api/app/signin", .never)
+        app.signIn.openLimit = .milliseconds(100)
+        #expect(result(await app.signIn.go(.init(provider: "acme"))) == "failed")
+        #expect(app.sheet.shown.isEmpty)
+    }
+
+    @Test func provingAnOrganizationLeavesTheSessionAsItIs() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        let before = app.scheme.cookies.session?.value
+        app.sheet.answer = { Self.back($0) }
+        for way in [SignIn.Way(provider: "acme", tenant: "org", isAgain: true), .init(provider: "acme", link: "ticket")] {
+            #expect(result(await app.signIn.go(way)) == "signedIn")
+        }
+        let asked = server.heads("/api/app/signin").suffix(2)
+        #expect(asked.allSatisfy { $0.contains("Authorization: Bearer a") })
+        #expect(asked.first?.contains(#""tenant":"org""#) == true && asked.last?.contains(#""link":"ticket""#) == true)
+        #expect(app.scheme.cookies.session?.value == before && app.scheme.attempt == nil)
+    }
+
+    @Test func theSamePersonAgain() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        let before = app.scheme.cookies.session?.value, refresh = try app.kept.device()?.refresh
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "signedIn")
+        #expect(app.scheme.cookies.session?.value != before && app.scheme.cookies.session?.value.hasPrefix("app") == true)
+        #expect(try app.kept.device()?.refresh != refresh)
+        #expect(try app.kept.toRevoke().isEmpty)
+        server.set("/api/app/signin/finish", 403, #"{"error":"forbidden"}"#)
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "failed different_account")
+        #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
+    }
+
+    // MARK: The bridge
+
+    @Test func whatThePageMayAsk() async throws {
+        let server = try await SignInServer(), app = try await App(server), bridge = ShellBridge()
+        do {
+            _ = try await bridge.answerOfAccount("account.renew", [:])
+            Issue.record("answered without a sign-in")
+        } catch { #expect(error as? ShellBridge.Refusal == .unsupported) }
+        bridge.signIn = app.signIn
+        for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]),
+                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("unsent.changed", ["count": -1]),
+                                ("unsent.changed", ["count": true])] as [(String, [String: Any])] {
+            do {
+                _ = try await bridge.answerOfAccount(name, payload)
+                Issue.record("\(name) \(payload) was taken")
+            } catch { #expect(error as? ShellBridge.Refusal == .denied) }
+        }
+        _ = try await bridge.answerOfAccount("unsent.changed", ["count": 2])
+        #expect(app.signIn.unsent == 2)
+        let begun = try await bridge.answerOfAccount("account.signIn", [:]) as? [String: String]
+        #expect(begun == ["result": "ok"])
+    }
+}

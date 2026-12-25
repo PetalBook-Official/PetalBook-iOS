@@ -31,8 +31,23 @@ final class EditorWebView: WKWebView {
         let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
+        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet()
+        let app = AppServer(server), signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, clearing: clearing)
+        signIn.goOn(configuration.userContentController)
+        signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
+        bridge.signIn = signIn
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
         let shell = ShellController(page: page, bridge: bridge)
+        clearing.page = { [weak page] in page?.webView }
+        sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
+        for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
+                MainActor.assumeIsolated {
+                    bridge?.setActive(isActive)
+                    if isActive { bridge?.signIn?.wake() }
+                }
+            }
+        }
         if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
         return shell
     }

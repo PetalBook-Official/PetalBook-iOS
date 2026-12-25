@@ -35,6 +35,8 @@ import Foundation
 
     /// The id the server has for this device, also after its sign-in ended.
     var device: String? { try? kept.device()?.id }
+    var user: String? { try? kept.device()?.user }
+    var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
 
     // MARK: The access token
 
@@ -109,14 +111,17 @@ import Foundation
 
     // MARK: Another sign-in, or none
 
-    /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again.
-    func adopt(id: String, name: String, _ tokens: Tokens) throws {
+    /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again. Whether
+    /// that was somebody else's.
+    @discardableResult func adopt(id: String, name: String, user: String? = nil, _ tokens: Tokens) throws -> Bool {
         let before = try kept.device()
         let former = before?.id == id ? nil : before?.refresh
-        try kept.save(.init(id: id, name: name, refresh: tokens.refresh_token, former: former))
+        try kept.save(.init(id: id, name: name, user: user, refresh: tokens.refresh_token, former: former))
         changeTurn()
         take(tokens)
         Task { await revokeWaiting() }
+        guard let before else { return false }
+        return before.user != nil && user != nil ? before.user != user : before.id != id
     }
 
     /// Nobody is signed in here from now on, with a connection or without. `revokeWaiting` tells the server.
@@ -135,7 +140,9 @@ import Foundation
     /// Tells the server of the sign-ins that ended here. Those it was not told of stay for the next time.
     func revokeWaiting() async {
         if let revoking { return await revoking.value }
+        // Over before anybody who waits goes on: who asks once more then gets another try.
         let task = Task {
+            defer { revoking = nil }
             while let token = try? kept.toRevoke().first {
                 let form = [("token", token), ("token_type_hint", "refresh_token"), ("client_id", server.client)]
                 // It answers 200 for a token it does not know too.
@@ -146,6 +153,5 @@ import Foundation
         }
         revoking = task
         await task.value
-        revoking = nil
     }
 }

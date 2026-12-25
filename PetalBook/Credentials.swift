@@ -46,6 +46,8 @@ struct Credentials {
         /// Kept after the sign-in ended: the server then knows the device again.
         var id: String
         var name: String
+        /// Whose sign-in it is or was, where the server said it.
+        var user: String?
         var refresh: String?
         /// The token of the sign-in this one took the place of, until it is among those to be revoked. In one item with the
         /// new one, so that an app that is ended between the two loses neither.

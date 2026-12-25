@@ -21,6 +21,8 @@ import WebKit
 
     var web: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
     var interfaces: URL { URL.applicationSupportDirectory.appending(path: "Interfaces/\(id.uuidString)") }
+    /// See `Clearing`.
+    var signingOut: URL { URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString).out") }
     var credentials: Credentials {
         Credentials(secrets: Keychain(), name: id.uuidString, marker: URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString)"))
     }
@@ -36,15 +38,19 @@ import WebKit
     /// The kept ones are in `storage`: before that a request would be one of somebody who is not signed in.
     private(set) var isReady = false
 
+    /// None of the kept ones is used any more, as a sign-out was cut off. To be said before `ready`.
+    var isToBeEmptied = false
+
     init(_ store: WKWebsiteDataStore) { kept = store.httpCookieStore }
 
     func ready() async {
         guard !isReady else { return }
         let all = await kept.allCookies()
         guard !isReady else { return }
-        all.forEach(storage.setCookie)
-        known = Set(storage.cookies ?? [])
+        if !isToBeEmptied { all.forEach(storage.setCookie) }
+        known = isToBeEmptied ? Set(all) : Set(storage.cookies ?? [])
         isReady = true
+        if isToBeEmptied { keep() }
     }
 
     /// After an answer that sets cookies. One after the other: the last change is the one that stays.
@@ -69,6 +75,16 @@ import WebKit
         await ready()
         for old in storage.cookies ?? [] where Account.isSession(old) { storage.deleteCookie(old) }
         storage.setCookie(new)
+        keep()
+        await isKept()
+    }
+
+    func removeSession() async { await remove(where: Account.isSession) }
+    func removeAll() async { await remove { _ in true } }
+
+    private func remove(where isGone: (HTTPCookie) -> Bool) async {
+        await ready()
+        for cookie in storage.cookies ?? [] where isGone(cookie) { storage.deleteCookie(cookie) }
         keep()
         await isKept()
     }
