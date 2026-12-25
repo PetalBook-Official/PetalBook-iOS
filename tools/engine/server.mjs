@@ -1,6 +1,6 @@
 // The server for EngineTests: a real PetalBook server on this Mac with a made-up person and a new space, gone when this
 // stops. In front of it stands a network that a test can take away.
-//   node tools/engine/server.mjs <the server's program>
+//   node tools/engine/server.mjs <the server's program> [so many more pages of 5 KB, to measure with]
 //   GET  /test           the person, the space and a page in it
 //   GET  /test/token     an access token of the person's sign-in; ?fresh=1 for another one
 //   POST /test/network   ?on=0 and nothing gets through any more; ?on=1
@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const program = path.resolve(process.argv[2] ?? '')
+const more = Number(process.argv[3] ?? 0)
 const port = 8097
 const origin = `http://127.0.0.1:${port}`
 const behind = 8098
@@ -93,6 +94,11 @@ const made = (async () => {
   // Longer than what waits in any buffer on the way.
   const body = 'The heliotrope grows.\n\n'.repeat(40_000)
   const page = (await ask(`/api/spaces/${space}/pages`, { meta: { title: 'Heliotrope' }, body }, { Cookie: cookie })).body.id
+  for (let n = 1, k = 0; n <= more; n++) {
+    let text = ''
+    while (text.length < 5000) text += `Paragraph ${(k++ * 7919) % 99991} speaks of marigold ${(k * 31) % 997} and fern ${(k * 17) % 1009}.\n\n`
+    await ask(`/api/spaces/${space}/pages`, { meta: { title: `Page ${n}` }, body: text }, { Cookie: cookie })
+  }
   return { origin, person, name: 'Edith', space, page, word: 'heliotrope', times: 40_000 }
 })()
 await made

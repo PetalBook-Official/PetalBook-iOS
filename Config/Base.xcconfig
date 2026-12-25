@@ -2,4 +2,6 @@
 // which is not committed: copy Local.example.xcconfig to make one.
 PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios
 CODE_SIGN_STYLE = Automatic
+// The engine (scripts/engine.sh) is made for the simulator of a Mac with Apple silicon only.
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
 #include? "Local.xcconfig"
