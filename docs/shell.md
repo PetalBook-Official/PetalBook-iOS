@@ -80,10 +80,12 @@ app works fully without updates, and they can be turned off for iOS.
 - **Only the server ends a sign-in.** No connection, a time limit and an error of the
   server sign nobody out. When the server ends it, the page asks for a new sign-in and
   nothing is deleted.
-- **Signing out** revokes the token, then clears the cookies, what the page stored,
-  caches, and files that were fetched or wait to be kept. Text that no server has stays.
-  Without a connection the device is cleared at once, and the token waits, for nothing
+- **Signing out** asks the server to revoke the token and, without waiting for it, clears
+  the cookies, what the page stored, caches, and files that were fetched or wait to be
+  kept. Text that no server has stays. Without a connection the token waits, for nothing
   else, until it can be revoked. A sign-out that is cut off goes on at the next start.
+- **When somebody else signs in**, what the person before left in the page is cleared in
+  the same way, also when the app was ended in between.
 - **An app that was deleted and installed again** starts signed out and revokes the token
   it finds.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
