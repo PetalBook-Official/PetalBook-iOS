@@ -154,6 +154,27 @@ import WebKit
         #expect(server.asked == ["/api/session", "/api/session"])
     }
 
+    @Test func onlyAForgottenSignInIsGivenUp() async throws {
+        let server = try await TestServer(), (scheme, run) = try await page(server)
+        scheme.attempt = .init(secret: "pbs_1")
+        let unfinished = #"{"error":"signin_unfinished"}"#, expired = #"{"error":"signin_expired"}"#
+        server.set("/api/spaces", .made { _ in (409, "", unfinished) })
+        #expect(try await run("const r = await fetch('/api/spaces'); return r.status + await r.text()") == "409" + unfinished)
+        #expect(scheme.attempt != nil)
+        // Not sent again, as it might make a session outside a sign-in. The next one goes without the secret.
+        server.set("/api/x", .made { $0.contains("PetalBook-Signin") ? (409, "", expired) : (200, "", "sent") })
+        let post = "const r = await fetch('/api/x', { method: 'POST', body: '{}' }); return r.status + await r.text()"
+        #expect(try await run(post) == "409" + expired)
+        #expect(scheme.attempt == nil)
+        #expect(try await run(post) == "200sent")
+    }
+
+    @Test func aMarkOnASlashDoesNotHideIt() {
+        for path in ["/api/z%D8%80%2F..%2Fapp/signin/finish", "/x/%D8%80/../oauth/token"] {
+            #expect(AppScheme.route(URL(string: "petalbook://app" + path)!) != .server, "\(path)")
+        }
+    }
+
     @Test func thePageCannotReachWhatIsTheApps() async throws {
         let server = try await TestServer(), (_, run) = try await page(server)
         let status = try await run("""

@@ -13,8 +13,17 @@ import WebKit
         let until: ContinuousClock.Instant
         /// The server's answer to its end was stored, and only the page's session is missing.
         var isAdopted = false
-        /// Whose sign-in it takes the place of.
-        var isOther = false
+    }
+    /// The server is asked to end a sign-in, and then knows the credential before it no more.
+    private struct Ending {
+        let of: Begun
+        let session: HTTPCookie
+        /// Not one in which the person who is signed in proves who they are.
+        let isPages: Bool
+        /// The account's: a sign-out since is not undone.
+        let turn: Int
+        /// It says the same again within a minute.
+        let until = ContinuousClock.now + .seconds(55)
     }
     private struct Started: Decodable { let secret, attempt: String }
     private struct Finished: Decodable {
@@ -41,6 +50,11 @@ import WebKit
     private var beginning: Task<Result<Begun, Failure>, Never>?
     private var renewing: Task<Answer, Never>?
     private var finishing: Task<Reply, Never>?
+    private var taking: Task<Result<Void, Unfinished>, Never>?
+    /// Its answer did not come. What was stored before may be of no use by now, so this is asked for first.
+    private var lost: Ending?
+    /// The account's turn for which the data of somebody else was cleared.
+    private var clearedTurn: Int?
     private var leaving: Task<Void, any Error>?
     private var going: Task<Reply, Never>?
     private var wait: Task<Void, Never>?
@@ -62,9 +76,19 @@ import WebKit
         self.clearing = clearing
     }
 
-    /// Before the first page of a start: a sign-out that was cut off goes on. Whoever signed in since is not touched.
+    /// Before the first page of a start: a sign-out that was cut off goes on. Whoever signed in since is not touched, and does
+    /// not get what somebody else has left.
     func goOn(_ content: WKUserContentController) {
-        guard clearing.isUnderWay else { return }
+        guard clearing.isUnderWay else {
+            guard let other = account.leftover else { return }
+            clearing.prepare(content)
+            clearedTurn = account.turn
+            Task {
+                await clearing.clearStored(keepsTab: false)
+                clearing.whenWritten { [account] in account.cleared(other) }
+            }
+            return
+        }
         clearing.prepare(content)
         clearing.clearFiles()
         let isHalf = !clearing.isSignedOut
@@ -86,6 +110,7 @@ import WebKit
     func wake() {
         Task {
             await account.revokeWaiting()
+            _ = await settled()
             await scheme.cookies.ready()
             planRenewal()
         }
@@ -162,44 +187,88 @@ import WebKit
     }
 
     private func finishOnce() async -> Reply {
-        guard var now = begun, let session = scheme.cookies.session, now.isAdopted || scheme.attempt?.session == session.value else {
+        guard await settled() else { return Self.failed(nil) }
+        guard let now = begun, now.isAdopted || (scheme.cookies.session != nil && scheme.attempt?.session == scheme.cookies.session?.value) else {
             if isPlain, scheme.cookies.session != nil { return ["result": "done"] }
             return Self.failed(refusal ?? "signin_expired")
         }
-        if !now.isAdopted {
-            let end = await take(now, session)
-            guard case .success(let isOther) = end else {
-                if case .failure(let no) = end { return no.reply }
-                return Self.failed(nil)
-            }
-            guard begun?.secret == now.secret else { return Self.failed("signin_expired") }
-            now.isAdopted = true
-            now.isOther = isOther
-            begun = now
-        }
+        if !now.isAdopted, let session = scheme.cookies.session,
+           case .failure(let no) = await take(.init(of: now, session: session, isPages: true, turn: account.turn)) { return no.reply }
+        guard begun?.secret == now.secret else { return Self.failed("signin_expired") }
         // Asked for again when this fails: the page keeps the session of the sign-in until it has the other.
+        let turn = account.turn
         guard let cookie = try? await account.session(), begun?.secret == now.secret else { return Self.failed(nil) }
-        await scheme.cookies.replaceSession(cookie)
-        drop()
-        if now.isOther { await clearing.clearStored(keepsTab: true) }
-        planRenewal()
-        tell(account.user)
+        await show(cookie)
+        guard account.turn == turn else { return Self.failed("signin_expired") }
+        if begun?.secret == now.secret { drop() }
+        if let user = account.user { tell(user) }
         return ["result": "done"]
+    }
+
+    /// The page goes on with a session of the account's, and with nothing of somebody else.
+    private func show(_ session: HTTPCookie) async {
+        await scheme.cookies.replaceSession(session)
+        let turn = account.turn
+        if account.user == nil, let token = try? await account.token(),
+           let answer = try? await server.get("/api/session", headers: Self.bearer(token)), answer.status == 200,
+           let user = answer.read(Whose.self)?.user?.id, account.turn == turn { account.identify(user) }
+        if account.turn == turn, clearedTurn != turn, let other = account.leftover {
+            clearedTurn = turn
+            await clearing.clearStored(keepsTab: true)
+            clearing.whenWritten { [account] in account.cleared(other) }
+        }
+        planRenewal()
     }
 
     private struct Unfinished: Error { let reply: Reply }
 
-    /// Has the server end the sign-in, and stores what it gives. Whether somebody else was signed in here before.
-    private func take(_ of: Begun, _ session: HTTPCookie) async -> Result<Bool, Unfinished> {
-        let headers = [AppScheme.signInHeader: of.secret, "Cookie": "\(session.name)=\(session.value)"]
+    /// One after the other, and to the end: whoever asked may go, but the server's answer is there only once.
+    private func take(_ ending: Ending) async -> Result<Void, Unfinished> {
+        while let taking { _ = await taking.value }
+        let task = Task {
+            defer { taking = nil }
+            return await takeOnce(ending)
+        }
+        taking = task
+        return await task.value
+    }
+
+    /// Nothing is under way that makes the stored credential useless. Else it must not be tried: its refusal would look like the
+    /// end of the sign-in.
+    private func settled() async -> Bool {
+        while let taking { _ = await taking.value }
+        guard let ending = lost else { return true }
+        if ending.until > .now { _ = await take(ending) } else { lost = nil }
+        return lost == nil
+    }
+
+    /// Has the server end the sign-in, and stores what it gives before anything else.
+    private func takeOnce(_ ending: Ending) async -> Result<Void, Unfinished> {
+        let headers = [AppScheme.signInHeader: ending.of.secret, "Cookie": "\(ending.session.name)=\(ending.session.value)"]
         var answer = try? await server.post("/api/app/signin/finish", headers: headers)
-        // It says the same again within a minute, so an answer that was lost is asked for once more.
         if answer == nil || answer!.status >= 500 { answer = try? await server.post("/api/app/signin/finish", headers: headers) }
-        guard let answer else { return .failure(.init(reply: Self.failed(nil))) }
+        lost = nil
+        guard let answer, answer.status < 500, answer.status != 200 || answer.read(Finished.self) != nil else {
+            lost = ending
+            return .failure(.init(reply: Self.failed(nil)))
+        }
         if answer.status == 200, let device = answer.read(Finished.self)?.device, let tokens = answer.read(Account.Tokens.self) {
-            let whose = try? await server.get("/api/session", headers: Self.bearer(tokens.access_token))
-            let user = whose?.status == 200 ? whose?.read(Whose.self)?.user?.id : nil
-            do { return .success(try account.adopt(id: device.id, name: device.name, user: user, tokens)) } catch { return .failure(.init(reply: Self.failed(nil))) }
+            let isWanted = !ending.isPages || begun?.secret == ending.of.secret
+            // Of the device that is signed in, these are the only tokens that are still good.
+            guard account.turn == ending.turn, isWanted || device.id == account.device else {
+                account.refuse(tokens)
+                return .failure(.init(reply: Self.failed("signin_expired")))
+            }
+            do { try account.adopt(id: device.id, name: device.name, tokens) } catch {
+                lost = ending
+                return .failure(.init(reply: Self.failed(nil)))
+            }
+            if ending.isPages, isWanted {
+                begun?.isAdopted = true
+                scheme.attempt = nil
+                scheme.signInSession = nil
+            }
+            return .success(())
         }
         if answer.status == 409, answer.error == "signin_unfinished",
            let told = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any], let needs = told["needs"] as? String {
@@ -227,21 +296,32 @@ import WebKit
         return await task.value
     }
 
-    /// The page is in a sign-in that is not finished: what is in its cookies is not this account's.
-    private var isBetween: Bool { scheme.attempt?.session != nil }
+    /// The page is in a sign-in that is not finished: what is in its cookies is not this account's. Also when the server has
+    /// forgotten the sign-in, until the page has another session.
+    private var isBetween: Bool { scheme.signInSession != nil && scheme.signInSession == scheme.cookies.session?.value }
+    /// And the sign-in can still go on.
+    private var isEntering: Bool { isBetween && scheme.attempt?.session == scheme.signInSession }
 
     private func renewOnce() async -> Answer {
-        guard !isBetween, leaving == nil else { return .ended }
-        do {
-            let cookie = try await account.session()
-            guard !isBetween, leaving == nil else { return .ended }
-            await scheme.cookies.replaceSession(cookie)
-            planRenewal()
-            return .ok
-        } catch {
-            guard case .ended = error as? Account.Trouble else { return .offline }
-            return .ended
+        for _ in 0..<2 {
+            guard await settled() else { return .offline }
+            guard !isEntering, leaving == nil else { return .ended }
+            let turn = account.turn
+            var trouble = Account.Trouble.offline
+            do {
+                let cookie = try await account.session()
+                guard !isEntering, leaving == nil else { return .ended }
+                if account.turn == turn {
+                    await show(cookie)
+                    return account.turn == turn ? .ok : .ended
+                }
+            } catch { trouble = error }
+            // The person signed in again meanwhile, and what was refused is the credential before it.
+            if taking != nil || lost != nil || account.turn != turn { continue }
+            if case .ended = trouble { return .ended }
+            return .offline
         }
+        return .offline
     }
 
     /// Pictures and streams of events do not ask for a renewal, so the session never gets as old as it may.
@@ -274,47 +354,52 @@ import WebKit
         sheet.close()
         let task = Task {
             defer { leaving = nil }
-            if isBetween, begun?.isAdopted != true { await leaveSignIn() } else { try await leave() }
+            if isBetween { await leaveSignIn() } else { try await leave() }
         }
         leaving = task
         try await task.value
     }
 
     private func leaveSignIn() async {
-        await endPagesSession()
+        let end = endOfPagesSession()
+        // First, so that an end of it that is under way is not taken.
         drop()
         await scheme.cookies.removeSession()
+        await Self.atMost(.seconds(2)) { await end() }
+        Task { _ = await settled() }
     }
 
     private func leave() async throws {
         // First what makes it final: from here on a start of the app goes on with it.
         try clearing.begin()
-        let hadDevice = account.isSignedIn
+        let end = account.isSignedIn ? account.revokeWaiting : endOfPagesSession()
         do { try account.signOut() } catch {
             clearing.giveUp()
             throw error
         }
         wait?.cancel()
-        // Without a connection the server is told later.
-        await Self.atMost(.seconds(5)) { [account] in
-            if hadDevice { await account.revokeWaiting() } else { await self.endPagesSession() }
-        }
         drop()
+        scheme.person += 1
+        // Asked for before anything is cleared, but this device does not wait for the server.
+        let told = Task { await end() }
         await scheme.cookies.removeAll()
         clearing.signedOut()
         await clearing.clearStored(keepsTab: false)
         clearing.clearFiles()
         clearing.end()
         unsent = 0
+        await Self.atMost(.seconds(2)) { await told.value }
         tell(nil)
+        // A sign-in whose end the server did not get to say is one too many now.
+        Task { _ = await settled() }
     }
 
     /// A session that is not of the device: the server ends it when it is asked with it.
-    private func endPagesSession() async {
-        guard let session = scheme.cookies.session else { return }
+    private func endOfPagesSession() -> @MainActor () async -> Void {
+        guard let session = scheme.cookies.session else { return {} }
         var headers = ["Cookie": "\(session.name)=\(session.value)", "Origin": server.origin]
         if let secret = scheme.attempt?.secret { headers[AppScheme.signInHeader] = secret }
-        await Self.atMost(.seconds(5)) { [server] in _ = try? await server.post("/api/logout", headers: headers) }
+        return { [server, headers] in _ = try? await server.post("/api/logout", headers: headers) }
     }
 
     /// The work goes on when the time is over, and nobody waits for it.
@@ -355,12 +440,13 @@ import WebKit
     var openLimit = Duration.seconds(5), sheetLimit = Duration.seconds(600)
 
     private func goOnce(_ way: Way) async -> Reply {
-        let ofDevice = way.isAgain || way.link != nil
+        let ofDevice = way.isAgain || way.link != nil, turn = account.turn
         var first: Result<Begun, Failure>?
         await Self.atMost(openLimit) {
             let result: Result<Begun, Failure>
             if ofDevice {
                 do {
+                    guard await self.settled() else { throw Account.Trouble.offline }
                     let token = try await self.account.token()
                     let more = ["tenant": way.tenant, "link": way.link].compactMapValues { $0 }
                     result = await self.start(more, token: token)
@@ -399,22 +485,25 @@ import WebKit
         }
         if way.link != nil || way.tenant != nil { return ["result": "signedIn"] }
         guard let cookie = answer.cookies.first(where: Account.isSession) else { return Self.failed(nil) }
-        return way.isAgain ? await proved(attempt, cookie) : await entered(attempt, cookie)
+        return way.isAgain ? await proved(attempt, cookie, turn) : await entered(attempt, cookie)
     }
 
     private func entered(_ attempt: Begun, _ cookie: HTTPCookie) async -> Reply {
         guard begun?.secret == attempt.secret else { return Self.failed("expired") }
         scheme.attempt = .init(secret: attempt.secret, session: cookie.value)
+        scheme.signInSession = cookie.value
         await scheme.cookies.replaceSession(cookie)
         return ["result": "signedIn"]
     }
 
     /// The same person on the same device. The page keeps its session until there is the new one.
-    private func proved(_ attempt: Begun, _ cookie: HTTPCookie) async -> Reply {
-        if case .failure(let no) = await take(attempt, cookie) { return Self.failed(no.reply["code"] ?? (no.reply["needs"] != nil ? "signin_unfinished" : nil)) }
-        guard let session = try? await account.session(), leaving == nil else { return Self.failed(nil) }
-        await scheme.cookies.replaceSession(session)
-        planRenewal()
+    private func proved(_ attempt: Begun, _ cookie: HTTPCookie, _ turn: Int) async -> Reply {
+        if case .failure(let no) = await take(.init(of: attempt, session: cookie, isPages: false, turn: turn)) {
+            return Self.failed(no.reply["code"] ?? (no.reply["needs"] != nil ? "signin_unfinished" : nil))
+        }
+        let turn = account.turn
+        guard let session = try? await account.session(), leaving == nil, account.turn == turn else { return Task.isCancelled ? Self.canceled : Self.failed(nil) }
+        await show(session)
         return ["result": "signedIn"]
     }
 }

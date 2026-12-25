@@ -52,6 +52,8 @@ struct Credentials {
         /// The token of the sign-in this one took the place of, until it is among those to be revoked. In one item with the
         /// new one, so that an app that is ended between the two loses neither.
         var former: String?
+        /// Whose stored data may still lie here, when somebody else signed in since: to be cleared.
+        var leftover: String?
     }
 
     let secrets: any Secrets
@@ -74,7 +76,13 @@ struct Credentials {
         try settle()
     }
 
+    /// Also what an app that was deleted has left, or one that was ended in the middle.
     func toRevoke() throws -> [String] {
+        try settle()
+        return try waiting()
+    }
+
+    private func waiting() throws -> [String] {
         try secrets.read(revokeItem).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
 
@@ -86,7 +94,7 @@ struct Credentials {
     }
 
     func revoked(_ token: String) throws {
-        let left = try toRevoke().filter { $0 != token }
+        let left = try waiting().filter { $0 != token }
         if left.isEmpty { try secrets.delete(revokeItem) } else { try secrets.write(revokeItem, JSONEncoder().encode(left)) }
     }
 
@@ -94,8 +102,9 @@ struct Credentials {
         try secrets.read(deviceItem).flatMap { try? JSONDecoder().decode(Device.self, from: $0) }
     }
 
-    private func revokeLater(_ token: String) throws {
-        let all = try toRevoke()
+    /// Of a sign-in that is not wanted here.
+    func revokeLater(_ token: String) throws {
+        let all = try waiting()
         if !all.contains(token) { try secrets.write(revokeItem, JSONEncoder().encode(all + [token])) }
     }
 
@@ -111,7 +120,7 @@ struct Credentials {
             if isNew {
                 if let refresh = device.refresh { try revokeLater(refresh) }
                 try secrets.delete(deviceItem)
-            } else if let refresh = device.refresh, try toRevoke().contains(refresh) {
+            } else if let refresh = device.refresh, try waiting().contains(refresh) {
                 device.refresh = nil
                 try secrets.write(deviceItem, JSONEncoder().encode(device))
             }

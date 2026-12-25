@@ -412,6 +412,162 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
     }
 
+    // MARK: Two things at once, and answers that do not come
+
+    private func until(_ isSo: () -> Bool) async throws {
+        for _ in 0..<300 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(isSo())
+    }
+
+    /// Lets the server answer the end of a sign-in only after `work`.
+    private func whileFinishing(_ server: SignInServer, _ ask: @escaping @MainActor () async -> SignIn.Reply, _ work: () async throws -> Void) async throws -> SignIn.Reply {
+        let gate = DispatchSemaphore(value: 0), before = server.heads("/api/app/signin/finish").count
+        server.http.set("/api/app/signin/finish", .late(gate, #"{"device":{"id":"d1","name":"iPhone"},"access_token":"late","expires_in":600,"refresh_token":"late"}"#))
+        let reply = Task { await ask() }
+        try await until { server.heads("/api/app/signin/finish").count > before }
+        try await work()
+        gate.signal()
+        return await reply.value
+    }
+
+    @Test func aSignOutIsNotUndoneByASignInThatEndsLater() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.sheet.answer = { Self.back($0) }
+        let reply = try await whileFinishing(server, { await app.signIn.go(.init(provider: "acme", isAgain: true)) }) { try await app.signIn.signOut() }
+        #expect(reply["result"] != "signedIn")
+        try await until { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
+        #expect(try app.kept.device()?.refresh == nil)
+        #expect(await app.signIn.renew() == .ended)
+    }
+
+    @Test func aSignInThatWasLeftDoesNotTakeThePlace() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        server.person("u0", "d0")
+        try await app.enterAndFinish()
+        let refresh = try app.kept.device()?.refresh
+        try await app.enter()
+        let reply = try await whileFinishing(server, { await app.signIn.finish() }) { try await app.signIn.signOut() }
+        #expect(result(reply) == "failed signin_expired")
+        #expect(try app.kept.device()?.refresh == refresh)
+        try await until { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    @Test func aRenewalWaitsForTheSignInThatIsEnding() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.sheet.answer = { Self.back($0) }
+        var renewed: Task<SignIn.Answer, Never>?
+        let sessions = server.heads("/api/app/session").count
+        let reply = try await whileFinishing(server, { await app.signIn.go(.init(provider: "acme", isAgain: true)) }) {
+            renewed = Task { await app.signIn.renew() }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(result(reply) == "signedIn")
+        #expect(await renewed?.value == .ok)
+        #expect(server.heads("/api/app/session").dropFirst(sessions).allSatisfy { $0.contains("Bearer late") })
+    }
+
+    /// The server may have ended the credential before it, so that is not tried until the answer is there.
+    @Test func anAnswerThatWasLostIsAskedForAgain() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.sheet.answer = { Self.back($0) }
+        server.http.set("/api/app/signin/finish", .dropped)
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "failed")
+        let refresh = try app.kept.device()?.refresh, sessions = server.heads("/api/app/session").count
+        #expect(await app.signIn.renew() == .offline)
+        #expect(server.heads("/api/app/session").count == sessions && server.heads("/oauth/token").isEmpty)
+        server.http.set("/api/app/signin/finish", .made { _ in (200, "", #"{"device":{"id":"d1","name":"iPhone"},"access_token":"late","expires_in":600,"refresh_token":"late"}"#) })
+        #expect(await app.signIn.renew() == .ok)
+        #expect(try app.kept.device()?.refresh == "late" && refresh != "late")
+    }
+
+    @Test func theCredentialIsStoredBeforeItIsUsed() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enter()
+        for path in ["/api/session", "/api/app/session"] { server.http.set(path, .never) }
+        let reply = Task { await app.signIn.finish() }
+        try await until { !server.heads("/api/app/session").isEmpty }
+        #expect(try app.kept.device()?.refresh != nil)
+        #expect(result(await reply.value) == "failed")
+    }
+
+    /// The device is signed in: a renewal gives the page what the end of the sign-in could not.
+    @Test func aRenewalAfterAnEndWithoutASession() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enter()
+        server.set("/api/app/session", 503)
+        #expect(result(await app.signIn.finish()) == "failed")
+        #expect(await app.signIn.renew() == .offline)
+        server.reset("/api/app/session")
+        #expect(await app.signIn.renew() == .ok)
+        #expect(result(await app.signIn.finish()) == "done")
+    }
+
+    @Test func whatSomebodyElseLeftIsClearedAtTheNextStart() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        server.person("u2", "d2")
+        try await app.enter()
+        server.set("/api/app/session", 500)
+        #expect(result(await app.signIn.finish()) == "failed")
+        server.reset("/api/app/session")
+        let next = try await App(server, after: app)
+        #expect(try await next.run(Self.left)?.contains("pb.space") == false)
+        #expect(try await next.run(Self.left)?.contains("pb.capture.u1") == true)
+        #expect(await next.signIn.renew() == .ok)
+        // Only before the first page.
+        _ = try await next.run("localStorage.setItem('pb.space', 'mine')")
+        next.web.reload()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try await next.run("return localStorage.getItem('pb.space')") == "mine")
+    }
+
+    /// The server restarted while the person was between.
+    @Test func leavingAForgottenSignInKeepsWhoWasThere() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try await app.enter()
+        app.scheme.attempt = nil
+        try await app.signIn.signOut()
+        #expect(server.heads("/oauth/revoke").isEmpty)
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    @Test func aServerThatSaysNothingHoldsNothingUp() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        server.http.set("/oauth/revoke", .never)
+        let leaving = Task { try await app.signIn.signOut() }, began = ContinuousClock.now
+        try await until { app.scheme.cookies.session == nil && app.clearing.isSignedOut }
+        #expect(ContinuousClock.now - began < .seconds(1))
+        try await leaving.value
+        #expect(try app.kept.toRevoke().count == 1)
+    }
+
+    @Test func theMarkOfTheNextSignOutStays() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.clearing.written = .milliseconds(50)
+        try app.clearing.begin()
+        app.clearing.end()
+        try app.clearing.begin()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(app.clearing.isUnderWay)
+    }
+
+    @Test func theFirstStartAfterAnInstallRevokesWhatIsThere() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try FileManager.default.removeItem(at: app.folder.appending(path: "marker"))
+        let next = try await App(server, after: app)
+        next.signIn.wake()
+        try await until { server.heads("/oauth/revoke").count == 1 }
+        #expect(await next.signIn.renew() == .ended)
+    }
+
     // MARK: The bridge
 
     @Test func whatThePageMayAsk() async throws {

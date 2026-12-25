@@ -72,6 +72,20 @@ app works fully without updates, and they can be turned off for iOS.
   address kept.
 - **Passkeys** use the system's own sheet. They and the callback need the
   `webcredentials` association ([request 7](core-requests.md)).
+- **The page is told what became of it, not how.** The tokens, the secret of a sign-in,
+  a provider's code and its verifier stay in the app, and every request of the page to
+  `/api/app` and `/oauth` is refused.
+- **What stays on the device:** the refresh token and the device's id in the keychain,
+  after the first unlock and for this device only. The access token is in memory.
+- **Only the server ends a sign-in.** No connection, a time limit and an error of the
+  server sign nobody out. When the server ends it, the page asks for a new sign-in and
+  nothing is deleted.
+- **Signing out** revokes the token, then clears the cookies, what the page stored,
+  caches, and files that were fetched or wait to be kept. Text that no server has stays.
+  Without a connection the device is cleared at once, and the token waits, for nothing
+  else, until it can be revoked. A sign-out that is cut off goes on at the next start.
+- **An app that was deleted and installed again** starts signed out and revokes the token
+  it finds.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
   version Apple's native sheet.
 

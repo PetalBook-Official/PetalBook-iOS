@@ -222,8 +222,28 @@ final class FakeSecrets: Secrets {
     @Test func anotherDeviceEndsTheOneBefore() async throws {
         let server = try await TestServer(), account = try account(server)
         try account.adopt(id: "d2", name: "iPhone", .init(access_token: "b1", refresh_token: "n1", expires_in: 600))
-        #expect(try kept.device() == .init(id: "d2", name: "iPhone", refresh: "n1"))
+        #expect(try kept.device() == .init(id: "d2", name: "iPhone", refresh: "n1", leftover: "d1"))
         #expect(try kept.toRevoke() == ["r1"])
+    }
+
+    @Test func whoseDataIsStillHere() async throws {
+        let server = try await TestServer(), account = try account(server)
+        let tokens = Account.Tokens(access_token: "b1", refresh_token: "n1", expires_in: 600)
+        account.identify("u1")
+        try account.adopt(id: "d2", name: "", tokens)
+        #expect(account.leftover == "u1" && account.user == nil)
+        // The same person, as another device.
+        account.identify("u1")
+        #expect(account.leftover == nil)
+        try account.adopt(id: "d3", name: "", tokens)
+        account.identify("u2")
+        // Not cleared yet when the next one comes.
+        try account.adopt(id: "d4", name: "", tokens)
+        #expect(account.leftover == "u1")
+        account.cleared("u2")
+        #expect(account.leftover == "u1")
+        account.cleared("u1")
+        #expect(account.leftover == nil)
     }
 
     @Test func theSameDeviceAgainEndsNothing() async throws {
@@ -253,8 +273,8 @@ final class FakeSecrets: Secrets {
         #expect(throws: (any Error).self) { try kept.device() }
         #expect(!FileManager.default.fileExists(atPath: marker.path()))
         secrets.isLocked = false
-        #expect(try kept.device() == nil)
         #expect(try kept.toRevoke() == ["r1"])
+        #expect(try kept.device() == nil)
         #expect(FileManager.default.fileExists(atPath: marker.path()))
     }
 

@@ -24,7 +24,7 @@ import Foundation
     private var refreshing: Task<Result<String, Trouble>, Never>?
     private var revoking: Task<Void, Never>?
     /// Another sign-in, or none: what was asked for the one before is not taken any more.
-    private var turn = 0
+    private(set) var turn = 0
     /// The server does not know this one. It is kept, and tried again at the next start.
     private var unknown: String?
 
@@ -36,6 +36,8 @@ import Foundation
     /// The id the server has for this device, also after its sign-in ended.
     var device: String? { try? kept.device()?.id }
     var user: String? { try? kept.device()?.user }
+    /// Whose stored data is still to be cleared, as somebody else signed in.
+    var leftover: String? { try? kept.device()?.leftover }
     var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
 
     // MARK: The access token
@@ -111,17 +113,36 @@ import Foundation
 
     // MARK: Another sign-in, or none
 
-    /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again. Whether
-    /// that was somebody else's.
-    @discardableResult func adopt(id: String, name: String, user: String? = nil, _ tokens: Tokens) throws -> Bool {
-        let before = try kept.device()
-        let former = before?.id == id ? nil : before?.refresh
-        try kept.save(.init(id: id, name: name, user: user, refresh: tokens.refresh_token, former: former))
+    /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again: the server
+    /// gives one id to one person only. Stored before anything is asked with it.
+    func adopt(id: String, name: String, _ tokens: Tokens) throws {
+        let before = try kept.device(), isSame = before?.id == id
+        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, refresh: tokens.refresh_token,
+                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id })))
         changeTurn()
         take(tokens)
         Task { await revokeWaiting() }
-        guard let before else { return false }
-        return before.user != nil && user != nil ? before.user != user : before.id != id
+    }
+
+    /// Whose sign-in this is. The same person can come back as another device.
+    func identify(_ user: String) {
+        guard var device = try? kept.device() else { return }
+        device.user = user
+        if device.leftover == user { device.leftover = nil }
+        try? kept.save(device)
+    }
+
+    /// Nothing of `whose` is stored here any more.
+    func cleared(_ whose: String) {
+        guard var device = try? kept.device(), device.leftover == whose else { return }
+        device.leftover = nil
+        try? kept.save(device)
+    }
+
+    /// The end of a sign-in that came too late: the server is told to forget it.
+    func refuse(_ tokens: Tokens) {
+        try? kept.revokeLater(tokens.refresh_token)
+        Task { await revokeWaiting() }
     }
 
     /// Nobody is signed in here from now on, with a connection or without. `revokeWaiting` tells the server.

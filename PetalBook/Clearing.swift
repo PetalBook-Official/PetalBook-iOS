@@ -21,6 +21,7 @@ import WebKit
     var isSignedOut: Bool { (try? Data(contentsOf: mark)) == Data([1]) }
 
     func begin() throws {
+        ending?.cancel()
         try FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: mark, options: [.atomic, .noFileProtection])
     }
@@ -31,20 +32,25 @@ import WebKit
 
     /// WebKit writes what a page stores some time after it: the mark stays until then.
     var written = Duration.seconds(5)
-    func end() {
-        let written = written
-        Task { [weak self] in
+    /// Not for the mark of the next sign-out.
+    private var ending: Task<Void, Never>?
+    func end() { ending = whenWritten { [weak self] in self?.giveUp() } }
+
+    @discardableResult func whenWritten(_ work: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { [written] in
             try? await Task.sleep(for: written)
-            self?.giveUp()
+            if !Task.isCancelled { work() }
         }
     }
 
     /// Core's web keeps typed text that was not sent under these names. A draft the server has confirmed says so. The same
     /// is in the Android app, `signout.js`.
-    static func script(keepsTab: Bool) -> String {
+    /// `once`: runs with every page that is loaded, and clears only before the first.
+    static func script(keepsTab: Bool, once: String? = nil) -> String {
         """
         (() => {
           if (window !== window.top) return
+          \(once.map { "if (sessionStorage.getItem('app.cleared') === '\($0)') return" } ?? "")
           const isUnsent = (key, value) => {
             if (/^pb\\.(source|capture|template-draft)\\./.test(key)) return true
             if (!/^pb\\.draft\\d*\\./.test(key)) return false
@@ -53,14 +59,14 @@ import WebKit
           const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
           for (const key of keys) if (!isUnsent(key, localStorage.getItem(key))) localStorage.removeItem(key)
           \(keepsTab ? "" : "sessionStorage.clear()")
+          \(once.map { "sessionStorage.setItem('app.cleared', '\($0)')" } ?? "")
         })()
         """
     }
 
-    /// Before the first page of a start that goes on with a sign-out.
+    /// Before the first page of a start that has something to clear.
     func prepare(_ content: WKUserContentController) {
-        guard isUnderWay else { return }
-        content.addUserScript(WKUserScript(source: Self.script(keepsTab: false), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        content.addUserScript(WKUserScript(source: Self.script(keepsTab: false, once: UUID().uuidString), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     }
 
     /// Of the page's store all but the cookies, which are the caller's. `keepsTab`: the page goes on for somebody else.

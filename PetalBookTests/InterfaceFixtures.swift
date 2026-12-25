@@ -10,6 +10,8 @@ final class TestServer: @unchecked Sendable {
     enum Answer {
         case data(Data), redirect(String), cut(Data, of: Int), never, dropped
         case made(@Sendable (_ request: String) -> (Int, String, String))
+        /// With this body, once the test says so. Everything else is answered meanwhile.
+        case late(DispatchSemaphore, String)
     }
 
     private let listener: NWListener
@@ -68,6 +70,12 @@ final class TestServer: @unchecked Sendable {
             case .made(let make):
                 let (status, more, body) = make(head)
                 reply("\(status) Made", more, length: body.utf8.count, Data(body.utf8))
+            case .late(let gate, let body):
+                DispatchQueue.global().async {
+                    gate.wait()
+                    gate.signal()
+                    reply("200 OK", length: body.utf8.count, Data(body.utf8))
+                }
             case nil: reply("404 Not Found", length: 0)
             }
         }
