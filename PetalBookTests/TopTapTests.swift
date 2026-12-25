@@ -15,7 +15,7 @@ import WebKit
         page.addSubview(document)
     }
 
-    private var found: UIScrollView? { TopTap.box(at: CGPoint(x: 200, y: 320), in: web, page: page) }
+    private var found: UIScrollView? { TopTap.box(in: web, page: page) }
 
     @Test func theDocumentsBox() { #expect(found === document) }
 
@@ -23,6 +23,14 @@ import WebKit
         let table = UIScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         table.contentSize = CGSize(width: 2000, height: 600)
         document.addSubview(table)
+        #expect(found === document)
+    }
+
+    @Test func besideTheDividerOfTwoPanes() {
+        document.frame.size.width = 192
+        page.addSubview(UIView(frame: CGRect(x: 192, y: 100, width: 16, height: 700)))
+        #expect(found === document)
+        document.frame.origin.x = 208
         #expect(found === document)
     }
 
@@ -39,7 +47,9 @@ import WebKit
 
     @Test func oneTakesTheTapAtATime() {
         let web = WKWebView(), tap = TopTap()
+        tap.contentOffset.y = 0
         tap.takes(true, for: web)
+        #expect(tap.contentOffset.y > 0, "the system would not ask it")
         #expect(tap.scrollsToTop && !web.scrollView.scrollsToTop)
         tap.takes(false, for: web)
         #expect(!tap.scrollsToTop && web.scrollView.scrollsToTop)

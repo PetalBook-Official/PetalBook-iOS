@@ -11,9 +11,7 @@ import WebKit
         super.init(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
         autoresizingMask = .flexibleWidth
         contentInsetAdjustmentBehavior = .never
-        // The system asks only a view that is not at its top.
         contentSize.height = 20
-        contentOffset.y = 5
         accessibilityElementsHidden = true
         scrollsToTop = false
         delegate = self
@@ -24,15 +22,25 @@ import WebKit
     /// Where more than one view would take the tap, the system may leave it to none.
     func takes(_ on: Bool, for web: WKWebView) {
         self.web = web
+        // The system asks only a view that is not at its top.
+        contentOffset.y = 5
         scrollsToTop = on
         web.scrollView.scrollsToTop = !on
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-        if let web, let box = Self.box(at: CGPoint(x: web.bounds.midX, y: web.bounds.height * 0.4), in: web, page: web.scrollView) {
+        if let web, let box = Self.box(in: web, page: web.scrollView) {
             box.setContentOffset(CGPoint(x: box.contentOffset.x, y: -box.adjustedContentInset.top), animated: true)
         }
         return false
+    }
+
+    /// The one in the middle. Between a document's source and its page there is only their divider: then the one beside it.
+    static func box(in web: UIView, page: UIScrollView) -> UIScrollView? {
+        for part in [0.5, 0.25, 0.75] {
+            if let box = box(at: CGPoint(x: web.bounds.width * part, y: web.bounds.height * 0.4), in: web, page: page) { return box }
+        }
+        return nil
     }
 
     /// The box that is seen at a place: none where something that does not scroll lies over it. A wide table in a document
