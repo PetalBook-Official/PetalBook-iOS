@@ -8,10 +8,11 @@ final class EditorWebView: WKWebView {
 
 /// Makes the one page of the window: the interface on the device, with its data from the server.
 @MainActor enum Shell {
-    static func make() -> ShellController {
-        let server = Origin.current.url
+    static func make(server: URL = Origin.current.url) -> ShellController {
+        let kept = ServerData(server: server)
         var start = AppScheme.start
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = kept.web
         configuration.allowsInlineMediaPlayback = true
         let bridge = ShellBridge()
         #if DEBUG
@@ -25,9 +26,9 @@ final class EditorWebView: WKWebView {
         }
         #endif
         let source = UpdateSource.current
-        let interfaces = Interfaces.current(source)
+        let interfaces = Interfaces.current(source, folder: kept.interfaces)
         NavEntry.use(interfaces.files)
-        let scheme = AppScheme(server: server, files: interfaces.files)
+        let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)

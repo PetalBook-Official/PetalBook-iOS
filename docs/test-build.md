@@ -50,9 +50,11 @@ Apple's pages were read on 2026-12-24.
 ## What the owner does
 
 1. In the developer account: the identifier `app.petalbook.ios`, and the app in App Store
-   Connect. Whether the test build gets an identifier of its own has to be decided before.
-   With the same one, a later app from the App Store takes the place of the test build and
-   finds the drafts on the device that were written with the test server.
+   Connect. It is decided that the test build has this identifier too and gets none of its
+   own (2026-12-25), so there is one app, and a later app from the App Store takes the place of the test build. Each server has a store of its own
+   on the device: the app then begins signed out, and finds nothing of the test server. The
+   sign-in and the drafts of the test server stay on the device, and are there again when a
+   test build is installed over the app. Deleting the app deletes them.
 2. On the Mac that signs: sign in to Xcode, and put the team into `Config/Local.xcconfig`.
 3. Run `scripts/test-build.sh` with the address of the test server, open the archive in
    Xcode's Organizer, and upload it for internal testing.
@@ -72,3 +74,7 @@ gives `app` (`0.1.0`), `channel` (`development`, `test` or `release`) and, new, 
 Signing and the upload; the app on a device; a video with sound from the camera;
 saving a picture of a page to Photos; whether
 Apple takes the archive.
+
+Whether WebKit's tracking prevention removes the sign-in after some weeks: the cookies are
+in the web's store, and the server's own address is never opened as a page. Nothing points
+to it so far. Watch for testers who are signed out without having done so.

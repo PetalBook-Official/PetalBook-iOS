@@ -12,8 +12,10 @@ final class TestServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "test server")
     private var answers: [String: Answer] = [:]
     private var requests: [(path: String, head: String)] = []
+    private let cookie: String
 
-    init() async throws {
+    init(cookie: String = "given=1; Path=/") async throws {
+        self.cookie = cookie
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -42,7 +44,7 @@ final class TestServer: @unchecked Sendable {
             let path = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             requests.append((path, head))
             func reply(_ status: String, _ more: String = "", length: Int, _ body: Data = Data()) {
-                let top = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nSet-Cookie: given=1; Path=/\r\n\(more)Connection: close\r\n\r\n"
+                let top = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nSet-Cookie: \(cookie)\r\n\(more)Connection: close\r\n\r\n"
                 connection.send(content: Data(top.utf8) + body, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
             }
             switch answers[path] {

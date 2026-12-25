@@ -17,6 +17,9 @@ import WebKit
     }
 
     private let server: URL
+    private let cookies: ServerCookies
+    /// Asked for before the cookies were there.
+    private var early: [any WKURLSchemeTask] = []
     /// Of the interface that is shown; another folder only when a new interface does not start.
     var files: URL
     private var byTransfer: [Int: Forwarded] = [:]
@@ -29,14 +32,16 @@ import WebKit
     /// Keeps this object for as long as the app runs, as its one page needs it.
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.default
-        configuration.httpCookieStorage = .shared
+        configuration.httpCookieStorage = cookies.storage
         configuration.urlCache = nil
         return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
     }()
 
-    init(server: URL, files: URL) {
+    /// `store` keeps the cookies: the page's own, or they are gone with this object.
+    init(server: URL, files: URL, store: WKWebsiteDataStore = .nonPersistent()) {
         self.server = server
         self.files = files
+        cookies = ServerCookies(store)
     }
 
     enum Route: Equatable { case server, file(String), none }
@@ -68,6 +73,7 @@ import WebKit
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         // A task that was stopped must not be told anything more: WebKit raises an exception.
+        early.removeAll { $0 === task }
         guard let id = byTask.removeValue(forKey: ObjectIdentifier(task)) else { return }
         unanswered.remove(id)
         byTransfer.removeValue(forKey: id)?.transfer.cancel()
@@ -134,7 +140,9 @@ import WebKit
     /// An answer of the server as a file. WebKit's own download knows no scheme but http(s) and blob.
     func download(_ url: URL) async throws -> URL {
         guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
+        await cookies.ready()
         let (temporary, response) = try await session.download(for: request)
+        cookies.keep()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let file = try FileOffers.place(for: http.suggestedFilename)
         do { try FileManager.default.moveItem(at: temporary, to: file) } catch {
@@ -145,6 +153,18 @@ import WebKit
     }
 
     private func forward(_ task: any WKURLSchemeTask) {
+        guard cookies.isReady else {
+            early.append(task)
+            if early.count == 1 {
+                Task {
+                    await cookies.ready()
+                    let all = early
+                    early = []
+                    all.forEach(forward)
+                }
+            }
+            return
+        }
         guard let request = Self.request(for: task.request, server: server) else { return task.didFailWithError(URLError(.badURL)) }
         let transfer = session.dataTask(with: request)
         byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer)
@@ -186,6 +206,8 @@ extension AppScheme: URLSessionDataDelegate {
                                 completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let id = dataTask.taskIdentifier
         MainActor.assumeIsolated {
+            // Also of an answer the page no longer waits for.
+            cookies.keep()
             guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse, let url = forwarded.task.request.url,
                   let told = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: Self.headers(for: http))
             else { return }
