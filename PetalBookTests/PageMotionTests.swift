@@ -1,0 +1,76 @@
+import Foundation
+import Testing
+import UIKit
+@testable import PetalBook
+
+@MainActor struct PageMotionTests {
+    private func read(_ json: String) throws -> PageMotion.Told? {
+        PageMotion.read(try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]))
+    }
+
+    @Test func whatTheWebSays() throws {
+        #expect(try read(#"{"key":"a","index":1,"scroll":0,"scope":"s","how":"open","began":1000,"ms":400,"curve":[0.3,0.35,0.1,1]}"#)
+            == .moves(PageMotion(began: 1000, duration: 400, curve: [0.3, 0.35, 0.1, 1])))
+        #expect(try read(#"{"how":"back","began":1000}"#) == .moves(PageMotion(began: 1000, duration: 320, curve: [0.32, 0.72, 0, 1])))
+        #expect(try read(#"{"how":"none"}"#) == .still)
+        #expect(try read(#"{"key":"a","index":1,"scroll":200,"scope":"s"}"#) == .nothing)
+    }
+
+    @Test(arguments: [#"{"how":"up","began":1}"#, #"{"how":1}"#, #"{"how":"open"}"#, #"{"how":"open","began":"1"}"#,
+                      #"{"how":"open","began":1,"ms":0}"#, #"{"how":"open","began":1,"ms":"400"}"#, #"{"how":"open","began":1,"ms":1e9}"#,
+                      #"{"how":"open","began":1,"curve":[0.3,0.35,0.1]}"#, #"{"how":"open","began":1,"curve":[2,0,0.1,1]}"#,
+                      #"{"how":"open","began":1,"curve":["0",0,0,1]}"#, #"{"how":"open","began":1,"curve":null}"#])
+    func whatIsNoMotion(_ json: String) throws {
+        #expect(try read(json) == nil)
+        #expect(throws: ShellBridge.Refusal.denied) {
+            try ShellBridge().answer("nav.page", try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]))
+        }
+    }
+
+    @Test func thePageThatStandsIsNotFollowed() {
+        #expect(PageMotion(began: 1000).animator(now: Date(timeIntervalSince1970: 1.32), {}) == nil)
+        #expect(PageMotion(began: 1000).animator(now: Date(timeIntervalSince1970: 1.3), {}) != nil)
+    }
+
+    /// `cubic-bezier` at a time, both from 0 to 1.
+    private func bezier(_ c: [Double], _ time: Double) -> Double {
+        func at(_ a: Double, _ b: Double, _ s: Double) -> Double { 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s }
+        var low = 0.0, high = 1.0
+        for _ in 0..<40 { let s = (low + high) / 2; if at(c[0], c[2], s) < time { low = s } else { high = s } }
+        return at(c[1], c[3], low)
+    }
+
+    /// Slowed down, as a test may be held up for some frames.
+    @Test(arguments: [0.0, 0.25]) func itIsWhereThePageIs(_ late: Double) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene), box = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        window.isHidden = false
+        window.addSubview(box)
+        try await Task.sleep(for: .milliseconds(200))
+        let curve = [0.3, 0.35, 0.1, 1], ms = 2000.0, start = Date.now.timeIntervalSince1970 * 1000 - late * ms
+        let animator = try #require(PageMotion(began: start, duration: ms, curve: curve).animator { box.transform.ty = 1000 })
+        animator.startAnimation()
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(150))
+            let time = min(1, (Date.now.timeIntervalSince1970 * 1000 - start) / ms), place = Double(box.layer.presentation()?.transform.m42 ?? 0) / 1000
+            #expect(abs(place - bezier(curve, time)) < 0.06, "at \(time)")
+        }
+        animator.stopAnimation(true)
+        window.isHidden = true
+    }
+
+    @Test func onlyTheBarsNextWordGoesWithThePage() async throws {
+        let shell = Shell.make()
+        let bar: [String: Any] = ["active": "home", "visible": true, "unread": 0, "canCreate": true]
+        _ = try shell.bridge.answer("nav.page", ["how": "open", "began": Date.now.timeIntervalSince1970 * 1000, "ms": 400.0, "curve": [0.3, 0.35, 0.1, 1]])
+        #expect(shell.pageMotion?.duration == 400)
+        // Its scroll has come to rest: that takes nothing back.
+        _ = try shell.bridge.answer("nav.page", ["key": "a", "scroll": 20])
+        #expect(shell.pageMotion != nil)
+        _ = try shell.bridge.answer("nav.bar", bar)
+        #expect(shell.pageMotion == nil)
+        shell.pageMotion = PageMotion(began: 0)
+        _ = try shell.bridge.answer("nav.page", ["how": "none"])
+        #expect(shell.pageMotion == nil)
+    }
+}

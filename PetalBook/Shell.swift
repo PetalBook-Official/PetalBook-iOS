@@ -277,6 +277,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     var pageIsStill = false
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
+    /// How the page that comes moves, until the bar has followed it.
+    var pageMotion: PageMotion?
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
     private var colorLink: CADisplayLink?
@@ -597,7 +599,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // A new count is no answer to a press.
         if moved || settling == nil { selectActive() }
         showInStrip()
-        update(animated: !first)
+        update(animated: !first, along: pageMotion)
+        pageMotion = nil
     }
 
     /// A new document: it says anew what the bar is to show.
@@ -607,6 +610,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         barWasShown = false
         layersOpen = false
         pageIsStill = false
+        pageMotion = nil
         share(false)
     }
 
@@ -724,7 +728,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         return CGRect(x: CGFloat(fromLeft) * width, y: tabBar.frame.minY, width: width, height: tabBar.bounds.height - view.safeAreaInsets.bottom)
     }
 
-    private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil) {
+    private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil, along page: PageMotion? = nil) {
         tellInsets()
         let nav: UIView = strip == nil ? tabBar : systemBar?.layer ?? tabBar
         // Opened or closed: the other one goes at once.
@@ -757,9 +761,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
         if nav.isHidden { place(false) }
         nav.isHidden = false
         slide?.stopAnimation(true)
-        let animator = curve ?? UIViewPropertyAnimator(duration: 0.25, curve: .easeOut)
+        let animator = page?.animator { place(shows) } ?? {
+            let animator = curve ?? UIViewPropertyAnimator(duration: 0.25, curve: .easeOut)
+            animator.addAnimations { place(shows) }
+            return animator
+        }()
         slide = animator
-        animator.addAnimations { place(shows) }
         animator.addCompletion { _ in if !self.barIsShown { nav.isHidden = true } }
         animator.startAnimation()
     }
