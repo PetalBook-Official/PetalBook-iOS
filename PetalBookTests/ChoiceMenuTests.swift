@@ -71,7 +71,8 @@ import WebKit
         let asked = ask()
         while button.frame == .zero { await Task.yield() }
         let new = try #require(shell.place(ofEntry: 2))
-        #expect(abs(button.frame.midX - new.midX) < 1 && button.frame.maxY <= new.minY)
+        // Over the bar at the bottom, beside one at the side.
+        #expect(!button.frame.intersects(new) && (abs(button.frame.midX - new.midX) < 1 || abs(button.frame.midY - new.midY) < 1))
         #expect(button.layer.presentation()?.frame == button.frame)
         try await opened()
         press(0)
