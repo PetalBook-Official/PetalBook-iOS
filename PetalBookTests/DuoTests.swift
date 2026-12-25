@@ -85,6 +85,48 @@ import WebKit
         #expect(insets(open, flat, top: 82, bottom: 34, reserved: [CGRect(x: 867, y: 0, width: 84, height: 124)]) == ShellInsets(top: 82, bottom: 34))
     }
 
+    /// Measured on an iPad Pro, iPadOS 27.2.1: a small window, one that touches the status, and full screen.
+    @Test func theButtonsOfAWindowAreInItsTopRow() {
+        func controls(_ under: CGFloat, _ beside: UIEdgeInsets) -> ShellInsets.Controls? {
+            ShellRules.controls(under: UIEdgeInsets(top: under, left: 0, bottom: 10, right: 0), beside: beside)
+        }
+        #expect(controls(53, UIEdgeInsets(top: 10, left: 66, bottom: 10, right: 9)) == .init(top: 10, height: 43, left: 66, right: 0))
+        #expect(controls(75, UIEdgeInsets(top: 32, left: 66, bottom: 10, right: 9.5)) == .init(top: 32, height: 43, left: 66, right: 0))
+        #expect(controls(32, UIEdgeInsets(top: 32, left: 9, bottom: 20, right: 9)) == nil)
+        // The side is old for a moment.
+        #expect(controls(32, UIEdgeInsets(top: 32, left: 66, bottom: 20, right: 9)) == nil)
+        // From right to left. (Not seen on a device.)
+        #expect(controls(53, UIEdgeInsets(top: 10, left: 9, bottom: 10, right: 66)) == .init(top: 10, height: 43, left: 0, right: 66))
+    }
+
+    /// `top` stays what is under the buttons, and a page that is laid out below them hears nothing of them.
+    @Test func theButtonsComeBesideTheTop() {
+        let small = CGSize(width: 375, height: 486), safe = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        let controls = ShellInsets.Controls(top: 10, height: 43, left: 66, right: 0)
+        func all(_ shared: Bool) -> ShellInsets {
+            ShellRules.insets(shared: shared, size: small, safe: safe, top: 53, bottom: 10, reserved: [], controls: controls)
+        }
+        #expect(all(true) == ShellInsets(top: 53, bottom: 10, controls: controls))
+        #expect(all(false) == ShellInsets(bottom: 10))
+        #expect((all(true).payload["controls"] as? [String: CGFloat]) == ["top": 10, "height": 43, "left": 66, "right": 0])
+        #expect(all(false).payload["controls"] == nil)
+    }
+
+    @Test func onlyAnIPadsWindowHasButtons() async throws {
+        let page = try await FakePage()
+        defer { page.close() }
+        let shell = page.shell
+        try await page.share(true)
+        shell.systemCorners = { _ in (UIEdgeInsets(top: 53, left: 0, bottom: 10, right: 0), UIEdgeInsets(top: 10, left: 66, bottom: 10, right: 9)) }
+        #expect(shell.insets.top == 53)
+        shell.traitOverrides.userInterfaceIdiom = .pad
+        shell.updateTraitsIfNeeded()
+        #expect(shell.insets.controls == .init(top: 10, height: 43, left: 66, right: 0))
+        shell.traitOverrides.userInterfaceIdiom = .phone
+        shell.updateTraitsIfNeeded()
+        #expect(shell.insets.controls == nil)
+    }
+
     @Test func theEventCarriesTheWholeSet() {
         let plain = ShellInsets(bottom: 34).payload
         #expect(Set(plain.keys) == ["top", "right", "bottom", "left"])

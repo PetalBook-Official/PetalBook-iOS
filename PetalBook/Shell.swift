@@ -45,11 +45,14 @@ enum ScreenSide { case left, right }
 struct ShellInsets: Equatable {
     /// Where the system's status lies in one row that the page's top bar can share: it takes `right` of that row.
     struct Row: Equatable { var top, height, right: CGFloat }
+    /// Where the system's buttons of an iPad's window stand: a part of the window's top, and how much of its ends is theirs.
+    struct Controls: Equatable { var top, height, left, right: CGFloat }
     var top: CGFloat = 0
     var right: CGFloat = 0
     var bottom: CGFloat = 0
     var left: CGFloat = 0
     var row: Row?
+    var controls: Controls?
     var corner: CGFloat = 0
     /// Where our bar has its place: at the side it covers nothing of the page, so the web need not hide it.
     var barAtSide = false
@@ -57,6 +60,9 @@ struct ShellInsets: Equatable {
     var payload: [String: Any] {
         var all: [String: Any] = ["top": top, "right": right, "bottom": bottom, "left": left]
         if let row { all["row"] = ["top": row.top, "height": row.height, "right": row.right] }
+        if let controls {
+            all["controls"] = ["top": controls.top, "height": controls.height, "left": controls.left, "right": controls.right]
+        }
         if corner > 0 { all["corner"] = corner }
         if barAtSide { all["bar"] = "side" }
         return all
@@ -123,10 +129,24 @@ enum ShellRules {
         return frame
     }
 
+    /// The buttons of an iPad's window, from the safe area that goes under them and the one that goes beside them. Where both
+    /// begin at the same height there are none, whatever the one beside keeps clear at the sides: in full screen that is the
+    /// round corner, and for a frame after a change still the buttons.
+    static func controls(under: UIEdgeInsets, beside: UIEdgeInsets) -> ShellInsets.Controls? {
+        let top = beside.top.rounded(), height = under.top.rounded() - top
+        guard height > 0 else { return nil }
+        // The other side keeps only its round corner clear.
+        let atLeft = beside.left >= beside.right
+        return .init(top: top, height: height, left: atLeft ? beside.left.rounded() : 0, right: atLeft ? 0 : beside.right.rounded())
+    }
+
     /// `top` and `bottom` are what the app itself would keep clear; `reserved` is what the system says it covers.
-    static func insets(shared: Bool, size: CGSize, safe: UIEdgeInsets, top: CGFloat, bottom: CGFloat, reserved: [CGRect]) -> ShellInsets {
+    static func insets(shared: Bool, size: CGSize, safe: UIEdgeInsets, top: CGFloat, bottom: CGFloat, reserved: [CGRect],
+                       controls: ShellInsets.Controls? = nil) -> ShellInsets {
+        // A page that has not asked for the whole window begins below the status, and below the buttons.
         guard shared else { return ShellInsets(bottom: bottom.rounded()) }
         var all = ShellInsets(top: top.rounded(), right: safe.right.rounded(), bottom: bottom.rounded(), left: safe.left.rounded())
+        all.controls = controls
         // A status that lies flat takes the right end of a strip along the top, as on an open Duo.
         let status = reserved.filter {
             $0.minY <= 0 && $0.maxY <= top + 0.5 && $0.width > $0.height && $0.minX > size.width / 2 && $0.maxX >= size.width - 0.5
@@ -182,6 +202,24 @@ struct KeyboardMove {
         case .linear: [0, 0, 1, 1]
         default: [0.3, 0.54, 0.09, 0.99]
         }
+    }
+}
+
+/// Has the size of a layout guide, and says when that changes.
+private final class GuideWatch: UIView {
+    var changed: () -> Void = {}
+
+    func watch(_ guide: UILayoutGuide) {
+        isUserInteractionEnabled = false
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: guide.leadingAnchor), trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            topAnchor.constraint(equalTo: guide.topAnchor), bottomAnchor.constraint(equalTo: guide.bottomAnchor)])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        changed()
     }
 }
 
@@ -266,6 +304,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         companion.isUserInteractionEnabled = false
         view.addSubview(companion)
         view.addSubview(tabBar)
+        watchCorners()
         swipe.addTarget(self, action: #selector(swipeMoves))
         view.addGestureRecognizer(swipe)
         showPage()
@@ -424,9 +463,31 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     /// Not every web page leaves room for the status bar, and none for the buttons of an iPad's window.
-    private var topInset: CGFloat {
-        if #available(iOS 26, *) { return view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top }
-        return view.safeAreaInsets.top
+    private var topInset: CGFloat { systemCorners(view)?.under.top ?? view.safeAreaInsets.top }
+
+    /// The safe area that goes under what stands in the window's corners, and the one that goes beside it. None before iOS 26.
+    /// A test stands in for the system here.
+    var systemCorners: (UIView) -> (under: UIEdgeInsets, beside: UIEdgeInsets)? = { view in
+        guard #available(iOS 26, *) else { return nil }
+        return (view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)), view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal)))
+    }
+
+    /// The window's buttons can come and go, or their room change, some milliseconds after the window has its new size, and
+    /// nothing else asks for a layout then.
+    private func watchCorners() {
+        guard #available(iOS 26, *), traitCollection.userInterfaceIdiom == .pad else { return }
+        for axis in [UIView.LayoutRegion.AdaptivityAxis.vertical, .horizontal] {
+            let watch = GuideWatch()
+            view.insertSubview(watch, at: 0)
+            watch.watch(view.layoutGuide(for: .safeArea(cornerAdaptation: axis)))
+            watch.changed = { [weak self] in self?.view.setNeedsLayout() }
+        }
+    }
+
+    /// Only an iPad's window has them. On a phone the two differ for other reasons.
+    private var windowControls: ShellInsets.Controls? {
+        guard traitCollection.userInterfaceIdiom == .pad, let corners = systemCorners(view) else { return nil }
+        return ShellRules.controls(under: corners.under, beside: corners.beside)
     }
 
     /// The side the system puts its vertical bar on, as on a closed iPhone Duo.
@@ -554,7 +615,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let bottom = ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom,
                                             keyboard: keyboard, room: (bar.room ?? barWasShown) && strip == nil)
         var all = ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
-                                    reserved: reserved)
+                                    reserved: reserved, controls: windowControls)
         all.barAtSide = strip != nil
         return all
     }
