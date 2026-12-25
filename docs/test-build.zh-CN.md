@@ -45,7 +45,7 @@ scripts/test-build.sh https://test.example.com:8443
 ## 负责人要做的
 
 1. 在开发者账户里建立标识符 `app.petalbook.ios`，并在 App Store Connect 里建立 App。
-   测试版用同一个标识符，所以只有一个 App，以后从 App Store 安装的正式版会取代测试版。
+   已决定测试版也用这个标识符，不另设（2026-12-25），所以只有一个 App，以后从 App Store 安装的正式版会取代测试版。
    每个服务器在设备上有各自的存储：换成正式版后要重新登录，也看不到测试服务器的内容；
    测试服务器的登录和草稿仍留在设备上，再装回测试版就能看到。删除 App 会一起删掉它们。
 2. 在负责签名的 Mac 上登录 Xcode，并把团队写进 `Config/Local.xcconfig`。

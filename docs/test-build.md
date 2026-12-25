@@ -50,8 +50,8 @@ Apple's pages were read on 2026-12-24.
 ## What the owner does
 
 1. In the developer account: the identifier `app.petalbook.ios`, and the app in App Store
-   Connect. The test build has the same identifier, so there is one app, and a later app
-   from the App Store takes the place of the test build. Each server has a store of its own
+   Connect. It is decided that the test build has this identifier too and gets none of its
+   own (2026-12-25), so there is one app, and a later app from the App Store takes the place of the test build. Each server has a store of its own
    on the device: the app then begins signed out, and finds nothing of the test server. The
    sign-in and the drafts of the test server stay on the device, and are there again when a
    test build is installed over the app. Deleting the app deletes them.
