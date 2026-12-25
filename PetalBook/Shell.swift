@@ -489,6 +489,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// The window's buttons can come and go, or their room change, some milliseconds after the window has its new size, and
     /// nothing else asks for a layout then.
     private func watchCorners() {
+        // As in `windowControls`: no other window has buttons to wait for.
         guard #available(iOS 26, *), traitCollection.userInterfaceIdiom == .pad else { return }
         for axis in [UIView.LayoutRegion.AdaptivityAxis.vertical, .horizontal] {
             let watch = GuideWatch()
@@ -498,7 +499,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
     }
 
-    /// Only an iPad's window has them. On a phone the two differ for other reasons.
+    /// Only an iPad's window has them, and the system does not say so itself. The numbers alone would mislead: on a phone on
+    /// its side the two safe areas differ too, for the round corners.
     private var windowControls: ShellInsets.Controls? {
         guard traitCollection.userInterfaceIdiom == .pad, let corners = systemCorners(view) else { return nil }
         return ShellRules.controls(under: corners.under, beside: corners.beside)
