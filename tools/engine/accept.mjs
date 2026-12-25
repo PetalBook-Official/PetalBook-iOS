@@ -128,7 +128,8 @@ const cases = {
     const long = (n) => `version ${n}\n${'grows. '.repeat(300_000)}\nend ${n}`
     const seen = { saved: 0, lost: 0, silent: 0 }
     for (let n = 1; n <= 24; n++) {
-      const wait = n * 4
+      // The last ones are ended after the answer.
+      const wait = n <= 18 ? n * 4 : n * 80
       await page(`window.now = (await device('GET', '/spaces/' + S + '/pages/${id}')).body; window.text = 'version ${n}\\n' + 'grows. '.repeat(300000) + '\\nend ${n}\\n'`)
       let said
       page(`return (await device('PUT', '/spaces/' + S + '/pages/${id}', { baseRev: now.rev, meta: now.meta, body: text })).status`, 4000).then((s) => (said = s), () => {})
@@ -142,6 +143,7 @@ const cases = {
       if (answered === 200) assert.equal(which, n, 'said to be saved, and is not')
       seen[answered ? 'saved' : which === n ? 'silent' : 'lost']++
     }
+    assert.ok(seen.saved > 0, 'none was answered in time')
     console.log(`     answered and there: ${seen.saved}, no answer but there: ${seen.silent}, no answer and the version before: ${seen.lost}`)
     await isSent()
   },
@@ -212,23 +214,24 @@ const cases = {
     }
   },
   async d() {
+    const run = ` ${Date.now() % 100_000}`
     // `send` is refused while something is left, and so is a page that did not ask. With the network it sends, and goes.
     await network(false)
-    await write('Not sent', 'only here\n')
+    await write('Not sent' + run, 'only here\n')
     assert.equal(await page(`return shell('account.signOut', { keep: false, changes: 'send' })`), 'unsent')
     assert.equal(await page(`return shell('account.signOut', { keep: false })`), 'unsent')
     assert.ok((await copy()).unsent > 0)
     await network(true)
     await until('sent at the sign-out', async () => (await page(`return shell('account.signOut', { keep: false, changes: 'send' })`)) === 'ok')
-    assert.equal(titled(await pages(), 'Not sent').length, 1)
+    assert.equal(titled(await pages(), 'Not sent' + run).length, 1)
     await signIn()
     await keep()
     await network(false)
-    await write('Thrown away', 'only here\n')
+    await write('Thrown away' + run, 'only here\n')
     assert.equal(await page(`return shell('account.signOut', { keep: false, changes: 'discard' })`), 'ok')
     await network(true)
     await signIn()
-    assert.equal(titled(await pages(), 'Thrown away').length, 0)
+    assert.equal(titled(await pages(), 'Thrown away' + run).length, 0)
     assert.equal(await copy(), undefined)
     await keep()
   },
