@@ -21,6 +21,9 @@ import WebKit
 
     var web: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
     var interfaces: URL { URL.applicationSupportDirectory.appending(path: "Interfaces/\(id.uuidString)") }
+    var credentials: Credentials {
+        Credentials(secrets: Keychain(), name: id.uuidString, marker: URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString)"))
+    }
 }
 
 /// The cookies of the app's own requests. They are kept in the web's store of the server; a session can only use a storage
