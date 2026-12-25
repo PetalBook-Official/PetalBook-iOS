@@ -37,6 +37,9 @@ and `go mod tidy` in `engine/`, then the tests below.
   ended.
 - **Whatever is let go is closed:** an engine, and the body of an answer. A late answer or change finds nobody.
 - **A panic in Go ends the app.** Only what answers a read is caught, by Core.
+- **Go changes the folder the app is in** as it starts, from `/` to the app's own. Nothing in the app may depend on it.
+- **The engine brings its own encryption:** Go's TLS and what it needs are in the app, also while nothing uses the engine.
+  What a build tells Apple about encryption has to be decided again, by the owner, before one with it is uploaded.
 - **Requests go through Go's network code**, not the system's: they do not follow a proxy set on the device.
 
 ## Tests

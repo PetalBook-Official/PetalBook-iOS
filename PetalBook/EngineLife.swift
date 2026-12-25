@@ -31,9 +31,13 @@ enum EngineFolder {
         center.addObserver(self, selector: #selector(left), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(came), name: UIApplication.willEnterForegroundNotification, object: nil)
         center.addObserver(self, selector: #selector(unlocked), name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        // The app may have been left while the engine was opened, or was started in the background.
+        if UIApplication.shared.applicationState == .background { left() }
     }
 
     @objc private func left() {
+        // One of an earlier time must not end the time of this one.
+        pausing?.cancel()
         endTime()
         // At once: a task may begin only when the app is in front again.
         engine.event(.inBackground)

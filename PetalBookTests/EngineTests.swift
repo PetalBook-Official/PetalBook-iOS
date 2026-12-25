@@ -136,17 +136,20 @@ import UIKit
     @Test func aCallIsCancelled() async throws {
         let place = try Place()
         let engine = try await place.open(token: { _ in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(30))
             return .none
         })
         let asking = Task { try await engine.spaces() }
         try await Task.sleep(for: .milliseconds(50))
+        // Not only when the token comes.
+        let start = ContinuousClock.now
         asking.cancel()
         await #expect(throws: CancellationError.self) { try await asking.value }
         // Before it begins, too.
         let late = Task { @MainActor in try await engine.spaces() }
         late.cancel()
         await #expect(throws: CancellationError.self) { try await late.value }
+        #expect(ContinuousClock.now - start < .seconds(10))
         try await engine.close()
         try await nothingHeld()
     }

@@ -47,11 +47,29 @@ type Bind struct {
 }
 
 // engine is an open one. paused is there while it is paused, and closed by the
-// end of that.
+// end of that. closing says that a Close or a SignOut has begun.
 type engine struct {
 	*phone.Engine
-	mu     sync.Mutex
-	paused chan struct{}
+	mu      sync.Mutex
+	paused  chan struct{}
+	closing bool
+}
+
+func (e *engine) close(on bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.closing = on
+}
+
+// cutOff is err, or ErrClosed for what ended because the app closes the engine:
+// Core says of it that the server cannot be reached, or that it is paused.
+func (e *engine) cutOff(ctx context.Context, err error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closing && ctx.Err() == nil && (errors.As(err, new(*copies.Unavailable)) || errors.Is(err, copies.ErrPaused) || errors.Is(err, context.Canceled)) {
+		return phone.ErrClosed
+	}
+	return err
 }
 
 func New(app App) *Bind {
@@ -129,7 +147,11 @@ func (b *Bind) with(call, n int64, work func(ctx context.Context, e *engine) ([]
 		if e == nil {
 			return nil, phone.ErrClosed
 		}
-		return work(ctx, e)
+		answer, err := work(ctx, e)
+		if err != nil {
+			err = e.cutOff(ctx, err)
+		}
+		return answer, err
 	})
 }
 
@@ -268,6 +290,7 @@ func (b *Bind) Token(request int64, answer []byte) {
 func (b *Bind) Close(call, n int64) {
 	b.with(call, n, func(_ context.Context, e *engine) ([]byte, error) {
 		defer b.forget(n)
+		e.close(true)
 		return nil, e.Close(context.Background())
 	})
 }
@@ -283,9 +306,12 @@ func (b *Bind) forget(engine int64) {
 // Cancel.
 func (b *Bind) SignOut(call, n int64) {
 	b.with(call, n, func(_ context.Context, e *engine) ([]byte, error) {
+		e.close(true)
 		err := e.SignOut(context.Background())
 		if err == nil {
 			b.forget(n)
+		} else {
+			e.close(false) // it may be open still; when it is not, Core says so
 		}
 		return nil, err
 	})
@@ -339,8 +365,7 @@ func (b *Bind) Event(n int64, event int) {
 	switch {
 	case e == nil:
 	case phone.Event(event) == phone.InFront:
-		b.Resume(n)
-		e.Event(phone.InFront)
+		e.goOn(func() { e.Event(phone.InFront) }) // which resumes it
 	case phone.Event(event) == phone.InBackground:
 		e.pause()
 	default:
@@ -373,6 +398,8 @@ func (b *Bind) Quiet(call, n int64) {
 		defer e.mu.Unlock()
 		if e.paused == nil {
 			e.Resume() // that Pause may have come after a Resume
+		}
+		if e.paused != resumed { // nil, or a later pause
 			return nil, errResumed
 		}
 		return nil, err
@@ -391,17 +418,21 @@ func (e *engine) pause() {
 }
 
 func (b *Bind) Resume(n int64) {
-	e := b.engine(n)
-	if e == nil {
-		return
+	if e := b.engine(n); e != nil {
+		e.goOn(e.Resume)
 	}
+}
+
+// goOn ends a pause. All of it is in one hold of mu, as is a pause: the last of
+// them counts.
+func (e *engine) goOn(resume func()) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.paused != nil {
 		close(e.paused)
 		e.paused = nil
 	}
-	e.Resume()
+	resume()
 }
 
 // Request is a phone.Request, as JSON.

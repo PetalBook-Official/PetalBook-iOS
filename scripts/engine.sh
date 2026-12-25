@@ -12,25 +12,29 @@ arm64) arch=arm64 sum=fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef
 esac
 
 root="${XDG_CACHE_HOME:-$HOME/Library/Caches}/petalbook-build/go$go"
-work=$(mktemp -d)
+mkdir -p "$(dirname "$root")"
+# Beside it, so that a whole Go comes into its place in one step.
+work=$(mktemp -d "$(dirname "$root")/work.XXXXXX")
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 if [ ! -x "$root/bin/go" ]; then
   curl -fsSL -o "$work/go.tar.gz" "https://go.dev/dl/go$go.darwin-$arch.tar.gz"
   echo "$sum  $work/go.tar.gz" | shasum -a 256 -c - >/dev/null || { echo "scripts/engine.sh: what go.dev gave is not go$go" >&2; exit 1; }
   tar -xzf "$work/go.tar.gz" -C "$work"
-  mkdir -p "$(dirname "$root")"
+  rm -rf "$root"
   mv "$work/go" "$root"
 fi
 
 # Nothing of this Mac's own settings, nor a go.work beside the repository.
 export GOROOT="$root" GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS=-mod=readonly CGO_ENABLED=1 GOOS=ios GOARCH=arm64 ZERO_AR_DATE=1
-unset CGO_CFLAGS CGO_LDFLAGS CGO_CPPFLAGS GOEXPERIMENT GOARM64 SDKROOT
+unset CGO_LDFLAGS CGO_CPPFLAGS GOEXPERIMENT GOARM64 GOFIPS140 SDKROOT
+# No debug information of C and no build id: both hold the place of Xcode.
+export CGO_CFLAGS="-O2 -g0"
 for sdk in iphoneos iphonesimulator; do
   target=arm64-apple-ios18.0
   [ $sdk = iphoneos ] || target=$target-simulator
   mkdir -p "$work/$sdk/Headers"
-  (cd "$here/engine" && CC="$(xcrun --sdk $sdk -f clang) -isysroot $(xcrun --sdk $sdk --show-sdk-path) -target $target" \
-    "$root/bin/go" build -trimpath -buildvcs=false -ldflags="-s -w" -buildmode=c-archive -o "$work/$sdk/libPetalBookEngine.a" ./lib)
+  (cd "$here/engine" && CC="'$(xcrun --sdk $sdk -f clang)' -isysroot '$(xcrun --sdk $sdk --show-sdk-path)' -target $target" \
+    "$root/bin/go" build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -buildmode=c-archive -o "$work/$sdk/libPetalBookEngine.a" ./lib)
   mv "$work/$sdk/libPetalBookEngine.h" "$work/$sdk/Headers/PetalBookEngine.h"
   # What Go itself needs of the system is linked by whoever imports the module.
   printf 'module PetalBookEngine {\n  header "PetalBookEngine.h"\n  link framework "CoreFoundation"\n  link framework "Security"\n  link "resolv"\n  export *\n}\n' > "$work/$sdk/Headers/module.modulemap"

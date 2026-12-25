@@ -269,8 +269,42 @@ func TestPausedAndResumed(t *testing.T) {
 		}
 	}
 	s.b.Resume(1)
+	// Paused anew before the first wait is answered: that one was cancelled, and
+	// the engine is not closed.
+	for range 200 {
+		_, asking := s.begin(func(c int64) { s.b.Spaces(c, 1) })
+		s.b.Event(1, int(phone.InBackground))
+		_, a := s.begin(func(c int64) { s.b.Quiet(c, 1) })
+		s.b.Resume(1)
+		s.b.Event(1, int(phone.InBackground))
+		if r := s.wait(a); r.fault != nil && r.fault.Code != "cancelled" {
+			t.Fatalf("%+v", r.fault)
+		}
+		if !paused(s.state(1)) {
+			t.Fatal("not paused")
+		}
+		s.wait(asking)
+		s.b.Resume(1)
+	}
 	s.do("", func(c int64) { s.b.Keep(c, 1, sp.ID) })
 	s.until(1, "kept", kept)
+	s.do("", func(c int64) { s.b.Close(c, 1) })
+}
+
+// From two threads, too, State is what the bind takes it for.
+func TestPausedFromTwoThreads(t *testing.T) {
+	s := newShell(t)
+	s.do("", func(c int64) { s.b.Open(c, 1, options(t.TempDir(), "http://127.0.0.1:1", "bo")) })
+	e := s.b.engine(1)
+	for range 5000 {
+		var both sync.WaitGroup
+		both.Go(func() { s.b.Event(1, int(phone.InFront)) })
+		both.Go(func() { s.b.Event(1, int(phone.InBackground)) })
+		both.Wait()
+		if (e.paused != nil) != (e.State().Reason == phone.ReasonPaused) {
+			t.Fatalf("%v, but %q", e.paused != nil, e.State().Reason)
+		}
+	}
 	s.do("", func(c int64) { s.b.Close(c, 1) })
 }
 
@@ -306,10 +340,15 @@ func TestCutShort(t *testing.T) {
 	if r := s.wait(to); r.fault == nil || r.fault.Code != "cancelled" {
 		t.Errorf("%+v", r)
 	}
-	close(hold)
-	// The engine closes with a body open.
+	// The engine closes with a body open, and under a call.
 	n = begin()
+	_, to = s.begin(func(c int64) { s.b.Spaces(c, 1) })
+	time.Sleep(50 * time.Millisecond)
 	s.do("", func(c int64) { s.b.Close(c, 1) })
+	if r := s.wait(to); r.fault == nil || r.fault.Code != "closed" {
+		t.Errorf("%+v", r.fault)
+	}
+	close(hold)
 	s.do("closed", func(c int64) { s.b.Read(c, n, 1<<20) })
 	s.b.CloseBody(n)
 }
