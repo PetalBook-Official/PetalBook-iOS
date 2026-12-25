@@ -119,11 +119,15 @@ import WebKit
     // MARK: Beginning
 
     /// `account.signIn`. `again`: the server no longer knows the one that is open.
-    func begin(again: Bool = false) async -> Answer {
+    /// `refused`: the page stops there, as a session without the app's sign-in could not be finished. A server that has no sign-in
+    /// for apps is no refusal: the page goes on by itself.
+    func begin(again: Bool = false) async -> Reply {
         if again { drop() }
         switch await open() {
-        case .success: return .ok
-        case .failure(let failure): return failure.code == nil ? .offline : .ended
+        case .success: return ["result": Answer.ok.rawValue]
+        case .failure(let failure):
+            guard let code = failure.code else { return ["result": Answer.offline.rawValue] }
+            return isPlain ? ["result": Answer.ended.rawValue] : ["result": "refused", "code": code]
         }
     }
 

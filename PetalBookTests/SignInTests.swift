@@ -94,7 +94,7 @@ private final class SignInServer: @unchecked Sendable {
 
         /// The page signs in with a password.
         func enter() async throws {
-            #expect(await signIn.begin() == .ok)
+            #expect(await signIn.begin()["result"] == "ok")
             _ = try await run("return String((await fetch('/api/login', { method: 'POST', body: '{}' })).status)")
         }
         func enterAndFinish() async throws {
@@ -110,8 +110,8 @@ private final class SignInServer: @unchecked Sendable {
     @Test func aSignInFromBeginToEnd() async throws {
         let server = try await SignInServer(), app = try await App(server)
         #expect(await app.signIn.renew() == .ended)
-        #expect(await app.signIn.begin() == .ok)
-        #expect(await app.signIn.begin() == .ok)
+        #expect(result(await app.signIn.begin()) == "ok")
+        #expect(result(await app.signIn.begin()) == "ok")
         #expect(server.heads("/api/app/signin").count == 1)
         #expect(result(await app.signIn.finish()) == "failed signin_expired")
         try await app.enterAndFinish()
@@ -129,21 +129,35 @@ private final class SignInServer: @unchecked Sendable {
         let server = try await SignInServer(), app = try await App(server)
         _ = await app.signIn.begin()
         let first = app.scheme.attempt
-        #expect(await app.signIn.begin(again: true) == .ok)
+        #expect(result(await app.signIn.begin(again: true)) == "ok")
         #expect(app.scheme.attempt != nil && app.scheme.attempt != first)
         // The server forgot it, as the page's requests found.
         app.scheme.attempt = nil
-        #expect(await app.signIn.begin() == .ok)
+        #expect(result(await app.signIn.begin()) == "ok")
         #expect(server.heads("/api/app/signin").count == 3)
     }
 
-    @Test(arguments: [(500, "{}", SignIn.Answer.offline), (429, #"{"error":"rate_limited"}"#, .offline), (403, "<html>", .offline),
-                      (403, #"{"error":"app_refused"}"#, .ended), (404, #"{"error":"not_found"}"#, .ended)])
-    func noBegin(_ status: Int, _ body: String, _ answer: SignIn.Answer) async throws {
+    @Test(arguments: [(500, "{}", "offline"), (429, #"{"error":"rate_limited"}"#, "offline"), (403, "<html>", "offline"),
+                      (403, #"{"error":"app_refused"}"#, "refused app_refused"), (404, #"{"error":"not_found"}"#, "ended")])
+    func noBegin(_ status: Int, _ body: String, _ answer: String) async throws {
         let server = try await SignInServer(), app = try await App(server)
         server.set("/api/app/signin", status, body)
-        #expect(await app.signIn.begin() == answer)
+        #expect(result(await app.signIn.begin()) == answer)
+        #expect(result(await app.signIn.begin(again: true)) == answer)
         #expect(app.scheme.attempt == nil)
+        // It is asked anew each time.
+        server.reset("/api/app/signin")
+        #expect(result(await app.signIn.begin()) == "ok")
+    }
+
+    /// A server that has no sign-in for apps: the page's own session is all there is.
+    @Test func aServerWithoutASignInForApps() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        server.set("/api/app/signin", 404, #"{"error":"not_found"}"#)
+        #expect(result(await app.signIn.begin()) == "ended")
+        _ = try await app.run("return String((await fetch('/api/login', { method: 'POST', body: '{}' })).status)")
+        #expect(result(await app.signIn.finish()) == "done")
+        #expect(app.scheme.cookies.session?.value.hasPrefix("signin") == true)
     }
 
     @Test func whatIsStillNeeded() async throws {

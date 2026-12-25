@@ -144,7 +144,7 @@ import WebKit
         case "account.signIn":
             let again = Self.bool(payload["again"])
             guard again != nil || payload["again"] == nil else { throw Refusal.denied }
-            return ["result": await signIn.begin(again: again ?? false).rawValue]
+            return await signIn.begin(again: again ?? false)
         case "account.renew":
             return ["result": await signIn.renew().rawValue]
         case "account.signOut":
