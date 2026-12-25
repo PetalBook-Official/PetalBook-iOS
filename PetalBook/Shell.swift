@@ -34,8 +34,8 @@ struct NavEntry: Decodable {
         return ((try? JSONDecoder().decode([NavEntry].self, from: data)) ?? []).sorted { $0.order < $1.order }
     }
 
-    var title: String {
-        label[Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? "zh-CN" : "en-US"] ?? id
+    @MainActor var title: String {
+        label[Words.localization().hasPrefix("zh") ? "zh-CN" : "en-US"] ?? id
     }
 }
 
@@ -681,6 +681,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
         view.window?.overrideUserInterfaceStyle = theme.style
     }
 
+    /// Only the names change: the entries stay as they are, with their marks and the one that is selected.
+    func nameEntries() {
+        let names = NavEntry.all.map { $0.title }
+        guard isViewLoaded, tabBar.items?.map({ $0.accessibilityLabel ?? "" }) != names else { return }
+        for (item, name) in zip(tabBar.items ?? [], names) {
+            item.title = name
+            item.accessibilityLabel = name
+            if item.accessibilityValue != nil { item.accessibilityValue = String(localized: "Not available here", bundle: Words.bundle) }
+        }
+        titled = nil
+        titleEntries()
+        showInStrip()
+    }
+
     // MARK: The bar
 
     var insets: ShellInsets {
@@ -735,7 +749,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         var look = item.titleTextAttributes(for: .normal) ?? [:]
         look[.foregroundColor] = dimmed ? UIColor.tertiaryLabel : nil
         item.setTitleTextAttributes(look, for: .normal)
-        item.accessibilityValue = dimmed ? String(localized: "Not available here") : nil
+        item.accessibilityValue = dimmed ? String(localized: "Not available here", bundle: Words.bundle) : nil
     }
 
     private func selectActive() {
@@ -943,6 +957,7 @@ struct ShellView: View {
                             .tint(Color(.brand))
                     }
                     .background(Color(.page))
+                    .environment(\.locale, Words.locale)
                 }
             }
     }

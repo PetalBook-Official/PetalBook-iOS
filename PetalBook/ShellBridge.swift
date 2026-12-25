@@ -6,7 +6,7 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "language.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
     nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
@@ -111,6 +111,9 @@ import WebKit
         case "theme.set":
             guard let theme = (payload["mode"] as? String).flatMap(Theme.init) else { throw Refusal.denied }
             shell?.set(theme)
+        case "language.set":
+            guard let tag = payload["tag"] as? String, Words.use(tag) else { throw Refusal.denied }
+            shell?.nameEntries()
         case "statusbar.share":
             guard let on = Self.bool(payload["on"]) else { throw Refusal.denied }
             shell?.share(on)

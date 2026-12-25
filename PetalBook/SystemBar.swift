@@ -58,6 +58,7 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
             }
         }
         for (tab, item) in zip(viewControllers ?? [], items) {
+            tab.tabBarItem.title = item.accessibilityLabel ?? item.title
             tab.tabBarItem.image = item.image
             tab.tabBarItem.selectedImage = item.selectedImage
             tab.tabBarItem.badgeValue = item.badgeValue

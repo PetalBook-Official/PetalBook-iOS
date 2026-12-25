@@ -575,6 +575,11 @@ import WebKit
         // It has no entry there, so nothing moves.
         system.show(items, selected: items[5])
         #expect(system.viewControllers == tabs && system.selectedIndex == 4)
+        // Another language: the same entries with other names.
+        items[0].accessibilityLabel = "Anfang"
+        system.show(items, selected: items[0])
+        #expect(system.viewControllers?.first?.tabBarItem.title == "Anfang")
+        #expect(system.viewControllers == tabs)
     }
 
     /// As the system does it: it asks first.

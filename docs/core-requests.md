@@ -308,8 +308,7 @@ Found with Core `76b5d95`, by reading the code.
 
 - **No fade after a swipe back.** The system has already made the change; a second one flickers.
 - **Settings on a phone with the arrow only**, not a cross as well.
-- **The language and the accent color in `nav.bar`.** The web's language can differ from the system's, and the bar then
-  does not match the page.
+- **The accent color in `nav.bar`.** The language is done, by `language.set`.
 - **Every overlay's `data-slot` ends in `-overlay`**: otherwise the bar does not know that it has to go.
 - **Call `theme.set`**: this branch of Core defines it and never uses it. With Dark chosen in the web on a light system,
   the bar stays light. The app handles it already.
