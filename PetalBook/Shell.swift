@@ -599,7 +599,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // A new count is no answer to a press.
         if moved || settling == nil { selectActive() }
         showInStrip()
-        update(animated: !first, along: pageMotion)
+        update(animated: !first || pageMotion != nil, along: pageMotion)
         pageMotion = nil
     }
 

@@ -59,6 +59,22 @@ import UIKit
         window.isHidden = true
     }
 
+    /// The first bar of a document of the web is there at once, but not one that comes back with a page.
+    @Test(arguments: [false, true]) func theFirstBar(_ moves: Bool) throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene), shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        window.rootViewController = shell
+        window.isHidden = false
+        window.layoutIfNeeded()
+        shell.documentStarts()
+        if moves { shell.pageMotion = PageMotion(began: Date.now.timeIntervalSince1970 * 1000) }
+        shell.set(NavBar(active: "home", visible: true, unread: 0, canCreate: true))
+        #expect(!shell.tabBar.isHidden)
+        #expect((shell.tabBar.layer.animationKeys() ?? []).isEmpty == !moves)
+        window.isHidden = true
+    }
+
     @Test func onlyTheBarsNextWordGoesWithThePage() async throws {
         let shell = Shell.make()
         let bar: [String: Any] = ["active": "home", "visible": true, "unread": 0, "canCreate": true]
