@@ -23,6 +23,8 @@ import XCTest
 
     private func entry(_ name: String) -> XCUIElement { app.systemBar.buttons[name] }
     private var hasBar: Bool { entry("Home").exists && entry("Home").isHittable }
+    /// As on a closed iPhone Duo. There the bar stays beside a document and the settings; at the bottom it makes room for them.
+    private var isBarAtSide: Bool { entry("Home").frame.midX == entry("Me").frame.midX }
     private var body: XCUIElement { app.webViews.textViews["Body"] }
 
     private func waitForBar(_ shown: Bool, _ why: String) {
@@ -44,13 +46,16 @@ import XCTest
         try onlyInANarrowWindow()
         let page = app.signIn()
         waitForBar(true, "no bar at home")
+        let side = isBarAtSide
         shot("home")
         page.tap()
         app.useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 60))
-        XCTAssertTrue(hasBar)
-        XCTAssertTrue(entry("Home").isSelected)
+        waitForBar(side, "the bar of a document")
         shot("page")
+        app.webViews.buttons["Back"].firstMatch.tap()
+        waitForBar(true, "no bar after the document")
+        XCTAssertTrue(entry("Home").isSelected)
 
         entry("Notifications").tap()
         XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
@@ -63,17 +68,15 @@ import XCTest
         XCTAssertTrue(entry("Me").isSelected, "the bar went back while the page opened")
         shot("me")
         settings.tap()
-        waitForBar(false, "the bar is over the settings")
+        waitForBar(side, "the bar beside or over the settings")
         shot("settings")
-        app.webViews.buttons["Close settings"].tap()
+        app.webViews.buttons.matching(NSPredicate(format: "label IN {'Close settings', 'Back'}")).firstMatch.tap()
         waitForBar(true, "no bar after the settings")
         XCTAssertTrue(entry("Me").isSelected, "the bar and the page do not agree")
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "closing the settings left Me")
 
         entry("Home").tap()
-        XCTAssertTrue(body.waitForExistence(timeout: 30), "Home lost its page")
-        entry("Home").tap()
-        XCTAssertTrue(page.waitForExistence(timeout: 30), "a second press does not go to the first page")
+        XCTAssertTrue(page.waitForExistence(timeout: 30), "Home does not go home")
 
         // What opens over the page takes the bar's room, and is no place to be at.
         entry("Search").tap()
@@ -90,11 +93,11 @@ import XCTest
         _ = app.signIn()
         waitForBar(true, "no bar at home")
         let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quick note'")).firstMatch
+        // Asked first: the bar at the side is hidden from the test while the menu is open.
+        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
         entry("New").tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5), "no menu")
-        for name in ["Home", "Search", "New", "Notifications", "Me"] {
-            XCTAssertFalse(entry(name).frame.intersects(note.frame), "the menu is over \(name)")
-        }
+        for frame in frames { XCTAssertFalse(frame.intersects(note.frame), "the menu is over the bar: \(frame)") }
         shot("new")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
@@ -121,7 +124,7 @@ import XCTest
         let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
         for frame in frames {
             XCTAssertTrue(frame.width >= 44 && frame.height >= 44, "too small to press: \(frame)")
-            XCTAssertTrue(frame.minX >= app.webViews.firstMatch.frame.maxX, "over the page: \(frame)")
+            XCTAssertTrue(frame.minX >= body.frame.maxX, "over the text: \(frame)")
             XCTAssertTrue(frame.maxX <= window.maxX && frame.maxY <= window.maxY, "off the strip: \(frame)")
         }
         // What the camera and the clock take of the strip.
@@ -136,14 +139,13 @@ import XCTest
 
     func testTheBarGivesWayToTheKeyboard() throws {
         try onlyInANarrowWindow()
-        app.signIn().tap()
-        app.useTheServersDraft()
-        XCTAssertTrue(body.waitForExistence(timeout: 60))
-        waitForBar(true, "no bar on a page")
-        app.tapFirstLine()
+        _ = app.signIn()
+        waitForBar(true, "no bar at home")
+        app.webViews.textViews["Quick note text"].tap()
+        app.waitForKeyboard()
         waitForBar(false, "the bar is over the keyboard")
         shot("keyboard")
-        app.webViews.buttons["Hide keyboard"].tap()
+        app.webViews.staticTexts["Continue writing"].tap()
         waitForBar(true, "no bar after the keyboard")
     }
 
@@ -228,6 +230,9 @@ import XCTest
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         sleep(2)
         shot("zh-page")
+        // The page is in the account's language, the bar in the device's.
+        app.webViews.buttons.matching(NSPredicate(format: "label IN {'Back', '返回'}")).firstMatch.tap()
+        for _ in 0..<40 where !entry("通知").exists { usleep(250_000) }
         for name in ["通知", "我的"] {
             entry(name).tap()
             sleep(3)

@@ -274,7 +274,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var keyboardFrame = CGRect.zero
     private var keyboard = false
     /// The page needs no help of the system to show what is written in: `data-page-still`.
-    var pageIsStill = false
+    var pageIsStill = false { didSet { topTap.takes(pageIsStill, for: page.webView) } }
+    private let topTap = TopTap()
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
     /// How the page that comes moves, until the bar has followed it.
@@ -548,6 +549,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     private func showPage() {
         view.insertSubview(page.webView, at: 0)
+        topTap.frame.size.width = view.bounds.width
+        view.insertSubview(topTap, at: 0)
+        topTap.takes(pageIsStill, for: page.webView)
         view.setNeedsLayout()
         pan = page.webView.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in
             MainActor.assumeIsolated { self?.holdStill(scroll) }

@@ -23,7 +23,7 @@ screenshots.
 | 30 lines typed at once | All there once, in order. Pass, UI test | Both | |
 | Rotation while writing | Keyboard and text stay, UI test. In landscape the bar is in the side safe area. Fault | Both | [Core 10](core-requests.md) |
 | Look of the turn | Broken up: the keyboard and the two bars go and come back, with no smooth change. Fault | Both | [Core 11](core-requests.md); shell, M1 |
-| Tap on the status bar | Scrolls to the top with the keyboard closed. With it open nothing happens: the web then scrolls inside the page | iPhone | Shell, M1 |
+| Tap on the status bar | A list goes to the top. A document did not: it scrolls in a box of its own, which WebKit keeps out of this. Now the app moves that box, with the keyboard open too | Fixed: UI test on the simulator | Shell, done |
 | Selecting a word, replacing it, undo | Pass, UI test | Both | |
 | Menus on a selection | iOS's menu covers the web's own formatting bubble. Fault | iPhone | [Core 9](core-requests.md) |
 | To the background and back; app ended and opened again | Text kept. Pass, UI test | Both | |

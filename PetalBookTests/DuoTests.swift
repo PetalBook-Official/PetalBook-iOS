@@ -461,7 +461,7 @@ import WebKit
         let shell = page.shell, web = shell.page.webView
         _ = try await page.js("window.same = 'same'; return ''")
         func check(_ when: Comment) {
-            #expect(shell.page.webView === web && web.superview === shell.view && shell.view.subviews.first === web, when)
+            #expect(shell.page.webView === web && web.superview === shell.view && shell.view.subviews.first { !($0 is TopTap) } === web, when)
         }
         shell.set(NavBar(visible: true))
         check("bar at the bottom")
