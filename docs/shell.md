@@ -138,8 +138,9 @@ without Git.
 - **No native top bar.** Above the web's own top bar and its editing bar it made three
   rows and showed the title twice.
 - **Each tab keeps its place** when another tab is opened.
-- **While writing,** the bottom bar gives way to the editor's bar above the
-  keyboard. The bar at the side gives way only to a keyboard that covers it.
+- **With the keyboard up,** the bottom bar holds still and the keyboard lies over it. It
+  goes only when a low keyboard would leave a piece of it. The bar at the side gives way
+  only to a keyboard that covers it.
 - **One navigation only:** inside the app the web hides its own bottom bar, its sidebar
   button and its bell.
 - **Loading, no connection and errors** are Core's views, never an empty web view.
