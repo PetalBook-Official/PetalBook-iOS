@@ -104,7 +104,7 @@ final class EngineNetwork: NSObject, Sendable {
             return PBEnd(number, "a request that cannot be read")
         }
         if Self.waits(url), now.withLock({ $0.isMetered }) {
-            answer(number, .init(Status: 503, Header: ["PetalBook-API": "1", "Retry-After": "30", "Content-Type": "application/json"]))
+            answer(number, .init(Status: 503, Header: ["PetalBook-API": "1", "Retry-After": "5", "Content-Type": "application/json"]))
             let body = Data(#"{"error":"waits_for_wifi","message":"it waits for a network that is not metered"}"#.utf8)
             _ = body.withUnsafeBytes { PBData(number, UnsafeMutableRawPointer(mutating: $0.baseAddress!), Int64($0.count)) }
             return PBEnd(number, nil)

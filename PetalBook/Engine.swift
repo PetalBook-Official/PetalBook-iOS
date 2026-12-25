@@ -238,6 +238,13 @@ final class Engine: Sendable {
 
     func event(_ event: Event) { PBEvent(number, event.rawValue) }
 
+    /// There is a network again, or one that costs nothing. The first is only heard by an engine that found none, and a
+    /// first copy that waits for Wi-Fi is not such a one: `unlocked` has it ask again too.
+    func networkIsBetter() {
+        event(.networkBack)
+        event(.unlocked)
+    }
+
     /// Nothing is asked of the server or written from now on, until `resume`. It returns when what was under way has ended:
     /// then the system may stop the app. What is here can be read meanwhile.
     func pause() async throws {

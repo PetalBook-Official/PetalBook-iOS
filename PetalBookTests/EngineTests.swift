@@ -272,7 +272,7 @@ import UIKit
         // Nothing else waits for it.
         #expect(try await engine.spaces().contains { $0.space == sample.space })
         network.set(isOnline: true, isMetered: false)
-        engine.event(.networkBack)
+        engine.networkIsBetter()
         for _ in 0..<800 where engine.state?.spaces.first?.state != "ok" { try await Task.sleep(for: .milliseconds(50)) }
         #expect(engine.state?.spaces.first?.state == "ok")
         network.set(isOnline: true, isMetered: true)
@@ -307,10 +307,11 @@ import UIKit
             sample = try await Sample.get()
             place = try Place()
             try await Sample.network(true)
-            let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: place.folder.appendingPathExtension("marker"))
+            let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: .temporaryDirectory.appending(path: "\(place.folder.lastPathComponent).marker"))
+            _ = try kept.device()
             try kept.save(.init(id: "d", name: "A test", user: sample.person, userName: sample.name, refresh: "r"))
             account = Account(server: AppServer(URL(string: sample.origin)!), kept: kept)
-            keeper = EngineKeeper(account: account, origin: sample.origin, folder: place.folder, out: place.folder.appendingPathExtension("out"))
+            keeper = EngineKeeper(account: account, origin: sample.origin, folder: place.folder, out: .temporaryDirectory.appending(path: "\(place.folder.lastPathComponent).out"))
             keeper.token = { _, fresh in await Sample.token(fresh) }
             keeper.saver = saver
             keeper.changed = { [weak self] in self?.said.append("\($0) \($1)") }
@@ -433,9 +434,12 @@ import UIKit
         app.keeper.follow()
         #expect(await app.state?.spaces.isEmpty == true)
         // Back again: what was not sent is still there.
-        try kept.save(.init(id: "d", name: "A", user: app.sample.person, refresh: "r"))
+        try kept.save(.init(id: "d", name: "A", user: app.sample.person, refresh: "another"))
         app.keeper.follow()
-        #expect(await app.state?.spaces.first?.unsent == 1)
+        try await app.until("still unsent") { $0.spaces.first?.unsent == 1 }
+        app.saver.seen = []
+        try await app.keeper.export(app.sample.space)
+        #expect(app.saver.seen.first?.values.first?.contains("Only here: Heath") == true)
         try await app.keeper.leave(.discard)
         try await Sample.network(true)
     }
@@ -446,6 +450,7 @@ import UIKit
         let kept = Credentials(secrets: secrets, name: "one", marker: marker)
         func account() -> Account { Account(server: AppServer(http.url, timeout: 3), kept: kept) }
         func ended(_ token: Engine.Token) -> Engine.End? { if case .ended(let end) = token { end } else { nil } }
+        _ = try kept.device()
         try kept.save(.init(id: "d", name: "A", user: "bo", refresh: "r"))
         // An answer that says nothing of the sign-in ends nothing.
         http.set("/oauth/token", .made { _ in (400, "", #"{"error":"invalid_grant"}"#) })

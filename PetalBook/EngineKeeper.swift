@@ -45,7 +45,7 @@ import UIKit
         self.folder = folder
         self.out = out
         try? FileManager.default.removeItem(at: out)
-        EngineNetwork.shared.whenBack { [weak self] in Task { @MainActor in self?.engine?.event(.networkBack) } }
+        EngineNetwork.shared.whenBack { [weak self] in Task { @MainActor in self?.engine?.networkIsBetter() } }
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.follow() }
         }
