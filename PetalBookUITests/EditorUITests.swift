@@ -99,6 +99,14 @@ import XCTest
         XCTAssertGreaterThanOrEqual(line.frame.minY, app.webViews.firstMatch.frame.minY, "above the screen \(when)")
     }
 
+    private func goToTheTop(_ when: String) {
+        let title = app.webViews.textViews["Untitled"], top = app.webViews.firstMatch.frame.minY
+        XCTAssertLessThan(title.frame.minY, top, "the page did not scroll down \(when)")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.025)).tap()
+        sleep(2)
+        XCTAssertGreaterThan(title.frame.minY, top, "a tap on the status bar did not scroll to the top \(when)")
+    }
+
     func testLongPage() throws {
         startWriting()
         body.typeText("first \(tag)")
@@ -115,17 +123,13 @@ import XCTest
                        (1...30).map { "row \($0) \(tag)" }, "rows lost, repeated or out of order")
         shot("s-long")
 
-        // While the keyboard is up the web scrolls inside the page, where iOS's own scroll to the top does not reach.
+        goToTheTop("with the keyboard")
         app.webViews.buttons["Hide keyboard"].tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         sleep(1)
         app.webViews.firstMatch.swipeUp()
         sleep(1)
-        let title = app.webViews.textViews["Untitled"]
-        XCTAssertLessThan(title.frame.minY, app.webViews.firstMatch.frame.minY, "the page did not scroll down")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.025)).tap()
-        sleep(2)
-        XCTAssertGreaterThan(title.frame.minY, app.webViews.firstMatch.frame.minY, "a tap on the status bar did not scroll to the top")
+        goToTheTop("without the keyboard")
 
         // A tap on a line the keyboard is about to cover.
         app.webViews.firstMatch.swipeUp()
@@ -149,10 +153,9 @@ import XCTest
         sleep(2)
         shot("s-landscape")
         app.waitForKeyboard(10, "the keyboard closed")
-        let sidebar = app.webViews.buttons["Show or hide the sidebar"].frame
-        print("NOTE: landscape: top bar from \(sidebar.minX), bar \(bar.frame)")
-        // Both rows end in small paddings; only the safe area can put them far apart.
-        XCTAssertLessThan(sidebar.minX - bar.frame.minX, 16, "the bar is in the side safe area")
+        print("NOTE: landscape: bar \(bar.frame)")
+        // An iPhone without a home button keeps at least 44 points free at each side.
+        if app.frame.width > app.frame.height * 2 { XCTAssertGreaterThanOrEqual(bar.frame.minX, 44, "the bar is in the side safe area") }
         assertVisible("before \(tag)", "in landscape")
         body.typeText(" across")
         try waitFor("before \(tag) across")

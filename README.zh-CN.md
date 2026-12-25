@@ -20,6 +20,7 @@ iPhone 和 iPad 上的 PetalBook。
 §7 是 App 与网页内容之间的约定，§8 是登录，§9.4 是手机端已决定和待决定的事项。
 
 外壳的行为、iPad 布局和审核要求见 [`docs/shell.zh-CN.md`](docs/shell.zh-CN.md)。
+给测试者的构建见 [`docs/test-build.zh-CN.md`](docs/test-build.zh-CN.md)。
 
 ## 构建
 

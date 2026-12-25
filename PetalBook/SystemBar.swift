@@ -68,6 +68,11 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
         if !isAsked { select() }
     }
 
+    func place(of index: Int, in view: UIView) -> CGRect? {
+        guard let tabs = viewControllers, tabs.indices.contains(index), let place = tabs[index].tabBarItem.frame(in: view), !place.isEmpty else { return nil }
+        return place
+    }
+
     private func select() {
         if let index = items.firstIndex(where: { $0 === selected }), index != selectedIndex { selectedIndex = index }
     }

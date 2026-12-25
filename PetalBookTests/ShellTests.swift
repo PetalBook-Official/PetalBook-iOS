@@ -237,6 +237,19 @@ import WebKit
         #expect(shell.tabBar.isHidden)
     }
 
+    @Test func theInterfaceCanTellATestBuild() throws {
+        let info = try #require(try ShellBridge().answer("shell.info", [:]) as? [String: Any])
+        #if DEBUG
+        #expect(info["channel"] as? String == "development")
+        #elseif TEST_BUILD
+        #expect(info["channel"] as? String == "test")
+        #expect(Origin.current == Origin(BuiltOrigin.server))
+        #else
+        #expect(info["channel"] as? String == "release")
+        #endif
+        #expect((info["build"] as? String)?.isEmpty == false)
+    }
+
     /// Past half the width, where the speed counts for 0.3 s of travel.
     @Test(arguments: [(60.0, 600.0, true), (210, 0, true), (100, 50, false), (210, -400, false), (0, 900, false), (-20, 900, false)])
     func aSwipeGoesBack(_ travel: CGFloat, _ speed: CGFloat, _ goes: Bool) {

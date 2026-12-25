@@ -6,14 +6,22 @@ import Network
 
 /// A small HTTP server on this device alone, for as long as one test runs.
 final class TestServer: @unchecked Sendable {
-    enum Answer { case data(Data), redirect(String), cut(Data, of: Int), never }
+    /// `made` answers each request by itself, with a status, more lines of the head, and a body.
+    enum Answer {
+        case data(Data), redirect(String), cut(Data, of: Int), never, dropped
+        case made(@Sendable (_ request: String) -> (Int, String, String))
+        /// With this body, once the test says so. Everything else is answered meanwhile.
+        case late(DispatchSemaphore, String, Int = 200)
+    }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test server")
     private var answers: [String: Answer] = [:]
     private var requests: [(path: String, head: String)] = []
+    private let cookie: String
 
-    init() async throws {
+    init(cookie: String = "given=1; Path=/") async throws {
+        self.cookie = cookie
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -37,12 +45,20 @@ final class TestServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
-            let head = String(decoding: data ?? Data(), as: UTF8.self)
+        receive(connection, Data())
+    }
+
+    private func receive(_ connection: NWConnection, _ before: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, isComplete, error in
+            let all = before + (data ?? Data()), head = String(decoding: all, as: UTF8.self)
+            // The body comes after the head, often by itself.
+            let parts = head.components(separatedBy: "\r\n\r\n")
+            let length = parts[0].split(separator: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+            if !isComplete, error == nil, parts.count < 2 || parts.dropFirst().joined(separator: "\r\n\r\n").utf8.count < length { return receive(connection, all) }
             let path = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             requests.append((path, head))
             func reply(_ status: String, _ more: String = "", length: Int, _ body: Data = Data()) {
-                let top = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nSet-Cookie: given=1; Path=/\r\n\(more)Connection: close\r\n\r\n"
+                let top = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nSet-Cookie: \(cookie)\r\n\(more)Connection: close\r\n\r\n"
                 connection.send(content: Data(top.utf8) + body, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
             }
             switch answers[path] {
@@ -50,6 +66,16 @@ final class TestServer: @unchecked Sendable {
             case .redirect(let to): reply("302 Found", "Location: \(to)\r\n", length: 0)
             case .cut(let data, let size): reply("200 OK", length: size, data)
             case .never: break
+            case .dropped: connection.cancel()
+            case .made(let make):
+                let (status, more, body) = make(head)
+                reply("\(status) Made", more, length: body.utf8.count, Data(body.utf8))
+            case .late(let gate, let body, let status):
+                DispatchQueue.global().async {
+                    gate.wait()
+                    gate.signal()
+                    reply("\(status) Late", length: body.utf8.count, Data(body.utf8))
+                }
             case nil: reply("404 Not Found", length: 0)
             }
         }

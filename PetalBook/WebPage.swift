@@ -8,10 +8,11 @@ final class EditorWebView: WKWebView {
 
 /// Makes the one page of the window: the interface on the device, with its data from the server.
 @MainActor enum Shell {
-    static func make() -> ShellController {
-        let server = Origin.current.url
+    static func make(server: URL = Origin.current.url) -> ShellController {
+        let kept = ServerData(server: server)
         var start = AppScheme.start
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = kept.web
         configuration.allowsInlineMediaPlayback = true
         let bridge = ShellBridge()
         #if DEBUG
@@ -25,13 +26,28 @@ final class EditorWebView: WKWebView {
         }
         #endif
         let source = UpdateSource.current
-        let interfaces = Interfaces.current(source)
+        let interfaces = Interfaces.current(source, folder: kept.interfaces)
         NavEntry.use(interfaces.files)
-        let scheme = AppScheme(server: server, files: interfaces.files)
+        let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
+        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet()
+        let app = AppServer(server), signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, clearing: clearing)
+        signIn.goOn(configuration.userContentController)
+        signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
+        bridge.signIn = signIn
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
         let shell = ShellController(page: page, bridge: bridge)
+        clearing.page = { [weak page] in page?.webView }
+        sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
+        for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
+                MainActor.assumeIsolated {
+                    bridge?.setActive(isActive)
+                    if isActive { bridge?.signIn?.wake() }
+                }
+            }
+        }
         if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
         return shell
     }

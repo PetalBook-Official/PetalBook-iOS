@@ -71,12 +71,12 @@ struct Disk: Sendable {
     private(set) var hasChangedKeys = false
     private static let mostTries = 3
 
-    static func current(_ source: UpdateSource?) -> Interfaces {
+    static func current(_ source: UpdateSource?, folder: URL) -> Interfaces {
         let info = Bundle.main.infoDictionary ?? [:], own = Self.own
         return Interfaces(app: (info["CFBundleShortVersionString"] as? String).flatMap(Version.init) ?? Version("0")!,
                           build: info["CFBundleVersion"] as? String ?? "",
                           own: own ?? Version("0")!, packaged: package,
-                          folder: URL.applicationSupportDirectory.appending(path: "Interfaces"), keys: own == nil ? nil : source?.keys)
+                          folder: folder, keys: own == nil ? nil : source?.keys)
     }
 
     private static let package = Bundle.main.bundleURL.appending(path: "vendor-web")
