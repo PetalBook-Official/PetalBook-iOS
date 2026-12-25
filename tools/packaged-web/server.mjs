@@ -92,11 +92,11 @@ probe['POST /probe/report'] = probe['POST /api/probe/report']
 
 // Everything else of /api is Core's sample data. Signing in there also sets a cookie; later requests should carry it.
 function pass(req, res) {
-  const signed = /petalbook_test=1/.test(req.headers.cookie ?? '')
+  const signed = /petalbook_session=1/.test(req.headers.cookie ?? '')
   cookies[signed ? 'with' : 'without']++
   const on = request({ host: 'localhost', port: 5173, path: req.url, method: req.method, headers: req.headers }, (from) => {
     const headers = { ...from.headers }
-    if (req.method === 'POST' && /login/.test(req.url) && from.statusCode < 300) headers['set-cookie'] = 'petalbook_test=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400'
+    if (req.method === 'POST' && /login/.test(req.url) && from.statusCode < 300) headers['set-cookie'] = 'petalbook_session=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400'
     // What was saved reached the server.
     if (!['GET', 'HEAD'].includes(req.method)) note({ check: 'write', method: req.method, path: req.url.split('?')[0].replace(/[^/]{12,}/g, '…'), status: from.statusCode, size: Number(req.headers['content-length'] ?? 0) })
     res.writeHead(from.statusCode, headers)
