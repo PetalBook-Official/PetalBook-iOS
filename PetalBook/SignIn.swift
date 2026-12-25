@@ -245,17 +245,23 @@ import WebKit
     /// Has the server end the sign-in, and stores what it gives before anything else.
     private func takeOnce(_ ending: Ending) async -> Result<Void, Unfinished> {
         let headers = [AppScheme.signInHeader: ending.of.secret, "Cookie": "\(ending.session.name)=\(ending.session.value)"]
-        var answer = try? await server.post("/api/app/signin/finish", headers: headers)
-        if answer == nil || answer!.status >= 500 { answer = try? await server.post("/api/app/signin/finish", headers: headers) }
+        func ask() async -> AppServer.Answer? {
+            guard let answer = try? await server.post("/api/app/signin/finish", headers: headers) else { return nil }
+            // Anything but these is of something on the way, or will be another one later.
+            let isSaid = answer.status == 200 ? answer.read(Finished.self) != nil : Self.failure(answer).code != nil
+            return isSaid ? answer : nil
+        }
+        var answer = await ask()
+        if answer == nil { answer = await ask() }
         lost = nil
-        guard let answer, answer.status < 500, answer.status != 200 || answer.read(Finished.self) != nil else {
+        guard let answer else {
             lost = ending
             return .failure(.init(reply: Self.failed(nil)))
         }
         if answer.status == 200, let device = answer.read(Finished.self)?.device, let tokens = answer.read(Account.Tokens.self) {
             let isWanted = !ending.isPages || begun?.secret == ending.of.secret
             // Of the device that is signed in, these are the only tokens that are still good.
-            guard account.turn == ending.turn, isWanted || device.id == account.device else {
+            guard account.turn == ending.turn, isWanted || (account.isSignedIn && device.id == account.device) else {
                 account.refuse(tokens)
                 return .failure(.init(reply: Self.failed("signin_expired")))
             }
@@ -440,7 +446,8 @@ import WebKit
     var openLimit = Duration.seconds(5), sheetLimit = Duration.seconds(600)
 
     private func goOnce(_ way: Way) async -> Reply {
-        let ofDevice = way.isAgain || way.link != nil, turn = account.turn
+        let ofDevice = way.isAgain || way.link != nil
+        var turn = account.turn
         var first: Result<Begun, Failure>?
         await Self.atMost(openLimit) {
             let result: Result<Begun, Failure>
@@ -448,6 +455,8 @@ import WebKit
                 do {
                     guard await self.settled() else { throw Account.Trouble.offline }
                     let token = try await self.account.token()
+                    // Only now: a sign-in whose answer was lost may just have been stored.
+                    turn = self.account.turn
                     let more = ["tenant": way.tenant, "link": way.link].compactMapValues { $0 }
                     result = await self.start(more, token: token)
                 } catch { result = .failure(.init(code: (error as? Account.Trouble) == .offline ? nil : "unauthenticated")) }
@@ -463,14 +472,25 @@ import WebKit
         guard let address = request.url else { return Self.failed(nil) }
         let end = await sheet.show(address, callback: request.callback, for: sheetLimit)
         if Task.isCancelled { return Self.canceled }
+        // The server may have forgotten the attempt, and what it shows then looks like any page the person closes. The next
+        // way in begins another, unless somebody is already in this one.
+        func giveUp(evenEntered: Bool = false) {
+            if !ofDevice, begun?.secret == attempt.secret, evenEntered || scheme.attempt?.session == nil { drop() }
+        }
         let code: String
         switch end {
-        case .closed: return Self.canceled
+        case .closed:
+            giveUp()
+            return Self.canceled
         case .notOpened: return Self.failed(nil)
-        case .late: return Self.failed("expired")
+        case .late:
+            giveUp()
+            return Self.failed("expired")
         case .back(let url):
             switch request.read(url) {
-            case .failure(let failure): return Self.failed(failure.code)
+            case .failure(let failure):
+                if failure.code == "expired" { giveUp(evenEntered: true) }
+                return Self.failed(failure.code)
             case .success(let given): code = given
             }
         }
@@ -481,7 +501,9 @@ import WebKit
         guard leaving == nil, !Task.isCancelled else { return Self.canceled }
         guard answer.status == 204 else {
             let code = answer.error == "signin_failed" ? answer.read(Failed.self)?.code : Self.failure(answer).code
-            return Self.failed(code == "signin_expired" ? "expired" : code)
+            guard code == "signin_expired" else { return Self.failed(code) }
+            giveUp(evenEntered: true)
+            return Self.failed("expired")
         }
         if way.link != nil || way.tenant != nil { return ["result": "signedIn"] }
         guard let cookie = answer.cookies.first(where: Account.isSession) else { return Self.failed(nil) }

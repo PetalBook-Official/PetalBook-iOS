@@ -169,6 +169,20 @@ import WebKit
         #expect(try await run(post) == "200sent")
     }
 
+    @Test func allReadsGoOnWhenTheServerForgotTheSignIn() async throws {
+        let server = try await TestServer(), (scheme, run) = try await page(server)
+        let gate = DispatchSemaphore(value: 0)
+        server.set("/api/a", .made { $0.contains("PetalBook-Signin") ? (409, "", #"{"error":"signin_expired"}"#) : (200, "", "x") })
+        // Answered only when the first has found it out.
+        server.set("/api/b", .late(gate, #"{"error":"signin_expired"}"#, 409))
+        scheme.attempt = .init(secret: "pbs_1")
+        _ = try await run("window.both = Promise.all(['a', 'b'].map((x) => fetch('/api/' + x))); return ''")
+        for _ in 0..<300 where scheme.attempt != nil || !server.asked.contains("/api/b") { try await Task.sleep(for: .milliseconds(10)) }
+        server.set("/api/b", .made { _ in (200, "", "x") })
+        gate.signal()
+        #expect(try await run("return (await window.both).map((r) => r.status).join()") == "200,200")
+    }
+
     @Test func aMarkOnASlashDoesNotHideIt() {
         for path in ["/api/z%D8%80%2F..%2Fapp/signin/finish", "/x/%D8%80/../oauth/token"] {
             #expect(AppScheme.route(URL(string: "petalbook://app" + path)!) != .server, "\(path)")

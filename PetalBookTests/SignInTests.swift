@@ -484,6 +484,67 @@ private final class SignInServer: @unchecked Sendable {
         #expect(try app.kept.device()?.refresh == "late" && refresh != "late")
     }
 
+    @Test(arguments: [(302, ""), (403, "<html>"), (429, #"{"error":"rate_limited"}"#), (200, "<html>")])
+    func whatIsNotTheServersWordIsAskedForAgain(_ status: Int, _ body: String) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.sheet.answer = { Self.back($0) }
+        server.set("/api/app/signin/finish", status, body)
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "failed")
+        #expect(await app.signIn.renew() == .offline)
+        #expect(server.heads("/oauth/token").isEmpty)
+        server.reset("/api/app/signin/finish")
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    /// The one before is stored while the next one begins, and that must not look like a sign-out.
+    @Test func provingAgainAfterALostAnswer() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.sheet.answer = { Self.back($0) }
+        server.http.set("/api/app/signin/finish", .dropped)
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "failed")
+        let gate = DispatchSemaphore(value: 1)
+        server.http.set("/api/app/signin/finish", .late(gate, #"{"device":{"id":"d1","name":"iPhone"},"access_token":"late","expires_in":600,"refresh_token":"late"}"#))
+        #expect(result(await app.signIn.go(.init(provider: "acme", isAgain: true))) == "signedIn")
+        #expect(server.heads("/api/app/signin").last?.contains("Bearer late") == true)
+        #expect(try app.kept.device()?.refresh == "late" && app.kept.toRevoke().isEmpty)
+        #expect(server.heads("/oauth/revoke").isEmpty)
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    /// The server still has the device of the sign-in before, as it was not told of its end.
+    @Test func aSignInThatWasLeftSignsNobodyIn() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        server.set("/oauth/revoke", 503)
+        try await app.signIn.signOut()
+        try await app.enter()
+        _ = try await whileFinishing(server, { await app.signIn.finish() }) { try await app.signIn.signOut() }
+        #expect(try app.kept.device()?.refresh == nil && app.kept.toRevoke().contains("late"))
+        #expect(await app.signIn.renew() == .ended)
+    }
+
+    @Test func aProviderAfterTheServerForgotTheSignIn() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        let ends: [(URL) -> SheetEnd] = [{ _ in .closed }, { Self.back($0) { $0["code"] = nil; $0["state"] = nil; $0["error"] = "expired" } }]
+        for (count, end) in ends.enumerated() {
+            app.sheet.answer = end
+            _ = await app.signIn.go(.init(provider: "acme"))
+            #expect(server.heads("/api/app/signin").count == count + 1)
+        }
+        app.sheet.answer = { Self.back($0) }
+        server.set("/api/app/signin/code", 409, #"{"error":"signin_expired"}"#)
+        #expect(result(await app.signIn.go(.init(provider: "acme"))) == "failed expired")
+        server.reset("/api/app/signin/code")
+        #expect(result(await app.signIn.go(.init(provider: "acme"))) == "signedIn")
+        #expect(server.heads("/api/app/signin").count == 4)
+        // Somebody is in it now: closing another sheet does not take them out.
+        app.sheet.answer = { _ in .closed }
+        _ = await app.signIn.go(.init(provider: "acme"))
+        #expect(result(await app.signIn.finish()) == "done")
+    }
+
     @Test func theCredentialIsStoredBeforeItIsUsed() async throws {
         let server = try await SignInServer(), app = try await App(server)
         try await app.enter()
@@ -524,6 +585,12 @@ private final class SignInServer: @unchecked Sendable {
         next.web.reload()
         try await Task.sleep(for: .milliseconds(500))
         #expect(try await next.run("return localStorage.getItem('pb.space')") == "mine")
+        // Nor after a sign-out in the same run.
+        try await next.signIn.signOut()
+        _ = try await next.run("localStorage.setItem('pb.space', 'the next')")
+        next.web.reload()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try await next.run("return localStorage.getItem('pb.space')") == "the next")
     }
 
     /// The server restarted while the person was between.

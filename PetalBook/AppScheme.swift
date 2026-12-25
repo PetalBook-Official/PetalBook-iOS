@@ -269,15 +269,14 @@ extension AppScheme: URLSessionDataDelegate {
             // Also of an answer the page no longer waits for.
             cookies.keep()
             guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse else { return true }
-            if let secret = forwarded.secret, secret == attempt?.secret {
-                if Self.setsSession(http) {
-                    attempt?.session = cookies.session?.value
-                    signInSession = attempt?.session
-                }
-                if http.statusCode == 409 {
-                    byTransfer[id]?.held = (http, Data())
-                    return true
-                }
+            if let secret = forwarded.secret, secret == attempt?.secret, Self.setsSession(http) {
+                attempt?.session = cookies.session?.value
+                signInSession = attempt?.session
+            }
+            // Also when another request found it out first.
+            if forwarded.secret != nil, http.statusCode == 409 {
+                byTransfer[id]?.held = (http, Data())
+                return true
             }
             tell(id, http)
             return true

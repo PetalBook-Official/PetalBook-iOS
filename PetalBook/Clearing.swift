@@ -45,13 +45,15 @@ import WebKit
 
     /// Core's web keeps typed text that was not sent under these names. A draft the server has confirmed says so. The same
     /// is in the Android app, `signout.js`.
-    /// `once`: runs with every page that is loaded, and clears only before the first.
+    /// `once`: runs with every page that is loaded, and clears only before the first. That it did is kept where no later
+    /// clearing, reload or other web view takes it away.
     static func script(keepsTab: Bool, once: String? = nil) -> String {
         """
         (() => {
           if (window !== window.top) return
-          \(once.map { "if (sessionStorage.getItem('app.cleared') === '\($0)') return" } ?? "")
+          \(once.map { "if (localStorage.getItem('app.cleared') === '\($0)') return" } ?? "")
           const isUnsent = (key, value) => {
+            if (key === 'app.cleared') return true
             if (/^pb\\.(source|capture|template-draft)\\./.test(key)) return true
             if (!/^pb\\.draft\\d*\\./.test(key)) return false
             try { return typeof JSON.parse(value).confirmed !== 'string' } catch { return true }
@@ -59,7 +61,7 @@ import WebKit
           const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
           for (const key of keys) if (!isUnsent(key, localStorage.getItem(key))) localStorage.removeItem(key)
           \(keepsTab ? "" : "sessionStorage.clear()")
-          \(once.map { "sessionStorage.setItem('app.cleared', '\($0)')" } ?? "")
+          \(once.map { "localStorage.setItem('app.cleared', '\($0)')" } ?? "")
         })()
         """
     }
