@@ -61,5 +61,17 @@ import WebKit
         }
     }
 
+    /// The page's session.
+    var session: HTTPCookie? { storage.cookies?.first(where: Account.isSession) }
+
+    /// In place of the one the page has.
+    func replaceSession(_ new: HTTPCookie) async {
+        await ready()
+        for old in storage.cookies ?? [] where Account.isSession(old) { storage.deleteCookie(old) }
+        storage.setCookie(new)
+        keep()
+        await isKept()
+    }
+
     func isKept() async { await last?.value }
 }

@@ -14,6 +14,26 @@ import WebKit
         ("petalbook://app/apis", .file("/apis")),
         ("petalbook://app/assets/%2e%2e/%2e%2e/Info.plist", .none),
         ("petalbook://app/api/%2e%2e/x", .none),
+        // The app's own.
+        ("petalbook://app/api/app/signin", .none),
+        ("petalbook://app/api/app", .none),
+        ("petalbook://app/api/app/", .none),
+        ("petalbook://app/api/app?x=1", .none),
+        ("petalbook://app/api/App/session", .none),
+        ("petalbook://app/API/app/session", .none),
+        ("petalbook://app/api//app/session", .none),
+        ("petalbook://app//api/app/session", .none),
+        ("petalbook://app/api/%61pp/session", .none),
+        ("petalbook://app/api%2Fapp%2Fsession", .none),
+        ("petalbook://app/api/x/%2e%2e/app/session", .none),
+        ("petalbook://app/api/./app/session", .none),
+        ("petalbook://app/oauth/token", .none),
+        ("petalbook://app/oauth", .none),
+        ("petalbook://app/OAuth/authorize?x=1", .none),
+        ("petalbook://app/%6fauth/revoke", .none),
+        ("petalbook://app/api/apps", .server),
+        ("petalbook://app/api/pages/app", .server),
+        ("petalbook://app/s/oauth", .file("/s/oauth")),
         ("petalbook://other/api/me", .none),
         ("petalbook://app:1/api/me", .none),
         ("https://app/api/me", .none),
@@ -36,7 +56,12 @@ import WebKit
         original.setValue("petalbook://app/s/1", forHTTPHeaderField: "Referer")
         original.setValue("forged=1", forHTTPHeaderField: "Cookie")
         original.setValue("\"v1\"", forHTTPHeaderField: "If-Match")
+        original.setValue("Bearer x", forHTTPHeaderField: "Authorization")
+        original.setValue("pbs_x", forHTTPHeaderField: "petalbook-signin")
         let request = try #require(AppScheme.request(for: original, server: server))
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(request.value(forHTTPHeaderField: "PetalBook-Signin") == nil)
+        #expect(AppScheme.request(for: original, server: server, secret: "pbs_own")?.value(forHTTPHeaderField: "PetalBook-Signin") == "pbs_own")
         #expect(request.url?.absoluteString == "https://notes.example/api/pages/1?a=b%20c")
         #expect(request.httpMethod == "PUT")
         #expect(request.httpBody == Data("text".utf8))
@@ -89,5 +114,67 @@ import WebKit
         #expect(FileManager.default.fileExists(atPath: files.appending(path: "index.html").path()))
         #expect(AppScheme.type(of: files.appending(path: "a.js")).hasPrefix("text/javascript"))
         #expect(AppScheme.type(of: files.appending(path: "a.woff2")) == "font/woff2")
+    }
+
+    // MARK: A sign-in that is under way
+
+    /// The page's own requests, through a web view.
+    private func page(_ server: TestServer) async throws -> (AppScheme, (String) async throws -> String?) {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("<!doctype html><title>x</title>".utf8).write(to: folder.appending(path: "index.html"))
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let scheme = AppScheme(server: server.url, files: folder, store: configuration.websiteDataStore)
+        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.load(URLRequest(url: AppScheme.start))
+        for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        return (scheme, { try await web.callAsyncJavaScript($0, contentWorld: .page) as? String })
+    }
+
+    @Test func theSecretGoesWithThePagesRequestsAndThePageDoesNotSeeIt() async throws {
+        let server = try await TestServer(cookie: "petalbook_session=new; Path=/; HttpOnly"), (scheme, run) = try await page(server)
+        server.set("/api/login", .made { ($0.contains("PetalBook-Signin: pbs_1\r\n") ? 200 : 409, "", "{}") })
+        let ask = "const r = await fetch('/api/login', { method: 'POST', body: '{}', headers: { 'PetalBook-Signin': 'pbs_x' } }); return r.status + JSON.stringify([...r.headers]) + document.cookie"
+        #expect(try await run(ask)?.hasPrefix("409") == true)
+        scheme.attempt = .init(secret: "pbs_1")
+        let told = try #require(try await run(ask))
+        #expect(told.hasPrefix("200") && !told.contains("pbs_") && !told.contains("session"))
+        #expect(scheme.attempt == .init(secret: "pbs_1", session: "new"))
+        #expect(server.heads.allSatisfy { !$0.contains("pbs_x") })
+    }
+
+    @Test func aReadGoesOnWhenTheServerForgotTheSignIn() async throws {
+        let server = try await TestServer(), (scheme, run) = try await page(server)
+        server.set("/api/session", .made { $0.contains("PetalBook-Signin") ? (409, "", #"{"error":"signin_expired"}"#) : (200, "", "nobody") })
+        scheme.attempt = .init(secret: "pbs_1")
+        #expect(try await run("const r = await fetch('/api/session'); return r.status + await r.text()") == "200nobody")
+        #expect(scheme.attempt == nil)
+        #expect(server.asked == ["/api/session", "/api/session"])
+    }
+
+    @Test func thePageCannotReachWhatIsTheApps() async throws {
+        let server = try await TestServer(), (_, run) = try await page(server)
+        let status = try await run("""
+            const paths = ['/api/app/signin', '/api/app/session', '/oauth/token', '/oauth/revoke', '/api/x/../app/session', '/api/%61pp/session', '//app/api/app/session']
+            const all = []
+            for (const path of paths) for (const method of ['GET', 'POST']) all.push(await fetch(path, { method }).then((r) => r.status, () => 'failed'))
+            return [...new Set(all)].join()
+            """)
+        #expect(status == "404")
+        #expect(server.asked.isEmpty)
+    }
+
+    @Test func anotherSessionTakesThePlaceOfThePages() async throws {
+        let cookies = ServerCookies(.nonPersistent())
+        func session(_ name: String, _ value: String) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.domain: "one.example.com", .path: "/", .name: name, .value: value, .maximumAge: "9999", .version: "1"]))
+        }
+        await cookies.replaceSession(try session("petalbook_session", "one"))
+        cookies.storage.setCookie(try session("other", "stays"))
+        await cookies.replaceSession(try session("petalbook_session", "two"))
+        #expect(cookies.session?.value == "two")
+        #expect(cookies.storage.cookies?.count == 2)
     }
 }
