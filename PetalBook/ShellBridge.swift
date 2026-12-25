@@ -86,10 +86,14 @@ import WebKit
         case "shell.info":
             #if DEBUG
             let channel = "development"
+            #elseif TEST_BUILD
+            let channel = "test"
             #else
             let channel = "release"
             #endif
-            return ["app": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", "bridge": 1, "os": "ios", "channel": channel]
+            let info = Bundle.main.infoDictionary
+            return ["app": info?["CFBundleShortVersionString"] as? String ?? "", "build": info?["CFBundleVersion"] as? String ?? "",
+                    "bridge": 1, "os": "ios", "channel": channel]
         case "link.openExternal":
             guard let text = payload["url"] as? String, text.utf8.count <= 4096, let url = URL(string: text), let page = shell?.page else { throw Refusal.denied }
             guard page.openOutside(url) else { throw Refusal.denied }
