@@ -84,11 +84,12 @@ enum ShellRules {
         bar.visible && width < wide && !keyboard && (atSide || bar.room != false)
     }
 
-    /// The row that the flat status of an open Duo lies in. The system says how wide it is, not how high: these put the
-    /// middle of the row where the middle of the clock is.
-    private static let rowHeight: CGFloat = 56, underRow: CGFloat = 6
-    /// Of the open Duo's screen: controls this far in are clear of its round corners.
-    private static let corner: CGFloat = 26
+    /// The height of the web's top bar, §7.8.
+    private static let rowHeight: CGFloat = 56
+    /// What is under that row where a status lies flat beside it. The system says how much of the window's top such a status
+    /// takes, and not where in it the clock is (iOS 27.3: `reservedRegions` gives one frame without margins, `statusBarFrame`
+    /// is 2 pt high). With this the bar's buttons stand on the line of the clock. It goes once the system says it.
+    private static let underRow: CGFloat = 6
 
     /// Whether a swipe back that was let go goes through: past half the width, the speed counting for a moment more of
     /// travel. Both are counted away from the edge, so a drag on its way back is given up.
@@ -148,9 +149,16 @@ enum ShellRules {
         return .init(top: top, height: height, left: atLeft ? beside.left.rounded() : 0, right: atLeft ? 0 : beside.right.rounded())
     }
 
+    /// How far in the round corners reach, of the two sides the larger, so that both ends of a bar are alike. `beside` is the
+    /// safe area that goes beside what stands in the corners; what it has more than the plain one is for them.
+    static func corner(safe: UIEdgeInsets, beside: UIEdgeInsets?) -> CGFloat {
+        guard let beside else { return 0 }
+        return max(0, beside.left - safe.left, beside.right - safe.right).rounded(.up)
+    }
+
     /// `top` and `bottom` are what the app itself would keep clear; `reserved` is what the system says it covers.
     static func insets(shared: Bool, size: CGSize, safe: UIEdgeInsets, top: CGFloat, bottom: CGFloat, reserved: [CGRect],
-                       controls: ShellInsets.Controls? = nil) -> ShellInsets {
+                       beside: UIEdgeInsets? = nil, controls: ShellInsets.Controls? = nil) -> ShellInsets {
         // A page that has not asked for the whole window begins below the status, and below the buttons.
         guard shared else { return ShellInsets(bottom: bottom.rounded()) }
         var all = ShellInsets(top: top.rounded(), right: safe.right.rounded(), bottom: bottom.rounded(), left: safe.left.rounded())
@@ -159,9 +167,11 @@ enum ShellRules {
         let status = reserved.filter {
             $0.minY <= 0 && $0.maxY <= top + 0.5 && $0.width > $0.height && $0.minX > size.width / 2 && $0.maxX >= size.width - 0.5
         }.first
-        if let status {
+        // One that is too low for the bar beside it has none: the page begins under it. Where there is a row the bar is in the
+        // window's corners; elsewhere it begins below them.
+        if let status, all.top >= rowHeight {
             all.row = .init(top: max(0, all.top - rowHeight - underRow), height: rowHeight, right: (size.width - status.minX).rounded())
-            all.corner = corner
+            all.corner = corner(safe: safe, beside: beside)
         }
         return all
     }
@@ -635,7 +645,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let bottom = ShellRules.bottomInset(width: view.bounds.width, bar: tabBar.bounds.height, safe: view.safeAreaInsets.bottom,
                                             keyboard: keyboard, room: (bar.room ?? barWasShown) && strip == nil)
         var all = ShellRules.insets(shared: shares, size: view.bounds.size, safe: view.safeAreaInsets, top: topInset, bottom: bottom,
-                                    reserved: reserved, controls: windowControls)
+                                    reserved: reserved, beside: systemCorners(view)?.beside, controls: windowControls)
         all.barAtSide = strip != nil
         return all
     }
