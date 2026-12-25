@@ -270,8 +270,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
             swipe.isEnabled = layersOpen
         }
     }
+    /// `first` of `nav.page`: a place of the bar or the settings' own list. A swipe does not go back from there.
+    var pageIsFirst = false {
+        didSet { if pageIsFirst != oldValue { holdPageSwipes() } }
+    }
     private var backs = 0
-    /// WebKit's swipes that are off while a layer is open.
+    /// WebKit's swipes that are off while a layer is open or on a first page.
     private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
     private(set) var systemBar: SystemBar?
@@ -302,6 +306,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var slide: UIViewPropertyAnimator?
     /// How the page that comes moves, until the bar has followed it.
     var pageMotion: PageMotion?
+    let ground = SwipeGround()
     private var barIsCovered = false
     private var veil: Task<Void, Never>?
     private var settling: Task<Void, Never>?
@@ -369,7 +374,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(dropPicture), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(goesAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(comesBack), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
@@ -474,7 +480,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
     }
 
-    @objc private func dropPicture() {
+    @objc private func goesAway() {
+        dropPicture()
+        ground.cover(view)
+    }
+
+    @objc private func comesBack() { ground.uncover() }
+
+    private func dropPicture() {
         picture?.removeFromSuperview()
         picture = nil
     }
@@ -575,6 +588,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     private func showPage() {
+        ground.attach(to: page.webView)
         view.insertSubview(page.webView, at: 0)
         topTap.frame.size.width = view.bounds.width
         view.insertSubview(topTap, at: 0)
@@ -640,6 +654,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         bar = NavBar()
         barWasShown = false
         layersOpen = false
+        pageIsFirst = false
+        ground.hides(theEntryOnTheScreen: false)
         pageIsStill = false
         pageMotion = nil
         share(false)
@@ -883,7 +899,11 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private func holdPageSwipes() {
         heldSwipes.forEach { $0.isEnabled = true }
         let web = page.webView
-        heldSwipes = layersOpen ? (web.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer && $0.isEnabled } : []
+        let back = ShellRules.backEdge(web.effectiveUserInterfaceLayoutDirection)
+        heldSwipes = (web.gestureRecognizers ?? []).filter {
+            guard let swipe = $0 as? UIScreenEdgePanGestureRecognizer, swipe.isEnabled else { return false }
+            return layersOpen || pageIsFirst && swipe.edges == back
+        }
         heldSwipes.forEach { $0.isEnabled = false }
         // None to be found: rather a blank picture than two swipes at once.
         web.allowsBackForwardNavigationGestures = !(layersOpen && heldSwipes.isEmpty)

@@ -109,6 +109,11 @@ import WebKit
             guard room != nil || payload["room"] == nil else { throw Refusal.denied }
             shell?.set(NavBar(active: active, visible: visible, unread: unread, canCreate: canCreate, room: room))
         case "nav.page":
+            // Before anything is refused: a secret is not to be seen whatever else is wrong with it.
+            shell?.ground.hides(theEntryOnTheScreen: payload["private"] != nil && Self.bool(payload["private"]) != false)
+            shell?.pageIsFirst = Self.bool(payload["first"]) == true
+            guard payload["private"] == nil || Self.bool(payload["private"]) != nil,
+                  payload["first"] == nil || Self.bool(payload["first"]) != nil else { throw Refusal.denied }
             // The rest of it is for an app that keeps pictures of the pages.
             switch PageMotion.read(payload) {
             case nil: throw Refusal.denied
