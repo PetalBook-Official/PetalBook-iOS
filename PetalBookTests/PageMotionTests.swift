@@ -11,7 +11,7 @@ import UIKit
     @Test func whatTheWebSays() throws {
         #expect(try read(#"{"key":"a","index":1,"scroll":0,"scope":"s","how":"open","began":1000,"ms":400,"curve":[0.3,0.35,0.1,1]}"#)
             == .moves(PageMotion(began: 1000, duration: 400, curve: [0.3, 0.35, 0.1, 1])))
-        #expect(try read(#"{"how":"back","began":1000}"#) == .moves(PageMotion(began: 1000, duration: 320, curve: [0.32, 0.72, 0, 1])))
+        #expect(try read(#"{"how":"back","began":1000}"#) == .moves(PageMotion(how: .back, began: 1000, duration: 320, curve: [0.32, 0.72, 0, 1])))
         #expect(try read(#"{"how":"none"}"#) == .still)
         #expect(try read(#"{"key":"a","index":1,"scroll":200,"scope":"s"}"#) == .nothing)
     }
@@ -30,6 +30,48 @@ import UIKit
     @Test func thePageThatStandsIsNotFollowed() {
         #expect(PageMotion(began: 1000).animator(now: Date(timeIntervalSince1970: 1.32), {}) == nil)
         #expect(PageMotion(began: 1000).animator(now: Date(timeIntervalSince1970: 1.3), {}) != nil)
+    }
+
+    /// The bar goes with its page: the page on top the whole width, the one below a third, covered by the other.
+    @Test func theBarGoesWithItsPage() {
+        func away(_ shows: Bool, _ how: PageMotion.How) -> [CGFloat] {
+            let place = ShellRules.barAway(shows: shows, how: how, width: 390)
+            return [place.x, place.isCovered ? 1 : 0]
+        }
+        #expect(away(false, .open) == [-130, 1])
+        #expect(away(true, .open) == [390, 0])
+        #expect(away(false, .back) == [390, 0])
+        #expect(away(true, .back) == [-130, 1])
+    }
+
+    @Test func aBarThatComesForAnotherReasonMovesAsASheet() throws {
+        for (shows, time) in [(true, 0.32), (false, 0.25)] {
+            let motion = ShellRules.barMotion(shows: shows), curve = try #require(motion.timingParameters?.cubicTimingParameters)
+            #expect(motion.duration == time)
+            #expect(curve.controlPoint1 == CGPoint(x: 0.32, y: 0.72) && curve.controlPoint2 == CGPoint(x: 0, y: 1))
+        }
+    }
+
+    @Test(arguments: [PageMotion.How.open, .back]) func theBarMovesSidewaysAndIsWholeAfterwards(_ how: PageMotion.How) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene), shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        window.rootViewController = shell
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        guard window.bounds.width < ShellRules.wide else { return }
+        func goes(_ shown: Bool) { shell.set(NavBar(active: "home", visible: shown, unread: 0, canCreate: true)) }
+        goes(true)
+        for shown in [false, true] {
+            shell.pageMotion = PageMotion(how: how, began: Date.now.timeIntervalSince1970 * 1000)
+            goes(shown)
+            #expect(shell.tabBar.transform.ty == 0)
+            #expect((shell.tabBar.mask != nil) == (shown == (how == .back)))
+            try await Task.sleep(for: .milliseconds(900))
+            #expect(shell.tabBar.mask == nil && shell.tabBar.isHidden != shown)
+            #expect(!shown || shell.tabBar.transform.isIdentity)
+        }
     }
 
     /// `cubic-bezier` at a time, both from 0 to 1.
