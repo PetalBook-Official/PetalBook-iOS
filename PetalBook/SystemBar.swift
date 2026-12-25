@@ -53,7 +53,7 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
             viewControllers = items.map { item in
                 let nothing = UIViewController()
                 nothing.view.backgroundColor = .clear
-                nothing.tabBarItem = UITabBarItem(title: item.title, image: item.image, tag: item.tag)
+                nothing.tabBarItem = UITabBarItem(title: item.accessibilityLabel ?? item.title, image: item.image, tag: item.tag)
                 return nothing
             }
         }

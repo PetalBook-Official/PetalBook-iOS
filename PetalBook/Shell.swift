@@ -114,6 +114,34 @@ enum ShellRules {
         return strip(size, safe: safe, edge: safe.left > 0 ? .left : .right)
     }
 
+    struct Title: Equatable {
+        var text: String
+        /// Of the font. The bar's own is 10 pt, and does not grow with the size of text.
+        var size: CGFloat = 10
+    }
+
+    /// The system gives an entry with a long title more of the bar and takes it from the others (iOS 26 and later): beside
+    /// "Notifications" the middle one stood 12 pt off the middle, and no setting of the bar changes that. So every title is as
+    /// wide as the widest, with hair spaces at both ends, and one that is wider than its share is set smaller.
+    static func evenTitles(_ titles: [String], in bar: CGFloat) -> [Title] {
+        func width(_ text: String, _ size: CGFloat = 10) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width
+        }
+        // What the system leaves for a title, measured at 320 to 440 pt (iOS 27.2).
+        let room = (bar - 70) / CGFloat(max(titles.count, 1)) - 3
+        let wide = min(titles.map { width($0) }.max() ?? 0, room), space = "\u{200A}", pair = width(space + space)
+        return titles.map { title in
+            let own = width(title)
+            if own > wide {
+                // Not in proportion: small letters stand further apart.
+                let size = stride(from: 9.75, to: 5, by: -0.25).first { width(title, $0) <= wide } ?? 5
+                return Title(text: title, size: size)
+            }
+            let side = String(repeating: space, count: Int(((wide - own) / pair).rounded()))
+            return Title(text: side + title + side)
+        }
+    }
+
     /// What the menu of an entry is opened from: the system lays a menu over it, and over the entry itself that hid half of the
     /// bar. So it is beside the bar, towards the page, with a little room between. The system puts the middle of the menu on
     /// the middle of it: at the side it is as wide as a menu is (250 pt, iOS 27.3).
@@ -269,6 +297,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     var hasSideBars = false
     private var bar = NavBar()
     private var barWasShown = false
+    private struct Titled: Equatable { let width: CGFloat, isLow: Bool }
+    /// What the titles of the bar are made for.
+    private var titled: Titled?
     private var barIsShown = false
     /// On the screen, as last told.
     private var keyboardFrame = CGRect.zero
@@ -464,6 +495,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let side = ShellRules.side(size, safe: view.safeAreaInsets, edge: barEdge)
         let frame = ShellRules.webFrame(size, top: topInset, side: side, shared: shares)
         if page.webView.frame != frame { page.webView.frame = frame }
+        titleEntries()
         let height = tabBar.sizeThatFits(size).height
         tabBar.bounds.size = CGSize(width: size.width, height: height)
         tabBar.center = CGPoint(x: size.width / 2, y: size.height - height / 2)
@@ -581,10 +613,31 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func takeEntries() {
         tabBar.items = NavEntry.all.enumerated().map { index, entry in
             let item = UITabBarItem(title: entry.title, image: UIImage(systemName: entry.icon.ios), tag: index)
+            item.accessibilityLabel = entry.title
             item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
             return item
         }
+        titled = nil
+        titleEntries()
         showInStrip()
+    }
+
+    /// On a small iPhone on its side the titles stand beside the icons, and the system makes the bar as wide as they are.
+    private func titleEntries() {
+        guard #available(iOS 26, *) else { return }
+        let new = Titled(width: view.bounds.width, isLow: traitCollection.verticalSizeClass == .compact)
+        guard new != titled else { return }
+        titled = new
+        let names = NavEntry.all.map(\.title)
+        let titles = new.isLow ? names.map { ShellRules.Title(text: $0) } : ShellRules.evenTitles(names, in: new.width)
+        for (item, title) in zip(tabBar.items ?? [], titles) {
+            item.title = title.text
+            for state in [UIControl.State.normal, .selected] {
+                var look = item.titleTextAttributes(for: state) ?? [:]
+                look[.font] = title.size == 10 ? nil : UIFont.systemFont(ofSize: title.size, weight: .semibold)
+                item.setTitleTextAttributes(look, for: state)
+            }
+        }
     }
 
     // MARK: The web's word
@@ -677,7 +730,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let image = UIImage(systemName: symbol)
         item.image = dimmed ? image?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal) : image
         item.selectedImage = item.image
-        item.setTitleTextAttributes(dimmed ? [.foregroundColor: UIColor.tertiaryLabel] : nil, for: .normal)
+        var look = item.titleTextAttributes(for: .normal) ?? [:]
+        look[.foregroundColor] = dimmed ? UIColor.tertiaryLabel : nil
+        item.setTitleTextAttributes(look, for: .normal)
         item.accessibilityValue = dimmed ? String(localized: "Not available here") : nil
     }
 
@@ -712,6 +767,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
             throw ChoiceMenu.Failure.notShown
         }
         choices.frame = ShellRules.menuEdge(at: place, strip: strip)
+        // The system takes the place that was last drawn: without this the menu opened in the corner of the screen.
+        CATransaction.flush()
         return try await choices.ask(all)
     }
 

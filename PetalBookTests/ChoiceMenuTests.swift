@@ -62,6 +62,23 @@ import WebKit
         try await close()
     }
 
+    /// The system takes the place where the button was last drawn. While the app was busy that was still the old one, and the
+    /// menu opened in the corner of the screen.
+    @Test func theButtonIsDrawnAtItsEntryBeforeTheMenuOpens() async throws {
+        guard isNarrow else { return }
+        let button = shell.choices
+        #expect(button.frame == .zero)
+        let asked = ask()
+        while button.frame == .zero { await Task.yield() }
+        let new = try #require(shell.place(ofEntry: 2))
+        #expect(abs(button.frame.midX - new.midX) < 1 && button.frame.maxY <= new.minY)
+        #expect(button.layer.presentation()?.frame == button.frame)
+        try await opened()
+        press(0)
+        #expect(await asked.value == "page")
+        try await close()
+    }
+
     @Test func closedWithoutAChoice() async throws {
         guard isNarrow else { return }
         let asked = ask()
