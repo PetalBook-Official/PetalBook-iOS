@@ -2,8 +2,10 @@
 
 [English](engine.md)
 
-Core 的手机引擎（`client/phone`）把选定的空间保留在设备上，没有网络也能阅读。App 以库的形式带着它。
-**目前还没有任何地方用到它：**没有开关，界面的请求不会到它那里，也不会在后台获取内容。
+Core 的手机引擎（`client/phone`）把选定的空间保留在设备上，没有网络也能阅读和编辑。App 以库的形式带着它。
+
+**只在 Debug 和 Test 构建里打开：**由 `Config/*.xcconfig` 里的 `ENGINE_WRITES` 决定。Release 构建里带着它，但从不打开，
+也不会告诉界面有它。在 App 里无法更改。
 
 | 位置 | 内容 |
 |---|---|
@@ -12,6 +14,10 @@ Core 的手机引擎（`client/phone`）把选定的空间保留在设备上，�
 | `scripts/engine.sh` | 把库构建到 `vendor-engine/`，不提交进仓库 |
 | `PetalBook/Engine.swift` | Swift 这一侧：`Engine`、`Engine.Body` |
 | `PetalBook/EngineLife.swift` | 数据目录，以及进后台时的暂停 |
+| `PetalBook/EngineKeeper.swift` | 当前打开的是谁的引擎，以及页面要求的事：`copies.set`、`copies.export` 和退出登录 |
+| `PetalBook/EngineNetwork.swift` | 引擎的请求，走系统的网络 |
+| `PetalBook/FolderSaver.swift` | 询问文件存到哪里的系统窗口 |
+| `PetalBook/AppScheme.swift` | 把页面的 `/device/api/…` 交给引擎 |
 
 ## 构建
 
@@ -30,6 +36,13 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
 
 - **所有账户共用一个目录：**`Library/Application Support/Engine`。每次启动都会标记它不进备份、首次解锁后可读。
   在里面新建的文件受到同样的保护。
+- **只有一个引擎，属于当前登录的人。** App 启动时就打开，不等网络。换人登录时，前一个人的副本会删除；其中没有发送的
+  内容留在设备上，等那个人回来。
+- **页面的请求原样交给它：**地址保持原来的写法，正文是原始字节，不带 Cookie 和凭据。只回答窗口里我们自己的页面。
+  正文完整读完后才交给引擎；交出去的写入会执行到底，页面放弃请求或离开 App 时也一样。
+- **退出登录从引擎开始。** 有内容没发送而又没有问过本人时，它会拒绝，这时什么都没有发生。选择导出时，文件先写到 App 的
+  目录里，由本人选择存放位置，App 再检查文件是否真的在那里，之后才删除。App 目录里的文件无论如何都会清掉。
+- **首次保存和附件等不按流量计费的网络。** 引擎得到的回答是“服务器忙”，其他内容照常同步。有人正想看的附件也一样要等。
 - **令牌只在内存里传递**，从不写入文件。App 的回答是四种之一：令牌、“首次解锁前读不到”、“服务器已结束这次登录”，
   或者现在没有。
 - **进入后台时引擎立即暂停。** App 会向系统申请时间，直到进行中的工作结束。
@@ -38,7 +51,10 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
 - **Go 启动时会改变 App 的当前目录**，从 `/` 变成 App 自己的目录。App 里的代码都不能依赖它。
 - **引擎自带加密代码：**Go 的 TLS 和它所需的部分都在 App 里，没有用到引擎时也在。上传带引擎的版本之前，
   向 Apple 的加密声明要由所有者重新决定。
-- **请求走 Go 自己的网络代码**，不是系统的，所以不使用设备上设置的代理。
+- **请求走 `URLSession`**，使用设备上的代理和证书设置。没有 Cookie，不写入磁盘，不跟随跳转。
+- **警告和错误写进系统日志**（类别 `engine`）：只有 Core 固定的句子、编号和错误种类，没有标题、路径、地址或令牌；
+  `engine/bind/log.go` 只放行指定的字段。
+- **App 里的 `Licenses.txt`** 是库中所有组成部分的许可证。缺少任何一份，构建就会停止。
 
 ## 测试
 
@@ -46,7 +62,7 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
 cd engine && go test -race ./bind
 ```
 
-`EngineTests` 和 App 的其他测试一起运行。其中两项需要服务器，没有时跳过。任何带离线副本接口的 PetalBook
+`EngineTests` 和 App 的其他测试一起运行。需要服务器的几项在没有服务器时跳过。任何带离线副本接口的 PetalBook
 服务器都可以；数据是编造的，停止时删除：
 
 ```bash
@@ -55,6 +71,16 @@ node tools/engine/server.mjs <服务器程序>
 
 ```bash
 TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBook -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+```
+
+断网时必须做到的事，用真正的 App 和同一个服务器逐条检查，中途会杀掉 App。名称就是脚本里各条的名称：
+
+```bash
+xcodebuild build -project PetalBook.xcodeproj -scheme PetalBook -destination 'id=<模拟器>' DEV_ORIGIN=http://127.0.0.1:8097
+```
+
+```bash
+node tools/engine/accept.mjs <模拟器> [read a b c d e f]
 ```
 
 ## 测量结果
@@ -78,5 +104,7 @@ TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBo
 | 10 秒后 | 10 到 14 MB |
 | 读 50 次 0.9 MB 的页面并搜索 50 次之后 | 29 到 35 MB |
 
-**没有测试：**真机，所以真机的内存、文件保护，以及 iOS 是否给足暂停的时间都没有测；`https` 服务器；附件；
-获取副本途中 App 被系统终止。
+换成 Core `0c074677`，并为崩溃报告保留 Go 的函数名之后，程序文件是 27.7 MB，zip 是 20.5 MB。
+
+**没有测试：**真机，所以真机的内存、文件保护，以及 iOS 是否给足暂停的时间都没有测；`https` 服务器；真的从 Wi-Fi
+切换到移动数据；获取副本途中 App 被系统终止。

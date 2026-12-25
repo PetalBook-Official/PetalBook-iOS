@@ -3,8 +3,10 @@
 [简体中文](engine.zh-CN.md)
 
 Core's engine for a phone (`client/phone`) keeps chosen spaces on the device, so that they can be read
-without a network. The app has it as a library. **Nothing uses it yet:** there is no switch, the
-interface's requests do not reach it, and nothing is fetched in the background.
+and written in without a network. The app has it as a library.
+
+**It is on in Debug and Test builds only:** `ENGINE_WRITES` in `Config/*.xcconfig`. In a Release build it is in the app, but is
+never opened, and the interface is not told of it. Nobody can change that in the app.
 
 | Where | What |
 |---|---|
@@ -13,6 +15,10 @@ interface's requests do not reach it, and nothing is fetched in the background.
 | `scripts/engine.sh` | Builds the library into `vendor-engine/`, which is not committed |
 | `PetalBook/Engine.swift` | The Swift side: `Engine`, `Engine.Body` |
 | `PetalBook/EngineLife.swift` | The folder, and the pause in the background |
+| `PetalBook/EngineKeeper.swift` | Whose engine is open, and what the page asks for: `copies.set`, `copies.export`, and the sign-out |
+| `PetalBook/EngineNetwork.swift` | The engine's requests, with the system's network |
+| `PetalBook/FolderSaver.swift` | The system's window that asks where files are to go |
+| `PetalBook/AppScheme.swift` | Hands `/device/api/…` of the page to the engine |
 
 ## Building
 
@@ -31,6 +37,16 @@ and `go mod tidy` in `engine/`, then the tests below.
 
 - **One folder for all accounts:** `Library/Application Support/Engine`. It is marked at every start as left out of
   backups, and as readable from the first unlock on. What is made in it is protected like it.
+- **One engine, for whoever is signed in.** It is opened as the app starts, and no network is waited for. When somebody else
+  signs in, the copies of the person before go; what of them was not sent stays on the device until that person is back.
+- **The page's requests go to it as they are:** the address as it was written, the body as bytes, no cookie and no credential.
+  Only our page in the window itself is answered. A body is read whole before the engine sees any of it, and a write that was
+  handed over runs to its end, also when the page gives it up or the app is left.
+- **A sign-out begins with the engine.** It refuses while something is not sent that nobody was asked about, and then nothing has
+  happened. For an export the files are written to a folder of the app, the person says where they are to go, and the app looks
+  whether they are there. Only then anything is deleted. The app's folder is emptied in any case.
+- **The first copy and attachments wait for a network that is not metered.** The engine is told that the server is busy, so
+  everything else goes on. That holds for an attachment that somebody wants to see, too.
 - **A token crosses in memory only**, and is never written. The app says one of four things: the token, "not before the
   first unlock", "the server ended the sign-in", or that there is none now.
 - **In the background the engine is paused at once.** The app asks the system for time until the work under way has
@@ -40,7 +56,10 @@ and `go mod tidy` in `engine/`, then the tests below.
 - **Go changes the folder the app is in** as it starts, from `/` to the app's own. Nothing in the app may depend on it.
 - **The engine brings its own encryption:** Go's TLS and what it needs are in the app, also while nothing uses the engine.
   What a build tells Apple about encryption has to be decided again, by the owner, before one with it is uploaded.
-- **Requests go through Go's network code**, not the system's: they do not follow a proxy set on the device.
+- **Requests go through `URLSession`**, with the device's proxies and certificates. No cookies, nothing on the disk, no redirects.
+- **The system's log has its warnings and errors** (category `engine`): Core's own fixed sentences, ids, and what kind of error it
+  was. No titles, paths, addresses or tokens; `engine/bind/log.go` lets only named fields through.
+- **`Licenses.txt`** in the app has the licences of all that the library is made of. The build stops when one is missing.
 
 ## Tests
 
@@ -48,7 +67,7 @@ and `go mod tidy` in `engine/`, then the tests below.
 cd engine && go test -race ./bind
 ```
 
-`EngineTests` run with the app's tests. Two of them need a server and are skipped without it. Any PetalBook server that
+`EngineTests` run with the app's tests. Those that need a server are skipped without it. Any PetalBook server that
 has the routes of offline copies will do; its data are made up and go when it stops:
 
 ```bash
@@ -57,6 +76,17 @@ node tools/engine/server.mjs <the server's program>
 
 ```bash
 TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBook -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+```
+
+What has to hold without a network is gone through with the real app, which is ended in the middle, and with the same
+server. The names are those of the cases in the script:
+
+```bash
+xcodebuild build -project PetalBook.xcodeproj -scheme PetalBook -destination 'id=<simulator>' DEV_ORIGIN=http://127.0.0.1:8097
+```
+
+```bash
+node tools/engine/accept.mjs <simulator> [read a b c d e f]
 ```
 
 ## Measured
@@ -80,5 +110,8 @@ Memory with a space of 2,000 pages of 5 KB, in the test app (Debug, simulator), 
 | 10 s later | 10 to 14 MB |
 | After 50 reads of a page of 0.9 MB and 50 searches | 29 to 35 MB |
 
+With Core `0c074677` and the names of Go's functions left in, for reports of crashes, the program is 27.7 MB and the zip
+20.5 MB.
+
 **Not tested:** a real device, so neither its memory nor the protection of the files, nor that iOS gives the time to
-pause; a server over `https`; attachments; an app the system stops in the middle of a copy.
+pause; a server over `https`; a real change from Wi-Fi to mobile data; an app the system stops in the middle of a copy.
