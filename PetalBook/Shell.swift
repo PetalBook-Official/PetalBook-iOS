@@ -125,6 +125,15 @@ enum ShellRules {
     /// A keyboard that stops short of the strip leaves the bar in it.
     static func covers(_ keyboard: CGRect, _ strip: CGRect) -> Bool { keyboard.intersects(strip) }
 
+    enum Cover { case none, part, whole }
+
+    /// How much of the bar at the bottom a keyboard lies over. The row of shortcuts of a hardware keyboard leaves a piece of
+    /// the bar. A floating keyboard can be beside the window.
+    static func cover(_ keyboard: CGRect, over bar: CGRect) -> Cover {
+        guard keyboard.maxY >= bar.maxY, keyboard.intersects(bar) else { return .none }
+        return keyboard.contains(bar) ? .whole : .part
+    }
+
     /// A page that shares the status bar has the whole window. Otherwise it starts under the status bar and stays out of
     /// what is beside it, also while the bar is hidden.
     static func webFrame(_ size: CGSize, top: CGFloat, side: CGRect?, shared: Bool) -> CGRect {
@@ -278,6 +287,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private let topTap = TopTap()
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
+    private var barIsCovered = false
+    private var veil: Task<Void, Never>?
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
     private var colorLink: CADisplayLink?
@@ -473,6 +484,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
         // The window can turn or change its size without a word from the keyboard.
         keyboard = isKeyboardDocked
+        veilBar(after: 0)
         update(animated: false)
     }
 
@@ -708,7 +720,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// The system's menu at an entry of the bar that is shown. It fails where there is none: the web then shows its own.
     func choose(_ all: [Choice], at entry: String) async throws -> String? {
-        guard barIsShown, let index = NavEntry.all.firstIndex(where: { $0.id == entry }), let place = place(ofEntry: index) else {
+        guard barIsShown, !barIsCovered, let index = NavEntry.all.firstIndex(where: { $0.id == entry }), let place = place(ofEntry: index) else {
             throw ChoiceMenu.Failure.notShown
         }
         choices.frame = ShellRules.menuEdge(at: place, strip: strip)
@@ -768,8 +780,33 @@ final class ShellController: UIViewController, UITabBarDelegate {
         animator.startAnimation()
     }
 
-    /// The bar gives way to any docked keyboard, in the strip only to one that covers it.
-    private var keyboardHides: Bool { strip.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? keyboard }
+    /// In the strip the bar gives way to a keyboard that covers it. At the bottom it holds still and the keyboard lies over
+    /// it, unless that would leave a piece of the bar.
+    private var keyboardHides: Bool {
+        strip.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? (cover == .part)
+    }
+
+    private var cover: ShellRules.Cover {
+        let height = tabBar.bounds.height
+        return ShellRules.cover(keyboardInView, over: CGRect(x: 0, y: view.bounds.maxY - height, width: view.bounds.width, height: height))
+    }
+
+    /// The keyboard lets through what is under it. Once it covers the bar, the bar is not drawn; as it goes, the bar is there
+    /// from the first moment. The system tells of the keyboard within its animation, which would fade the bar in.
+    private func veilBar(after delay: TimeInterval) {
+        let covered = strip == nil && cover == .whole
+        guard covered != barIsCovered else { return }
+        barIsCovered = covered
+        veil?.cancel()
+        let draw = { [tabBar] (alpha: CGFloat) in UIView.performWithoutAnimation { tabBar.alpha = alpha } }
+        guard covered else { return draw(1) }
+        choices.dismiss()
+        guard delay > 0 else { return draw(0) }
+        veil = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            if !Task.isCancelled { draw(0) }
+        }
+    }
 
     private var keyboardInView: CGRect {
         guard let screen = view.window?.screen else { return .zero }
@@ -792,6 +829,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // of ours changes within it: the keyboard is then gone within a frame, ahead of the page (iPadOS 27.2.1). What is
         // set here counts, an animation of our own started here does not.
         if keyboardFrame.isEmpty { companion.transform.ty = companion.transform.ty == 0 ? 40 : 0 }
+        veilBar(after: duration)
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
