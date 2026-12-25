@@ -21,11 +21,6 @@ import WebKit
     var files: URL
     private var byTransfer: [Int: Forwarded] = [:]
     private var byTask: [ObjectIdentifier: Int] = [:]
-    // UNTIL CORE PR 238 is in `vendor-web`: `unanswered`, `lastFailed` and `isServerSilent`, with their test.
-    private var unanswered: Set<Int> = []
-    private var lastFailed = false
-    /// The page waits for an answer, or did not get the last one.
-    var isServerSilent: Bool { lastFailed || !unanswered.isEmpty }
     /// Keeps this object for as long as the app runs, as its one page needs it.
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -69,7 +64,6 @@ import WebKit
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         // A task that was stopped must not be told anything more: WebKit raises an exception.
         guard let id = byTask.removeValue(forKey: ObjectIdentifier(task)) else { return }
-        unanswered.remove(id)
         byTransfer.removeValue(forKey: id)?.transfer.cancel()
     }
 
@@ -149,7 +143,6 @@ import WebKit
         let transfer = session.dataTask(with: request)
         byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer)
         byTask[ObjectIdentifier(task)] = transfer.taskIdentifier
-        unanswered.insert(transfer.taskIdentifier)
         transfer.resume()
     }
 
@@ -168,8 +161,6 @@ import WebKit
 
     private func finish(_ id: Int, _ error: (any Error)?) {
         guard let forwarded = byTransfer.removeValue(forKey: id) else { return }
-        unanswered.remove(id)
-        if error != nil { lastFailed = true }
         byTask.removeValue(forKey: ObjectIdentifier(forwarded.task))
         if let error { forwarded.task.didFailWithError(error) } else { forwarded.task.didFinish() }
     }
@@ -189,8 +180,6 @@ extension AppScheme: URLSessionDataDelegate {
             guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse, let url = forwarded.task.request.url,
                   let told = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: Self.headers(for: http))
             else { return }
-            unanswered.remove(id)
-            lastFailed = false
             forwarded.task.didReceive(told)
         }
         completionHandler(.allow)

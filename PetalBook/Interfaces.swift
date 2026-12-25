@@ -46,7 +46,7 @@ struct Disk: Sendable {
         var next: String?
         /// `next` was started, and it did not become known whether it is good.
         var isOpen = false
-        /// So many starts showed `next` for at least 5 seconds without `app.ready`.
+        /// So many starts showed `next` for at least 12 seconds without `app.ready`.
         var tries = 0
         /// Did not start, and is not tried again.
         var failed: [String] = []
@@ -203,28 +203,24 @@ struct Disk: Sendable {
     }
 
     /// Waits for `ready`, only as long as the app is in front: iOS stops an app in the background.
-    /// A start that ends before that counts once the interface was in front for 5 seconds. The third is a failure.
-    /// `isServerSilent`: the interface may be waiting for an answer that does not come. It is left all the same, but not for good.
-    /// UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent` goes with its tests and its row in `docs/interface-updates.md`.
-    func watch(seconds: Int = 20, tick: Duration = .seconds(1), isActive: () -> Bool, isServerSilent: () -> Bool = { false }, goBack: (URL) -> Void) async {
-        var seen = 0, isCounted = false
+    /// A start that ends before that counts once the interface was in front for 12 seconds, long enough for a good one
+    /// to report. The third is a failure.
+    func watch(seconds: Int = 20, tick: Duration = .seconds(1), isActive: () -> Bool, goBack: (URL) -> Void) async {
+        var seen = 0
         while isOnTrial, seen < seconds {
             try? await Task.sleep(for: tick)
             guard !Task.isCancelled else { return }
             guard isActive(), isOnTrial else { continue }
             seen += 1
-            if seen >= 5, !isCounted, !hasChangedKeys, !isServerSilent() {
-                isCounted = true
-                settle { $0.tries += 1 }
-            }
+            if seen == 12, !hasChangedKeys { settle { $0.tries += 1 } }
         }
         guard isOnTrial else { return }
         isOnTrial = false
         running = usable(state.good)
         // After the change of keys there is no good one, and nothing to note.
-        if hasChangedKeys {} else if !isServerSilent() {
+        if !hasChangedKeys {
             settle { ($0.failed, $0.next, $0.isOpen, $0.tries) = ($0.failed + [$0.next].compactMap(\.self), nil, false, 0) }
-        } else if isCounted { settle { $0.tries -= 1 } }
+        }
         goBack(files)
     }
 

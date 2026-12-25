@@ -6,7 +6,7 @@ import Network
 
 /// A small HTTP server on this device alone, for as long as one test runs.
 final class TestServer: @unchecked Sendable {
-    enum Answer { case data(Data), redirect(String), cut(Data, of: Int), never }
+    enum Answer { case data(Data), redirect(String), cut(Data, of: Int) }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test server")
@@ -49,7 +49,6 @@ final class TestServer: @unchecked Sendable {
             case .data(let data): reply("200 OK", length: data.count, data)
             case .redirect(let to): reply("302 Found", "Location: \(to)\r\n", length: 0)
             case .cut(let data, let size): reply("200 OK", length: size, data)
-            case .never: break
             case nil: reply("404 Not Found", length: 0)
             }
         }

@@ -40,19 +40,19 @@ import Testing
         try await InterfaceUpdates(source: UpdateSource(server: server.url, keys: other ?? keys, lowest: lowest), interfaces: interfaces, disk: disk).check()
     }
 
-    private func leave(_ interfaces: Interfaces, isServerSilent: Bool = false) async {
-        await interfaces.watch(tick: .milliseconds(1), isActive: { true }, isServerSilent: { isServerSilent }) { _ in }
+    private func leave(_ interfaces: Interfaces) async {
+        await interfaces.watch(tick: .milliseconds(1), isActive: { true }) { _ in }
     }
 
     /// The present start shows it for so many seconds and is then closed.
-    private func close(afterSeen seconds: Int, isServerSilent: Bool = false) async {
+    private func close(afterSeen seconds: Int) async {
         await Task { [interfaces = interfaces!] in
             var seen = 0
             await interfaces.watch(tick: .milliseconds(1), isActive: {
                 if seen == seconds { withUnsafeCurrentTask { $0?.cancel() } }
                 seen += 1
                 return seen <= seconds
-            }, isServerSilent: { isServerSilent }) { _ in Issue.record("went back") }
+            }) { _ in Issue.record("went back") }
         }.value
     }
 
@@ -262,7 +262,7 @@ import Testing
         try offer([Offer(version: "1.3.9")], serial: 2)
         _ = try await check()
         interfaces = start()
-        await close(afterSeen: 6)
+        await close(afterSeen: 12)
         interfaces = start()
         try offer([], serial: 3, signedBy: Curve25519.Signing.PrivateKey())
         await #expect(throws: InterfaceUpdates.Refusal.signature) { try await check() }
@@ -279,7 +279,7 @@ import Testing
         try offer([Offer(version: "1.3.2")], serial: 2)
         _ = try await check()
         interfaces = start()
-        await close(afterSeen: 6)
+        await close(afterSeen: 12)
         try offer([], serial: 3)
         _ = try await check()
         #expect(text(of: interfaces) == "1.3.2" && interfaces.state.next == "1.3.2")
@@ -427,7 +427,7 @@ import Testing
         #expect(!interfaces.isOnTrial)
     }
 
-    /// Closed before it was in front for 5 seconds: that says nothing about the interface.
+    /// Closed before it was in front for 12 seconds: that says nothing about the interface.
     /// Every other start shows the last good one, in case it is the new one that ends the app.
     @Test func aStartThatEndsEarlyCondemnsNothing() async throws {
         try await use("1.3.1")
@@ -452,7 +452,7 @@ import Testing
         for time in 1...3 {
             interfaces = start()
             #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial)
-            await close(afterSeen: 5)
+            await close(afterSeen: 12)
             #expect(interfaces.state.tries == time)
             interfaces = start()
             #expect(text(of: interfaces) == "1.3.1" && !interfaces.isOnTrial)
@@ -465,12 +465,12 @@ import Testing
         #expect(interfaces.state.tries == 0 && start().isOnTrial)
     }
 
-    /// Three times 4 seconds, or in the background, are nothing; and a word at the third start is in time.
+    /// Three times 11 seconds, or in the background, are nothing; and a word at the third start is in time.
     @Test func aShortLookOrALateWordIsNoFailure() async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")])
         _ = try await check()
-        for seconds in [0, 4, 4, 4, 5, 5] {
+        for seconds in [0, 11, 11, 11, 12, 12] {
             interfaces = start()
             #expect(interfaces.isOnTrial)
             await close(afterSeen: seconds)
@@ -480,45 +480,32 @@ import Testing
         var seen = 0
         await interfaces.watch(tick: .milliseconds(1), isActive: {
             seen += 1
-            if seen == 12 { self.interfaces.ready() }
+            if seen == 19 { self.interfaces.ready() }
             return true
         }) { _ in Issue.record("went back") }
         #expect(text(of: start()) == "1.3.2" && start().state.failed == [] && start().state.tries == 0)
     }
 
-    /// Goes with Core PR 238, like the next one.
-    @Test func aStartWithASilentServerIsNotCounted() async throws {
+    /// Without a network a good interface needs about 10 seconds to say `app.ready`: closed before that, it has not failed.
+    @Test func oneThatReportsAfter10SecondsAndIsClosedAfter7HasNotFailed() async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")])
         _ = try await check()
-        for _ in 0..<4 {
+        for _ in 1...3 {
             interfaces = start()
-            await close(afterSeen: 6, isServerSilent: true)
-            _ = start()
-            // It answered for a while, and no longer at the end.
-            interfaces = start()
-            var seen = 0
-            await interfaces.watch(tick: .milliseconds(1), isActive: { seen += 1; return true }, isServerSilent: { seen > 10 }) { _ in }
+            #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial)
+            await close(afterSeen: 7)
             #expect(interfaces.state.tries == 0)
             _ = start()
         }
-        #expect(start().isOnTrial)
-    }
-
-    /// Goes with Core PR 238. It may have waited for an answer. The person gets the last good one, and this one another try.
-    @Test func aSilentServerCondemnsNothing() async throws {
-        try await use("1.3.1")
-        try offer([Offer(version: "1.3.2")])
-        _ = try await check()
         interfaces = start()
-        await leave(interfaces, isServerSilent: true)
-        #expect(text(of: interfaces) == "1.3.1" && interfaces.state.failed == [])
-        #expect(try await check() == nil)
-        #expect(text(of: start()) == "1.3.1")
-        interfaces = start()
-        #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial)
-        await leave(interfaces)
-        expectUnchanged()
+        var seen = 0
+        await interfaces.watch(tick: .milliseconds(1), isActive: {
+            seen += 1
+            if seen == 10 { self.interfaces.ready() }
+            return true
+        }) { _ in Issue.record("went back") }
+        #expect(text(of: start()) == "1.3.2" && start().state.failed == [])
     }
 
     /// The word of the page, or that it did not come, is written down as soon as there is room again.
@@ -970,7 +957,7 @@ import Testing
     }
 
     /// The trial goes on: the word keeps nothing, and without it the app's own comes back, not the one before.
-    @Test(arguments: ["word", "nothing", "silent server"]) func aTrialDuringTheChangeWritesNothingBack(_ end: String) async throws {
+    @Test(arguments: ["word", "nothing"]) func aTrialDuringTheChangeWritesNothingBack(_ end: String) async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")], serial: 2)
         _ = try await check()
@@ -979,10 +966,10 @@ import Testing
         var seen = 0, isChanged = false, back: URL?
         let watching = Task { [interfaces = interfaces!] in
             await interfaces.watch(tick: .milliseconds(1), isActive: {
-                if seen == 6 { return isChanged }
+                if seen == 13 { return isChanged }
                 seen += 1
                 return true
-            }, isServerSilent: { isChanged && end == "silent server" }) { back = $0 }
+            }) { back = $0 }
         }
         try await until("counted") { interfaces.state.tries == 1 }
         try offer([], serial: 3, signedBy: reserve)
@@ -1007,7 +994,7 @@ import Testing
         interfaces = start()
         try offer([], serial: 3, signedBy: reserve)
         _ = try await check()
-        await close(afterSeen: 6)
+        await close(afterSeen: 12)
         #expect(interfaces.state.tries == 0)
     }
 
