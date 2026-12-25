@@ -53,6 +53,20 @@ final class FakeSecrets: Secrets {
         #expect(try kept.device()?.refresh == "r2")
     }
 
+    /// Whose it is, and that something was cleared, is said while the server is asked.
+    @Test(arguments: [true, false]) func aRefreshChangesTheTokenAlone(_ isTaken: Bool) async throws {
+        let server = try await TestServer(), account = try account(server), body = tokens(2), over = refused("expired"), gate = DispatchSemaphore(value: 0)
+        try kept.save(.init(id: "d1", name: "iPhone", refresh: "r1", leftover: "u0"))
+        server.set("/oauth/token", .late(gate, isTaken ? body : over, isTaken ? 200 : 400))
+        let asked = Task { await trouble { try await account.token() } }
+        for _ in 0..<200 where server.heads.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        account.cleared("u0")
+        account.identify("u1")
+        gate.signal()
+        #expect(await asked.value == (isTaken ? nil : .ended("expired")))
+        #expect(try kept.device() == .init(id: "d1", name: "iPhone", user: "u1", refresh: isTaken ? "r2" : nil))
+    }
+
     @Test func aTokenThatIsOldOrRefusedIsRenewed() async throws {
         let server = try await TestServer(), account = try account(server), old = tokens(2, for: 20), new = tokens(3)
         server.set("/oauth/token", .made { $0.contains("refresh_token=r1&") ? (200, "", old) : (200, "", new) })

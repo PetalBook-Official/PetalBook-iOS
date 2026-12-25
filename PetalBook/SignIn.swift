@@ -81,18 +81,20 @@ import WebKit
     func goOn(_ content: WKUserContentController) {
         guard clearing.isUnderWay else {
             guard let other = account.leftover else { return }
-            clearing.prepare(content)
+            let prepared = clearing.prepare(content)
             clearedTurn = account.turn
             Task {
-                await clearing.clearStored(keepsTab: false)
+                _ = await clearing.clearStored(keepsTab: false)
+                guard await clearing.isDone(prepared) else { return }
                 clearing.whenWritten { [account] in account.cleared(other) }
             }
             return
         }
-        let stored = clearing.stored
-        clearing.prepare(content, stored)
+        let isHalf = !clearing.isSignedOut, turn = clearing.turn
+        // Whoever signed in since may have typed something.
+        let stored = clearing.stored == .everything && !isHalf && account.isSignedIn ? .butUnsent : clearing.stored
+        let prepared = clearing.prepare(content, stored)
         clearing.clearFiles()
-        let isHalf = !clearing.isSignedOut
         if isHalf {
             // The mark stays when the keychain cannot be read yet, and the next start tries again.
             guard (try? account.signOut()) != nil else { return }
@@ -102,8 +104,8 @@ import WebKit
             await scheme.cookies.ready()
             await scheme.cookies.isKept()
             if isHalf { clearing.signedOut() }
-            await clearing.clearStored(stored, keepsTab: false)
-            clearing.end()
+            _ = await clearing.clearStored(stored, keepsTab: false)
+            if await clearing.isDone(prepared) { clearing.end(of: turn) }
         }
     }
 
@@ -212,6 +214,8 @@ import WebKit
 
     /// The page goes on with a session of the account's, and with nothing of somebody else.
     private func show(_ session: HTTPCookie) async {
+        // What is still being fetched is for the person before.
+        if clearedTurn != account.turn, account.leftover != nil { scheme.person += 1 }
         await scheme.cookies.replaceSession(session)
         let turn = account.turn
         if account.user == nil, let token = try? await account.token(),
@@ -219,8 +223,9 @@ import WebKit
            let user = answer.read(Whose.self)?.user?.id, account.turn == turn { account.identify(user) }
         if account.turn == turn, clearedTurn != turn, let other = account.leftover {
             clearedTurn = turn
-            await clearing.clearStored(keepsTab: true)
-            clearing.whenWritten { [account] in account.cleared(other) }
+            clearing.clearFiles()
+            // Else the next start clears it.
+            if await clearing.clearStored(keepsTab: true) { clearing.whenWritten { [account] in account.cleared(other) } }
         }
         planRenewal()
     }
@@ -397,9 +402,10 @@ import WebKit
         let told = Task { await end() }
         await scheme.cookies.removeAll()
         clearing.signedOut()
-        await clearing.clearStored(stored, keepsTab: false)
+        let isCleared = await clearing.clearStored(stored, keepsTab: false)
         clearing.clearFiles()
-        clearing.end()
+        // Else the mark stays, and the next start clears it.
+        if isCleared { clearing.end() }
         unsent = 0
         await Self.atMost(.seconds(2)) { await told.value }
         tell(nil)

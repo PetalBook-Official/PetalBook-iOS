@@ -60,14 +60,12 @@ import Foundation
         let found: Credentials.Device?
         // Not readable, as before the first unlock, is not "nobody".
         do { found = try kept.device() } catch { return .failure(.offline) }
-        guard var device = found else { return .failure(.ended(nil)) }
-        guard let refresh = device.refresh, refresh != unknown else { return .failure(.ended(nil)) }
+        guard let refresh = found?.refresh, refresh != unknown else { return .failure(.ended(nil)) }
         let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", server.client)]
         guard let answer = try? await server.post("/oauth/token", form: form), turn == mine else { return .failure(.offline) }
         if answer.status == 200, let tokens = answer.read(Tokens.self), !tokens.refresh_token.isEmpty, !tokens.access_token.isEmpty {
             // The new one first: the one before is good only until the new one is used.
-            device.refresh = tokens.refresh_token
-            do { try kept.save(device) } catch { return .failure(.offline) }
+            do { try change(to: tokens.refresh_token) } catch { return .failure(.offline) }
             take(tokens)
             Task { await revokeWaiting() }
             return .success(tokens.access_token)
@@ -76,12 +74,18 @@ import Foundation
         let reason = answer.read(Refusal.self)?.petalbook_reason
         access = nil
         if let reason, Self.final.contains(reason) {
-            device.refresh = nil
-            try? kept.save(device)
+            try? change(to: nil)
         } else if reason == nil {
             unknown = refresh
         }
         return .failure(.ended(reason))
+    }
+
+    /// The token alone: whose it is, and that something was cleared, may have been noted while the server was asked.
+    private func change(to refresh: String?) throws {
+        guard var device = try kept.device() else { return }
+        device.refresh = refresh
+        try kept.save(device)
     }
 
     private struct Refusal: Decodable { let petalbook_reason: String? }

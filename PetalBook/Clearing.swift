@@ -35,8 +35,12 @@ import WebKit
         return Stored(rawValue: mark[1]) ?? .butUnsent
     }
 
+    /// Which sign-out it is.
+    private(set) var turn = 0
+
     func begin(_ stored: Stored = .butUnsent) throws {
         ending?.cancel()
+        turn += 1
         try FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([0, stored.rawValue]).write(to: mark, options: [.atomic, .noFileProtection])
     }
@@ -49,7 +53,10 @@ import WebKit
     var written = Duration.seconds(5)
     /// Not for the mark of the next sign-out.
     private var ending: Task<Void, Never>?
-    func end() { ending = whenWritten { [weak self] in self?.giveUp() } }
+    func end(of turn: Int? = nil) {
+        guard turn ?? self.turn == self.turn else { return }
+        ending = whenWritten { [weak self] in self?.giveUp() }
+    }
 
     @discardableResult func whenWritten(_ work: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task { [written] in
@@ -82,22 +89,43 @@ import WebKit
         """
     }
 
-    /// Before the first page of a start that has something to clear.
-    func prepare(_ content: WKUserContentController, _ stored: Stored = .butUnsent) {
-        guard stored != .nothing else { return }
-        content.addUserScript(WKUserScript(source: Self.script(stored, keepsTab: false, once: UUID().uuidString), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+    /// Before the first page of a start that has something to clear. `isPrepared` says whether that was done.
+    func prepare(_ content: WKUserContentController, _ stored: Stored = .butUnsent) -> String? {
+        guard stored != .nothing else { return nil }
+        let id = UUID().uuidString
+        content.addUserScript(WKUserScript(source: Self.script(stored, keepsTab: false, once: id), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        return id
+    }
+
+    /// Waits for the first page, which comes some time after the start. Without one it is not done.
+    func isDone(_ prepared: String?) async -> Bool {
+        guard let prepared else { return true }
+        for _ in 0..<300 {
+            if let page = page(), AppScheme.route(page.url ?? AppScheme.start) != .none,
+               let done = try? await page.callAsyncJavaScript("return localStorage.getItem('app.cleared')", contentWorld: .defaultClient) as? String,
+               done == prepared { return true }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
     }
 
     /// Of the page's store all but the cookies, which are the caller's. `keepsTab`: the page goes on for somebody else.
-    func clearStored(_ stored: Stored = .butUnsent, keepsTab: Bool) async {
+    /// False when the page did not clear what it stored: there is none, or its process has ended.
+    func clearStored(_ stored: Stored = .butUnsent, keepsTab: Bool) async -> Bool {
         guard stored != .nothing else {
-            return await store.removeData(ofTypes: Self.caches, modifiedSince: .distantPast)
+            await store.removeData(ofTypes: Self.caches, modifiedSince: .distantPast)
+            return true
         }
+        var isDone = false
         if let page = page(), AppScheme.route(page.url ?? AppScheme.start) != .none {
-            _ = try? await page.callAsyncJavaScript(Self.script(stored, keepsTab: keepsTab), contentWorld: .defaultClient)
+            do {
+                _ = try await page.callAsyncJavaScript(Self.script(stored, keepsTab: keepsTab), contentWorld: .defaultClient)
+                isDone = true
+            } catch {}
         }
         let others = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage])
         await store.removeData(ofTypes: others, modifiedSince: .distantPast)
+        return isDone
     }
 
     private static let caches: Set = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache,

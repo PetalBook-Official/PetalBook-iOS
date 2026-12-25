@@ -171,7 +171,10 @@ import WebKit
         await cookies.ready()
         let whose = person
         let (temporary, response) = try await session.download(for: request)
-        guard whose == person else { throw CancellationError() }
+        guard whose == person else {
+            try? FileManager.default.removeItem(at: temporary)
+            throw CancellationError()
+        }
         cookies.keep()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let file = try FileOffers.place(for: http.suggestedFilename)

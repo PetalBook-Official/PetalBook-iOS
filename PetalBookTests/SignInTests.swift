@@ -68,7 +68,7 @@ private final class SignInServer: @unchecked Sendable {
         var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")) }
 
         /// `after`: the next start of that one.
-        init(_ server: SignInServer, after: App? = nil) async throws {
+        init(_ server: SignInServer, after: App? = nil, written: Duration = .seconds(5)) async throws {
             secrets = after?.secrets ?? FakeSecrets()
             folder = after?.folder ?? URL.temporaryDirectory.appending(path: UUID().uuidString)
             store = after?.store ?? .nonPersistent()
@@ -81,6 +81,7 @@ private final class SignInServer: @unchecked Sendable {
             let app = AppServer(server.http.url, timeout: 3)
             account = Account(server: app, kept: Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")))
             clearing = Clearing(mark: folder.appending(path: "out"), store: store, temporary: folder.appending(path: "tmp"))
+            clearing.written = written
             signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, clearing: clearing)
             signIn.goOn(configuration.userContentController)
             web = WKWebView(frame: .zero, configuration: configuration)
@@ -287,7 +288,9 @@ private final class SignInServer: @unchecked Sendable {
         if isSignedOut { app.clearing.signedOut() }
         let next = try await App(server, after: app)
         let left = try await next.run(Self.left) ?? ""
-        #expect(left.contains("pb.space") == keep && left.contains("pb.capture.u1") == keep && left.contains("pb.draft2.b") == keep)
+        #expect(left.contains("pb.space") == keep && left.contains("pb.draft2.b") == keep)
+        // Somebody signed in since, and it may be theirs.
+        #expect(left.contains("pb.capture.u1") == (keep || isSignedOut))
         #expect(await next.signIn.renew() == (isSignedOut ? .ok : .ended))
     }
 
@@ -627,6 +630,54 @@ private final class SignInServer: @unchecked Sendable {
         server.reset("/api/app/session")
         #expect(await app.signIn.renew() == .ok)
         #expect(result(await app.signIn.finish()) == "done")
+    }
+
+    /// Without a sign-out between the two.
+    @Test func whatIsFetchedForThePersonBeforeIsNotOfferedToTheNext() async throws {
+        let server = try await SignInServer(), app = try await App(server), gate = DispatchSemaphore(value: 0)
+        try await app.enterAndFinish()
+        let file = app.folder.appending(path: "tmp/x/report.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        server.http.set("/api/big", .late(gate, "x"))
+        let fetched = Task { try await app.scheme.download(URL(string: "/api/big", relativeTo: AppScheme.start)!.absoluteURL) }
+        try await until { !server.heads("/api/big").isEmpty }
+        server.person("u2", "d2")
+        try await app.enterAndFinish()
+        gate.signal()
+        await #expect(throws: CancellationError.self) { try await fetched.value }
+        #expect(!FileManager.default.fileExists(atPath: file.path()))
+    }
+
+    /// The page could not clear what it stored: that is not taken for done.
+    @Test func aClearingThatFailedIsDoneAtTheNextStart() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.clearing.written = .milliseconds(10)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        _ = try await app.web.callAsyncJavaScript("Storage.prototype.removeItem = () => { throw new Error('gone') }", contentWorld: .defaultClient)
+        server.person("u2", "d2")
+        try await app.enterAndFinish()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await app.run(Self.left)?.contains("pb.space") == true)
+        #expect(app.account.leftover == "u1")
+        let next = try await App(server, after: app, written: .milliseconds(10))
+        #expect(try await next.run(Self.left)?.contains("pb.space") == false)
+        try await until { next.account.leftover == nil }
+    }
+
+    @Test func aSignOutWhoseClearingFailedGoesOnAtTheNextStart() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.clearing.written = .milliseconds(10)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        _ = try await app.web.callAsyncJavaScript("Storage.prototype.removeItem = () => { throw new Error('gone') }", contentWorld: .defaultClient)
+        try await app.signIn.signOut(keep: false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(app.clearing.isUnderWay && app.clearing.isSignedOut)
+        let next = try await App(server, after: app, written: .milliseconds(10))
+        #expect(try await next.run(Self.left) == "app.cleared|0")
+        try await until { !next.clearing.isUnderWay }
     }
 
     @Test func whatSomebodyElseLeftIsClearedAtTheNextStart() async throws {

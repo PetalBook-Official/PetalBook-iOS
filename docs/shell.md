@@ -86,7 +86,12 @@ app works fully without updates, and they can be turned off for iOS.
   (`keep: true`) the page's storage is left as it is, else all of it goes. Without a connection the token waits, for nothing
   else, until it can be revoked. A sign-out that is cut off goes on at the next start.
 - **When somebody else signs in**, what the person before left in the page is cleared in
-  the same way, also when the app was ended in between.
+  the same way, also when the app was ended in between. What the page could not clear is
+  cleared at the next start.
+- **Known limit:** when somebody signs in again, the answer to it is lost, and there is no
+  connection for more than 55 seconds after that, they have to sign in once more. No text
+  is lost. The server does not let the old token live on for it: whoever held that token
+  would get the new sign-in.
 - **An app that was deleted and installed again** starts signed out and revokes the token
   it finds.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
