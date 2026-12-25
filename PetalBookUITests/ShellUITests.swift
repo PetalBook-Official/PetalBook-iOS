@@ -76,14 +76,38 @@ import XCTest
         XCTAssertTrue(page.waitForExistence(timeout: 30), "a second press does not go to the first page")
 
         // What opens over the page takes the bar's room, and is no place to be at.
-        for name in ["Search", "New"] {
-            entry(name).tap()
-            waitForBar(false, "the bar is over \(name)")
-            shot(name.lowercased())
-            closeWhatIsOver()
-            waitForBar(true, "no bar after \(name)")
-            XCTAssertTrue(entry("Home").isSelected)
+        entry("Search").tap()
+        waitForBar(false, "the bar is over the search")
+        shot("search")
+        closeWhatIsOver()
+        waitForBar(true, "no bar after the search")
+        XCTAssertTrue(entry("Home").isSelected)
+    }
+
+    /// In an app that has just started: nothing in the page was pressed for the note, and its keyboard comes all the same.
+    func testNewOffersItsChoicesInTheSystemsMenu() throws {
+        try onlyInANarrowWindow()
+        _ = app.signIn()
+        waitForBar(true, "no bar at home")
+        let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quick note'")).firstMatch
+        entry("New").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "no menu")
+        for name in ["Home", "Search", "New", "Notifications", "Me"] {
+            XCTAssertFalse(entry(name).frame.intersects(note.frame), "the menu is over \(name)")
         }
+        shot("new")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(entry("Home").isSelected, "New is no place to be at")
+
+        entry("New").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "no menu the second time")
+        note.tap()
+        app.waitForKeyboard(5, "the note has no keyboard")
+        shot("note")
+        closeWhatIsOver()
+        waitForBar(true, "no bar after the note")
+        XCTAssertTrue(entry("Home").isSelected)
     }
 
     /// A closed iPhone Duo, the only phone whose window is this wide for its height.
