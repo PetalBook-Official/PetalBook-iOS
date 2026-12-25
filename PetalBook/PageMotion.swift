@@ -9,8 +9,8 @@ struct PageMotion: Equatable {
     /// How long it takes, in ms, and the four numbers of a CSS `cubic-bezier`: what a web had that does not say them.
     var duration = 320.0
     var curve = [0.32, 0.72, 0, 1]
-    /// The web says right after it what the bar is to show. A bar that changes later does so for another reason.
-    let end = ContinuousClock.now + .milliseconds(100)
+    /// The web says after it what the bar is to show, once it has drawn the page. A bar that changes later does so for another reason.
+    let end = ContinuousClock.now + .milliseconds(250)
 
     enum Told: Equatable {
         /// The same page: nothing comes.

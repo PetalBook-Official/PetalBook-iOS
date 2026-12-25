@@ -421,6 +421,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // In the background the system turns the app only to take its own pictures.
         // The entry it belongs to moves.
         choices.dismiss()
+        // Made for the width that goes.
+        tabBar.mask = nil
         guard ShellRules.turns(view.bounds.size, to: size), UIApplication.shared.applicationState != .background else { return }
         holdPicture()
         coordinator.animate { [weak self] _ in
@@ -770,22 +772,19 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides, atSide: strip != nil)
         guard changed || shows != barIsShown else { return }
         barIsShown = shows
+        // On its way out it hears no press: one is meant for the page that covers it, and a mask does not stop it.
+        nav.isUserInteractionEnabled = shows
         if !shows || changed { choices.dismiss() }
         // With its page, or down and out. In the strip the system holds its bar in place against any move: there it comes with a
         // fade and goes at once, as what the system draws of a pressed entry does not fade with it.
         let size = tabBar.bounds.size, page = page.flatMap { $0.isOver() ? nil : $0 }
         let away = page.map { ShellRules.barAway(shows: shows, how: $0.how, width: size.width) }
-        // Not where the last motion was cut short: the edge of the page on top is not known there.
-        let cut = away?.isCovered == true && (nav.isHidden || nav.transform.isIdentity) ? UIView() : nil
-        cut?.backgroundColor = .black
         let place = { [tabBar] (shown: Bool) in
             guard nav === tabBar else { return nav.alpha = shown ? 1 : 0 }
             nav.transform = shown ? .identity : away.map { CGAffineTransform(translationX: $0.x, y: 0) } ?? CGAffineTransform(translationX: 0, y: size.height)
         }
-        let uncover = { (whole: Bool) in
-            // Up to the edge of the page on top, and with room for the shadow elsewhere.
-            cut?.frame = CGRect(x: -size.width, y: -50, width: size.width * (whole ? 2 : 4 / 3), height: size.height + 100)
-        }
+        // Up to the edge of the page on top, and with room for the shadow elsewhere.
+        let uncovered = { (whole: Bool) in CGRect(x: -size.width, y: -50, width: size.width * (whole ? 2 : 4 / 3), height: size.height + 100) }
         guard animated, !changed, shows || nav === tabBar, !UIAccessibility.isReduceMotionEnabled else {
             slide?.stopAnimation(true)
             tabBar.mask = nil
@@ -794,11 +793,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
             return
         }
         slide?.stopAnimation(true)
+        if away?.isCovered != true || nav !== tabBar {
+            tabBar.mask = nil
+        } else if tabBar.mask == nil {
+            let cut = UIView(frame: uncovered(!nav.isHidden))
+            cut.backgroundColor = .black
+            tabBar.mask = cut
+        }
+        // (A motion that another one cut short goes on from where it is, and so does its edge.)
         if nav.isHidden { place(false) }
-        uncover(!shows)
         nav.isHidden = false
-        if nav === tabBar { tabBar.mask = cut }
-        let move = { place(shows); uncover(shows) }
+        let move = { [tabBar] in
+            place(shows)
+            tabBar.mask?.frame = uncovered(shows)
+        }
         let animator = page?.animator(move) ?? {
             let animator = curve ?? ShellRules.barMotion(shows: shows)
             animator.addAnimations(move)

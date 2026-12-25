@@ -66,12 +66,42 @@ import UIKit
         for shown in [false, true] {
             shell.pageMotion = PageMotion(how: how, began: Date.now.timeIntervalSince1970 * 1000)
             goes(shown)
-            #expect(shell.tabBar.transform.ty == 0)
-            #expect((shell.tabBar.mask != nil) == (shown == (how == .back)))
+            // As it is now on its way to its place, or to where it waits beside the screen.
+            let width = shell.tabBar.bounds.width, covered = shown == (how == .back)
+            #expect(shell.tabBar.transform == (shown ? .identity : CGAffineTransform(translationX: covered ? -width / 3 : width, y: 0)))
+            #expect(shell.tabBar.mask?.frame.maxX == (covered ? shown ? width : width / 3 : nil))
+            #expect(shell.tabBar.isUserInteractionEnabled == shown)
             try await Task.sleep(for: .milliseconds(900))
             #expect(shell.tabBar.mask == nil && shell.tabBar.isHidden != shown)
             #expect(!shown || shell.tabBar.transform.isIdentity)
         }
+    }
+
+    /// Back is pressed while the page still comes: the edge of that page goes back from where it is.
+    @Test func aMotionCutShortGoesOnFromWhereItIs() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene), shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        window.rootViewController = shell
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        guard window.bounds.width < ShellRules.wide else { return }
+        func goes(_ shown: Bool, _ how: PageMotion.How? = nil) {
+            shell.pageMotion = how.map { PageMotion(how: $0, began: Date.now.timeIntervalSince1970 * 1000, duration: 2000) }
+            shell.set(NavBar(active: "home", visible: shown, unread: 0, canCreate: true))
+        }
+        goes(true)
+        try await Task.sleep(for: .milliseconds(100))
+        goes(false, .open)
+        let cut = try #require(shell.tabBar.mask)
+        try await Task.sleep(for: .milliseconds(300))
+        let width = shell.tabBar.bounds.width, edge = try #require(cut.layer.presentation()).frame.maxX
+        #expect(edge < width - 1 && edge > width / 3 + 1)
+        goes(true, .back)
+        #expect(shell.tabBar.mask === cut)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try #require(cut.layer.presentation()).frame.maxX < width - 1, "it did not jump")
     }
 
     /// `cubic-bezier` at a time, both from 0 to 1.
