@@ -19,7 +19,7 @@ import Foundation
     private static let final: Set = ["device_signed_out", "expired", "reuse_detected", "replaced", "account_deleted"]
 
     private let server: AppServer
-    private let kept: Credentials
+    let kept: Credentials
     private var access: (token: String, until: ContinuousClock.Instant)?
     private var refreshing: Task<Result<String, Trouble>, Never>?
     private var revoking: Task<Void, Never>?
@@ -74,21 +74,50 @@ import Foundation
         let reason = answer.read(Refusal.self)?.petalbook_reason
         access = nil
         if let reason, Self.final.contains(reason) {
-            try? change(to: nil)
+            try? change(to: nil, ended: end(answer, reason))
         } else if reason == nil {
             unknown = refresh
         }
+        lastEnd = reason.map { end(answer, $0) }
         return .failure(.ended(reason))
     }
 
+    /// What the last refusal of the token said of the copies. Nil: nothing may be concluded from it.
+    private(set) var lastEnd: Engine.End?
+
+    private func end(_ answer: AppServer.Answer, _ reason: String) -> Engine.End {
+        let said = answer.read(Refusal.self)
+        return .init(code: reason, copies: said?.copies ?? "", remove: said?.remove ?? [])
+    }
+
+    /// For the engine of this person. Nothing is said of a sign-in that is another one by now.
+    func tokenForEngine(of person: String, after refused: String?) async -> Engine.Token {
+        let device: Credentials.Device?
+        do { device = try kept.device() } catch { return .notNow }
+        guard let device, device.user == person else { return .none }
+        guard device.refresh != nil else { return device.ended.map { .ended($0) } ?? .none }
+        let mine = turn
+        do {
+            let token = try await token(after: refused)
+            return turn == mine && user == person ? .token(token) : .none
+        } catch {
+            guard case .ended(.some) = error, turn == mine, let lastEnd else { return .none }
+            return .ended(lastEnd)
+        }
+    }
+
     /// The token alone: whose it is, and that something was cleared, may have been noted while the server was asked.
-    private func change(to refresh: String?) throws {
+    private func change(to refresh: String?, ended: Engine.End? = nil) throws {
         guard var device = try kept.device() else { return }
         device.refresh = refresh
+        device.ended = ended
         try kept.save(device)
     }
 
-    private struct Refusal: Decodable { let petalbook_reason: String? }
+    private struct Refusal: Decodable {
+        let petalbook_reason, copies: String?
+        let remove: [String]?
+    }
 
     private func take(_ tokens: Tokens) {
         // A little less, for the way to the server.
@@ -121,7 +150,7 @@ import Foundation
     /// gives one id to one person only. Stored before anything is asked with it.
     func adopt(id: String, name: String, _ tokens: Tokens) throws {
         let before = try kept.device(), isSame = before?.id == id
-        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, refresh: tokens.refresh_token,
+        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, userName: isSame ? before?.userName : nil, refresh: tokens.refresh_token,
                             former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id })))
         changeTurn()
         take(tokens)
@@ -129,9 +158,10 @@ import Foundation
     }
 
     /// Whose sign-in this is. The same person can come back as another device.
-    func identify(_ user: String) {
+    func identify(_ user: String, _ name: String? = nil) {
         guard var device = try? kept.device() else { return }
         device.user = user
+        device.userName = name ?? device.userName
         if device.leftover == user { device.leftover = nil }
         try? kept.save(device)
     }

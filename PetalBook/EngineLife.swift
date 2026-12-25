@@ -17,6 +17,19 @@ enum EngineFolder {
     }
 }
 
+/// Time the system gives for what must not be cut off when the app is left.
+@MainActor final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
+    }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// Tells an engine what becomes of the app: it is paused in the background, before the system stops the app, and goes on in
 /// front.
 @MainActor final class EngineLife: NSObject {

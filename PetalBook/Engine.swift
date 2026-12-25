@@ -24,7 +24,7 @@ final class Engine: Sendable {
         case none
     }
 
-    struct End: Sendable, Encodable {
+    struct End: Sendable, Codable, Equatable {
         var code = "", message = ""
         /// What the server's answer says of the copies, as it stands there. Nothing is the same as "keep".
         var copies = "", remove: [String] = []
@@ -53,6 +53,9 @@ final class Engine: Sendable {
             var state, reason, error: String
             /// So many files of so many are here of a first copy. 0 of 0: not known yet.
             var files, of, unsent: Int
+            /// Of those that are not sent, the ones the server does not take; the pages of which both versions were kept; and
+            /// the texts kept beside the space that the person was not told of yet.
+            var held = 0, conflicts = 0, aside = 0
             /// Milliseconds since 1970, or 0.
             var synced, keptUntil, next: Int64
         }
@@ -104,6 +107,8 @@ final class Engine: Sendable {
             /// The engine, or the body, is closed.
             case closed
             case paused, unsent
+            /// Signed out, but not every file is deleted yet.
+            case left
             case noCopy = "no_copy", diskFull = "disk_full"
             /// The server ended the sign-in, or refused this one thing. `server` is its own code.
             case ended, refused
@@ -139,6 +144,7 @@ final class Engine: Sendable {
     private struct Options: Encodable {
         var dir, origin, person, name, device, version, os: String
         var bridge = 1
+        var writes: Bool
     }
 
     /// Opens the account in a folder of `EngineFolder`. No server is asked.
@@ -146,14 +152,14 @@ final class Engine: Sendable {
     /// Both closures are called from any thread, also before this returns, and are held until the engine is closed: they
     /// must not hold the engine. `changed` may be called once more after `close` returned.
     static func open(
-        _ account: Account, in folder: URL, device: String,
+        _ account: Account, in folder: URL, device: String, writes: Bool = false,
         token: @escaping @Sendable (_ fresh: Bool) async -> Token, changed: @escaping @Sendable () -> Void = {}
     ) async throws -> Engine {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let options = Options(
             dir: folder.path(percentEncoded: false), origin: account.origin, person: account.person, name: account.name, device: device,
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-            os: "\(system.majorVersion).\(system.minorVersion)")
+            os: "\(system.majorVersion).\(system.minorVersion)", writes: writes)
         let number = Library.host(.init(token: token, changed: changed))
         do {
             try await Library.call { PBOpen($0, number, Library.text(options)) }
@@ -178,17 +184,32 @@ final class Engine: Sendable {
     }
 
     /// Deletes everything that is kept of the account, and closes the engine. It needs no network, but tells the server when
-    /// that answers soon, so `token` still answers meanwhile. After an error the rest is deleted by the next `open` of any
-    /// account, or by `forget`.
-    func signOut() async throws {
-        try await Library.call(mayStop: false) { PBSignOut($0, number) }
+    /// that answers soon, so `token` still answers meanwhile. After `left` the rest is deleted by the next `open` of any
+    /// account, or by `forget`. After any other error nothing was deleted, and the engine goes on.
+    ///
+    /// `place`: a new folder for `Leaving.export`, outside of the engine's.
+    func signOut(_ how: Leaving = .notAsked, to place: URL? = nil) async throws {
+        do {
+            try await Library.call(mayStop: false) { PBSignOut($0, number, how.rawValue, place?.path(percentEncoded: false) ?? "") }
+        } catch let failure as Failure where failure.code != .left { throw failure } catch {
+            over()
+            throw error
+        }
+        over()
+    }
+
+    private func over() {
         isOver.store(true, ordering: .relaxed)
         Library.leave(number)
     }
 
+    /// What the person wants done with what the server does not have. `notAsked` and `send` fail with `unsent` when there is
+    /// some left.
+    enum Leaving: String { case notAsked = "", send, export, discard }
+
     /// `signOut` for an account that is not open.
-    static func forget(_ account: Account, in folder: URL) async throws {
-        try await Library.call(mayStop: false) { PBForget($0, folder.path(percentEncoded: false), account.origin, account.person) }
+    static func forget(_ account: Account, in folder: URL, _ how: Leaving = .notAsked, to place: URL? = nil) async throws {
+        try await Library.call(mayStop: false) { PBForget($0, folder.path(percentEncoded: false), account.origin, account.person, how.rawValue, place?.path(percentEncoded: false) ?? "") }
     }
 
     /// The spaces that may be kept. The server is asked.
@@ -201,6 +222,9 @@ final class Engine: Sendable {
 
     /// Deletes a copy. `unsent`: it may be the last one of its space, and goes only when `sure` says that the person knows.
     func drop(_ id: String, sure: Bool = false) async throws { try await Library.call { PBDrop($0, number, id, sure ? 1 : 0) } }
+
+    /// Writes what is only on this device of a copy to a new folder outside of the engine's, as files. Nothing is deleted.
+    func export(_ id: String, to place: URL) async throws { try await Library.call { PBExport($0, number, id, place.path(percentEncoded: false)) } }
 
     /// Brings all copies in step now, and returns when that is done.
     func syncNow() async throws { try await Library.call { PBSyncNow($0, number) } }
@@ -227,10 +251,15 @@ final class Engine: Sendable {
     /// Goes on. A `pause` that still waits is cancelled.
     func resume() { PBResume(number) }
 
-    /// Answers a request of the web app from what is on the device. Only reading is answered.
-    func handle(_ request: Request) async throws -> Response {
+    /// Answers a request of the web app from what is on the device. `body`: that of the request, as it came.
+    func handle(_ request: Request, _ body: Data? = nil) async throws -> Response {
         struct Answer: Decodable { var status: Int, header: [String: String], body: Int64 }
-        let answer: Answer = try Library.read(await Library.call { PBHandle($0, number, Library.text(request)) })
+        let answer: Answer = try Library.read(await Library.call { call in
+            guard let body else { return PBHandle(call, number, Library.text(request), nil, 0) }
+            // One that is empty is a body too.
+            var bytes = body.isEmpty ? Data([0]) : body
+            bytes.withUnsafeMutableBytes { PBHandle(call, number, Library.text(request), $0.baseAddress, Int64(body.count)) }
+        })
         return Response(status: answer.status, header: answer.header, body: Body(answer.body))
     }
 
@@ -269,7 +298,11 @@ private enum Library {
             let host = waiting.withLock { $0.hosts[engine] }
             Task.detached { PBTokenAnswer(request, text(TokenAnswer(await host?.token(fresh != 0) ?? .none))) }
         },
-        { engine in waiting.withLock { $0.hosts[engine] }?.changed() })
+        { engine in waiting.withLock { $0.hosts[engine] }?.changed() },
+        { request, head in if let head { EngineNetwork.shared.send(request, Data(bytes: head, count: strlen(head))) } },
+        { request in EngineNetwork.shared.stop(request) },
+        { request in EngineNetwork.shared.more(request) },
+        { isError, line in if let line { EngineLog.write(isError != 0, String(cString: line)) } })
 
     private struct TokenAnswer: Encodable {
         var token: String?, notNow: Bool?, ended: Engine.End?

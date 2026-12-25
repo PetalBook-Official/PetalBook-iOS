@@ -2,7 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 import WebKit
 
-/// Serves `petalbook://app/`: the files of the interface, and `/api/…` from the server.
+/// Serves `petalbook://app/`: the files of the interface, `/api/…` from the server, and `/device/api/…` from the engine on
+/// this device.
 @MainActor final class AppScheme: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "petalbook"
     nonisolated static let start = URL(string: "petalbook://app/")!
@@ -32,6 +33,10 @@ import WebKit
     var attempt: Attempt?
     /// The last session that was made in a sign-in, also after the server forgot the sign-in.
     var signInSession: String?
+    /// The engine, and whether it takes nothing new just now. Nil: there is none for whoever the page is.
+    var engine: () async -> Engine? = { nil }
+    var isEngineHeld: () -> Bool = { false }
+    private var asked: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// What was fetched for somebody who signed out is not kept.
     var person = 0
 
@@ -63,7 +68,11 @@ import WebKit
         cookies = ServerCookies(store)
     }
 
-    enum Route: Equatable { case server, file(String), none }
+    enum Route: Equatable { case server, device, file(String), none
+
+        /// An answer of the server or of the engine: never a page, nor a frame.
+        var isData: Bool { self == .server || self == .device }
+    }
 
     /// The server's part of the address, a file of the interface, or nothing of ours.
     static func route(_ url: URL) -> Route {
@@ -77,6 +86,8 @@ import WebKit
         // not mind the case, or a second slash.
         if parts.first == "oauth" || parts.starts(with: ["api", "app"]) { return .none }
         if path.hasPrefix("/api/") { return .server }
+        // Nothing else that looks like it: the engine reads the address as it is.
+        if parts.first == "device" { return path.hasPrefix("/device/api/") && url.path().hasPrefix("/device/api/") ? .device : .none }
         #if DEBUG
         if path.hasPrefix("/probe/") { return .server }
         #endif
@@ -90,6 +101,7 @@ import WebKit
         #endif
         switch Self.route(url) {
         case .server: forward(task)
+        case .device: ask(task)
         case .file(let path): serve(path, to: task)
         case .none: answer(task, status: 404, type: "text/plain", Data())
         }
@@ -98,6 +110,7 @@ import WebKit
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         // A task that was stopped must not be told anything more: WebKit raises an exception.
         early.removeAll { $0 === task }
+        if let asked = asked.removeValue(forKey: ObjectIdentifier(task)) { return asked.cancel() }
         guard let id = byTask.removeValue(forKey: ObjectIdentifier(task)) else { return }
         unanswered.remove(id)
         byTransfer.removeValue(forKey: id)?.transfer.cancel()
@@ -132,12 +145,98 @@ import WebKit
         }
     }
 
-    private func answer(_ task: any WKURLSchemeTask, status: Int, type: String, _ data: Data) {
+    private func answer(_ task: any WKURLSchemeTask, status: Int, type: String, _ data: Data, more: [String: String] = [:]) {
         let headers = ["Content-Type": type, "Content-Length": "\(data.count)", "Cache-Control": "no-cache",
-                       "Content-Security-Policy": Self.policy, "X-Content-Type-Options": "nosniff"]
+                       "Content-Security-Policy": Self.policy, "X-Content-Type-Options": "nosniff"].merging(more) { $1 }
         task.didReceive(HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
         task.didReceive(data)
         task.didFinish()
+    }
+
+    // MARK: The device
+
+    /// Of a page of ours alone, in the window itself. A frame with somebody else's content has another origin, or none.
+    static func mayAskDevice(_ request: URLRequest) -> Bool {
+        guard let page = request.mainDocumentURL, page.scheme?.lowercased() == scheme, page.host()?.lowercased() == "app" else { return false }
+        return ["Origin", "Referer"].allSatisfy {
+            guard let said = request.value(forHTTPHeaderField: $0) else { return true }
+            return said == "petalbook://app" || said.hasPrefix("petalbook://app/")
+        }
+    }
+
+    /// The request as the engine gets it: the address as it was written, and no credential.
+    static func engineRequest(for original: URLRequest) -> Engine.Request? {
+        guard let url = original.url else { return nil }
+        let query = url.query(percentEncoded: true).map { "?" + $0 } ?? ""
+        let header = (original.allHTTPHeaderFields ?? [:]).filter { !own.contains($0.key.lowercased()) }
+        return .init(method: original.httpMethod ?? "GET", path: url.path(percentEncoded: true) + query, header: header)
+    }
+
+    private func ask(_ task: any WKURLSchemeTask) {
+        guard Self.mayAskDevice(task.request), let request = Self.engineRequest(for: task.request) else {
+            return answer(task, status: 404, type: "text/plain", Data())
+        }
+        let id = ObjectIdentifier(task), body = task.request.httpBody, stream = Handed(task.request.httpBodyStream)
+        let isWrite = !["GET", "HEAD"].contains(request.method)
+        asked[id] = Task {
+            /// WebKit raises an exception when a task is told something after it was stopped.
+            @MainActor func end(_ tell: () -> Void) {
+                if asked[id] != nil, !Task.isCancelled { asked[id] = nil; tell() }
+            }
+            do {
+                // Whole, or not at all.
+                var content = body
+                if isWrite, content == nil { content = try await stream.read() }
+                try Task.checkCancellation()
+                guard let engine = await engine() else { return end { answer(task, status: 404, type: "text/plain", Data()) } }
+                if isWrite, isEngineHeld() {
+                    return end { answer(task, status: 503, type: "application/json", Data(#"{"error":"busy","message":"a sign-out is under way"}"#.utf8), more: ["PetalBook-API": "1"]) }
+                }
+                try Task.checkCancellation()
+                let reply = isWrite ? try await Self.write(request, content ?? Data(), engine) : try await engine.handle(request)
+                guard asked[id] != nil, let url = task.request.url,
+                      let head = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.header) else { return }
+                task.didReceive(head)
+                while let part = try await reply.body.read() {
+                    guard asked[id] != nil else { return }
+                    task.didReceive(part)
+                }
+                end { task.didFinish() }
+            } catch {
+                end { task.didFailWithError(URLError(.cannotLoadFromNetwork)) }
+            }
+        }
+    }
+
+    /// What was handed over is written to the end, also when the page no longer waits or the app is left.
+    private static func write(_ request: Engine.Request, _ body: Data, _ engine: Engine) async throws -> Engine.Response {
+        let time = BackgroundTime("write")
+        defer { time.end() }
+        return try await Task { try await engine.handle(request, body) }.value
+    }
+
+    /// The body of a request as WebKit gives it when it is not in memory. Only one reads it.
+    private struct Handed: @unchecked Sendable {
+        let stream: InputStream?
+        init(_ stream: InputStream?) { self.stream = stream }
+
+        func read() async throws -> Data {
+            guard stream != nil else { return Data() }
+            return try await withCheckedThrowingContinuation { done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let stream = self.stream!
+                    var all = Data(), part = [UInt8](repeating: 0, count: 64 << 10)
+                    stream.open()
+                    defer { stream.close() }
+                    while true {
+                        let count = stream.read(&part, maxLength: part.count)
+                        if count < 0 { return done.resume(throwing: stream.streamError ?? URLError(.cannotDecodeRawData)) }
+                        if count == 0 { return done.resume(returning: all) }
+                        all.append(contentsOf: part[..<count])
+                    }
+                }
+            }
+        }
     }
 
     // MARK: The server
@@ -211,7 +310,7 @@ import WebKit
     }
 
     /// What the page is told: never a cookie or where a redirect goes, and the length and coding only as they still are.
-    static func headers(for response: HTTPURLResponse) -> [String: String] {
+    nonisolated static func headers(for response: HTTPURLResponse) -> [String: String] {
         var headers: [String: String] = [:]
         let coded = response.value(forHTTPHeaderField: "Content-Encoding") != nil
         for case let (name as String, value as String) in response.allHeaderFields {

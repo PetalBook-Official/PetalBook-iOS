@@ -4,6 +4,9 @@
 //   GET  /test           the person, the space and a page in it
 //   GET  /test/token     an access token of the person's sign-in; ?fresh=1 for another one
 //   POST /test/network   ?on=0 and nothing gets through any more; ?on=1
+// For accept.mjs, which drives the app:
+//   POST /test/driver/run    a script for the page, answered with what it gave; GET next and POST said are the app's
+//   POST /test/server        {method, path, body}: asked of the server as the person, from somewhere else
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -35,12 +38,50 @@ await add.end
 server = run('serve', '--data', dir, '--listen', `127.0.0.1:${behind}`, '--public-url', origin).p
 server.on('exit', (code) => { if (code !== null) process.exit(1) })
 
+const whole = async (req) => {
+  const parts = []
+  for await (const part of req) parts.push(part)
+  return Buffer.concat(parts).toString()
+}
+let elsewhere
+const scripts = [], runs = new Map()
+let last = 0, idle = null
+function drive(script, say) {
+  const run = { id: ++last, script }
+  runs.set(run.id, say)
+  if (idle) idle(run), (idle = null)
+  else scripts.push(run)
+}
+
 let online = true
 createServer(async (req, res) => {
   const url = new URL(req.url, origin)
   const say = (body) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
   try {
     if (url.pathname === '/test') return say(await made)
+    if (url.pathname === '/test/login') return say({ identifier: 'edith', password })
+    if (url.pathname === '/test/server') {
+      const { method = 'GET', path, body } = JSON.parse(await whole(req))
+      const { cookie } = (elsewhere ??= await ask('/api/login', { identifier: 'edith', password }))
+      const r = await fetch(`http://127.0.0.1:${behind}${path}`, { method, headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+      const text = await r.text()
+      return say({ status: r.status, body: text ? JSON.parse(text) : null })
+    }
+    if (url.pathname === '/test/driver/run') return drive(await whole(req), say)
+    if (url.pathname === '/test/driver/next') {
+      const next = scripts.shift()
+      if (next) return say(next)
+      idle = say
+      // An app that was ended waits no more.
+      res.on('close', () => { if (idle === say) idle = null })
+      return
+    }
+    if (url.pathname === '/test/driver/said') {
+      const said = JSON.parse(await whole(req))
+      runs.get(said.id)?.(said)
+      runs.delete(said.id)
+      return say({})
+    }
     if (url.pathname === '/test/token') return say({ token: await token(url.searchParams.has('fresh')) })
     if (url.pathname === '/test/network') return say({ online: (online = url.searchParams.get('on') !== '0') })
   } catch (e) {
@@ -48,6 +89,7 @@ createServer(async (req, res) => {
     return res.writeHead(500).end()
   }
   if (!online) return req.socket.destroy()
+  if (/^\/api\/app\/spaces\/[^/]+\/apply/.test(url.pathname)) console.log(`apply ${new Date().toISOString()}`)
   const to = request({ port: behind, host: '127.0.0.1', method: req.method, path: req.url, headers: req.headers }, (answer) => {
     res.writeHead(answer.statusCode, answer.headers)
     answer.pipe(res)

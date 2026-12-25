@@ -3,3 +3,4 @@
 // The server, passed in with the build and never written here: scripts/test-build.sh <address>.
 TEST_SERVER =
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = TEST_BUILD
+ENGINE_WRITES = YES

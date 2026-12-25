@@ -250,4 +250,213 @@ import UIKit
         #expect(try place.content.isEmpty)
         try await nothingHeld()
     }
+
+    // MARK: The network
+
+    @Test(arguments: [("/changes", true), ("/changes?at=1&after=2", true), ("/changes?since=1", false), ("/changes?since=1&at=1", false), ("/changes?contents=none", false),
+                      ("/files", true), ("/apply", false), ("", false)])
+    func whatWaitsForWiFi(_ path: String, _ waits: Bool) throws {
+        #expect(EngineNetwork.waits(try #require(URL(string: "https://notes.example/api/app/spaces/A" + path))) == waits)
+    }
+
+    @Test(.enabled(if: isServed)) func theFirstCopyWaitsForWiFiAndLaterChangesDoNot() async throws {
+        let sample = try await Sample.get(), place = try Place(), network = EngineNetwork.shared
+        place.account = .init(origin: sample.origin, person: sample.person, name: sample.name)
+        try await Sample.network(true)
+        network.set(isOnline: true, isMetered: true)
+        defer { network.set(isOnline: true, isMetered: false) }
+        let engine = try await place.open(token: Sample.token)
+        _ = try await engine.keep(sample.space)
+        try await until("it is told when it tries again") { (engine.state?.spaces.first?.next ?? 0) > 0 }
+        #expect(engine.state?.spaces.first?.state == "making")
+        // Nothing else waits for it.
+        #expect(try await engine.spaces().contains { $0.space == sample.space })
+        network.set(isOnline: true, isMetered: false)
+        engine.event(.networkBack)
+        for _ in 0..<800 where engine.state?.spaces.first?.state != "ok" { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(engine.state?.spaces.first?.state == "ok")
+        network.set(isOnline: true, isMetered: true)
+        try await engine.syncNow()
+        #expect(engine.state?.spaces.first?.state == "ok")
+        try await engine.signOut()
+        try await nothingHeld()
+        #expect(network.held == 0)
+    }
+
+    // MARK: The keeper
+
+    @MainActor private final class FakeSaver: FolderSaver {
+        var answer = Saved.saved, seen: [[String: String]] = [], during: () async -> Void = {}
+        func save(_ folders: [URL]) async -> Saved {
+            var all: [String: String] = [:]
+            for folder in folders {
+                for file in Saved.files(in: folder).keys { all["\(folder.lastPathComponent)/\(file)"] = try? String(contentsOf: folder.appending(path: file), encoding: .utf8) }
+            }
+            seen.append(all)
+            await during()
+            return answer
+        }
+    }
+
+    /// The engine of a signed-in person, with the parts of the app around it.
+    @MainActor private final class Kept {
+        let sample: Sample, place: Place, account: Account, keeper: EngineKeeper, saver = FakeSaver()
+        var said: [String] = []
+
+        init() async throws {
+            sample = try await Sample.get()
+            place = try Place()
+            try await Sample.network(true)
+            let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: place.folder.appendingPathExtension("marker"))
+            try kept.save(.init(id: "d", name: "A test", user: sample.person, userName: sample.name, refresh: "r"))
+            account = Account(server: AppServer(URL(string: sample.origin)!), kept: kept)
+            keeper = EngineKeeper(account: account, origin: sample.origin, folder: place.folder, out: place.folder.appendingPathExtension("out"))
+            keeper.token = { _, fresh in await Sample.token(fresh) }
+            keeper.saver = saver
+            keeper.changed = { [weak self] in self?.said.append("\($0) \($1)") }
+            keeper.follow()
+        }
+
+        var state: Engine.State? { get async { await keeper.ready()?.state } }
+        func until(_ what: Comment, _ isSo: (Engine.State) -> Bool) async throws {
+            for _ in 0..<1500 {
+                if let state = await state, isSo(state) { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            Issue.record(what)
+        }
+        func keep() async throws {
+            try await keeper.set(sample.space, keep: true, sure: false)
+            try await until("a whole copy") { $0.spaces.first?.state == "ok" }
+        }
+        func write(_ title: String) async throws {
+            let body = try JSONSerialization.data(withJSONObject: ["meta": ["title": title], "body": "Only here: \(title)\n"])
+            let answer = try await #require(await keeper.ready()).handle(.init(method: "POST", path: "/device/api/spaces/\(sample.space)/pages", header: ["Content-Type": "application/json"]), body)
+            #expect(answer.status == 201)
+        }
+    }
+
+    private func refused(_ refusal: EngineKeeper.Refusal, _ body: @MainActor () async throws -> Void) async {
+        do {
+            try await body()
+            Issue.record("not refused")
+        } catch { #expect(error as? EngineKeeper.Refusal == refusal) }
+    }
+
+    @Test(.enabled(if: isServed)) func aCopyIsSetExportedAndDropped() async throws {
+        let app = try await Kept(), space = app.sample.space
+        try await app.keep()
+        #expect(app.said.contains { $0.hasPrefix(space) })
+        try await Sample.network(false)
+        try await app.write("Marigold")
+        try await app.until("unsent") { $0.spaces.first?.unsent == 1 }
+        await refused(.unsent) { try await app.keeper.set(space, keep: false, sure: false) }
+        app.saver.answer = .canceled
+        await refused(.canceled) { try await app.keeper.export(space) }
+        app.saver.answer = .failed
+        await refused(.failed) { try await app.keeper.export(space) }
+        app.saver.answer = .saved
+        try await app.keeper.export(space)
+        #expect(app.saver.seen.count == 3)
+        #expect(app.saver.seen[2].count == 1 && app.saver.seen[2].keys.first == "Garden/Marigold.md")
+        #expect(app.saver.seen[2].values.first?.contains("Only here: Marigold") == true)
+        await refused(.failed) { try await app.keeper.export("elsewhere") }
+        try await app.keeper.set(space, keep: false, sure: true)
+        try await app.until("dropped") { $0.spaces.isEmpty }
+        // One that is not there is dropped already.
+        try await app.keeper.set(space, keep: false, sure: false)
+        try await app.keeper.leave(nil)
+        #expect(try app.place.content.isEmpty)
+        try await Sample.network(true)
+    }
+
+    @Test(.enabled(if: isServed)) func aSignOutAsksWhatBecomesOfWhatIsNotSent() async throws {
+        let app = try await Kept()
+        try await app.keep()
+        try await Sample.network(false)
+        try await app.write("Fern")
+        try await app.until("unsent") { $0.spaces.first?.unsent == 1 }
+        await refused(.unsent) { try await app.keeper.leave(nil) }
+        await refused(.unsent) { try await app.keeper.leave(.send) }
+        // Given up, or not saved: all is as it was, and can be written in.
+        for (answer, refusal) in [(Saved.canceled, EngineKeeper.Refusal.canceled), (.failed, .failed)] {
+            app.saver.answer = answer
+            await refused(refusal) { try await app.keeper.leave(.export) }
+            #expect(!app.keeper.isLeaving)
+            #expect(await app.state?.spaces.first?.unsent == 1)
+        }
+        try await app.write("Moss")
+        // What came after the files were written is offered too, before it is gone.
+        app.saver.answer = .saved
+        app.saver.seen = []
+        app.saver.during = { [unowned app] in
+            #expect(app.keeper.isLeaving)
+            if app.saver.seen.count == 1 { try? await app.write("Late") }
+        }
+        try await app.keeper.leave(.export)
+        #expect(app.saver.seen.map(\.count) == [2, 1])
+        #expect(app.saver.seen.last?.values.first?.contains("Only here: Late") == true)
+        #expect(try app.place.content.isEmpty)
+        try await Sample.network(true)
+    }
+
+    @Test(.enabled(if: isServed)) func aSignOutSendsOrThrowsAway() async throws {
+        for changes in [EngineKeeper.Changes.send, .discard] {
+            let app = try await Kept(), title = "Way \(changes.rawValue) \(UUID().uuidString.prefix(6))"
+            try await app.keep()
+            if changes == .discard { try await Sample.network(false) }
+            try await app.write(title)
+            try await app.keeper.leave(changes)
+            #expect(try app.place.content.isEmpty)
+            #expect(app.saver.seen.isEmpty)
+            try await Sample.network(true)
+            // Another start finds what the server has.
+            let next = try await Kept()
+            try await next.keep()
+            let list = try await #require(await next.keeper.ready()).handle(.init(path: "/device/api/spaces/\(next.sample.space)/pages"))
+            #expect(String(decoding: try await list.body.all(), as: UTF8.self).contains(title) == (changes == .send))
+            try await next.keeper.leave(.discard)
+        }
+    }
+
+    @Test(.enabled(if: isServed)) func somebodyElseSignsIn() async throws {
+        let app = try await Kept(), kept = app.account.kept
+        try await app.keep()
+        try await Sample.network(false)
+        try await app.write("Heath")
+        try await app.until("unsent") { $0.spaces.first?.unsent == 1 }
+        // Until the server has said whose it is, nobody gets anything.
+        try app.account.adopt(id: "e", name: "B", .init(access_token: "a", refresh_token: "s", expires_in: 600))
+        app.keeper.follow()
+        #expect(await app.keeper.ready() == nil)
+        app.account.identify("other")
+        app.keeper.follow()
+        #expect(await app.state?.spaces.isEmpty == true)
+        // Back again: what was not sent is still there.
+        try kept.save(.init(id: "d", name: "A", user: app.sample.person, refresh: "r"))
+        app.keeper.follow()
+        #expect(await app.state?.spaces.first?.unsent == 1)
+        try await app.keeper.leave(.discard)
+        try await Sample.network(true)
+    }
+
+    @Test func theServersEndIsToldAlsoByTheNextStart() async throws {
+        let http = try await TestServer(), secrets = FakeSecrets(), marker = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let kept = Credentials(secrets: secrets, name: "one", marker: marker)
+        func account() -> Account { Account(server: AppServer(http.url, timeout: 3), kept: kept) }
+        func ended(_ token: Engine.Token) -> Engine.End? { if case .ended(let end) = token { end } else { nil } }
+        try kept.save(.init(id: "d", name: "A", user: "bo", refresh: "r"))
+        // An answer that says nothing of the sign-in ends nothing.
+        http.set("/oauth/token", .made { _ in (400, "", #"{"error":"invalid_grant"}"#) })
+        #expect(ended(await account().tokenForEngine(of: "bo", after: nil)) == nil)
+        http.set("/oauth/token", .made { _ in (400, "", #"{"error":"invalid_grant","petalbook_reason":"device_signed_out","copies":"release","remove":["S"]}"#) })
+        #expect(ended(await account().tokenForEngine(of: "kim", after: nil)) == nil)
+        let end = Engine.End(code: "device_signed_out", copies: "release", remove: ["S"])
+        #expect(ended(await account().tokenForEngine(of: "bo", after: nil)) == end)
+        #expect(try kept.device()?.refresh == nil)
+        #expect(ended(await account().tokenForEngine(of: "bo", after: nil)) == end)
+        try account().adopt(id: "d", name: "A", .init(access_token: "a", refresh_token: "s", expires_in: 600))
+        #expect(try kept.device()?.ended == nil)
+    }
 }
