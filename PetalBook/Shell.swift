@@ -272,7 +272,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var barIsShown = false
     /// On the screen, as last told.
     private var keyboardFrame = CGRect.zero
-    private var keyboard = false
+    private var keyboard = false { didSet { offersUndo() } }
     /// The page needs no help of the system to show what is written in: `data-page-still`.
     var pageIsStill = false { didSet { topTap.takes(pageIsStill, for: page.webView) } }
     private let topTap = TopTap()
@@ -777,6 +777,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     private var isKeyboardDocked: Bool { ShellRules.isDocked(keyboardInView, in: view.bounds) }
+
+    /// Left alone, the system asks at any shake whether to undo what was typed, also long after and on a page where nothing
+    /// is written. So it may only while the keyboard is there.
+    private func offersUndo() { UIApplication.shared.applicationSupportsShakeToEdit = keyboard }
 
     @objc func keyboardMoves(_ note: Notification) {
         let began = Date.now

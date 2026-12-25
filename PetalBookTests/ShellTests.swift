@@ -418,9 +418,10 @@ import WebKit
         for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
         let screen = window.screen.bounds
         func keyboard(_ height: CGFloat, y: CGFloat? = nil, curve: Int = 7, duration: TimeInterval = 0.3833) {
-            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
                 UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y ?? screen.height - height, width: screen.width, height: height),
-                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve])
+                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve]))
         }
         func heard() async throws -> [String]? {
             try await web.callAsyncJavaScript("return window.heard", contentWorld: .page) as? [String]
@@ -496,6 +497,30 @@ import WebKit
         }
     }
 
+    /// Left alone, the system asks at every shake, on any page.
+    @Test func aShakeOffersToUndoOnlyWhileTheKeyboardIsThere() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let app = UIApplication.shared
+        app.applicationSupportsShakeToEdit = true // As the system has it.
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        #expect(!app.applicationSupportsShakeToEdit)
+        let screen = window.screen.bounds
+        func keyboard(_ height: CGFloat, y: CGFloat) {
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y, width: screen.width, height: height)]))
+        }
+        keyboard(330, y: screen.height - 330)
+        #expect(app.applicationSupportsShakeToEdit)
+        keyboard(330, y: screen.height)
+        #expect(!app.applicationSupportsShakeToEdit)
+    }
+
     /// The system moves the page up as the keyboard comes. Not one that says that it brings the text into view itself.
     @Test func aPageThatAsksForItIsHeldStillOverTheKeyboard() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -508,9 +533,10 @@ import WebKit
         let web = shell.page.webView, scroll = web.scrollView, screen = window.screen.bounds
         for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
         func keyboard(_ up: Bool) {
-            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
                 UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
-                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7])
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7]))
         }
         func still(_ on: Bool) async throws {
             _ = try await web.callAsyncJavaScript("document.documentElement.toggleAttribute('data-page-still', on)", arguments: ["on": on], contentWorld: .page)
