@@ -37,7 +37,7 @@ struct WebPageTests {
         page.hasSomethingToShow()
         #expect(!page.failed && !page.isTrying)
         try await until("and that load fails too") { page.failed }
-        page.webView.loadHTMLString("<p>a", baseURL: nil)
+        page.webView.loadHTMLString("<p>a", baseURL: origin.url)
         try await until("a page has been loaded") { !page.failed }
         #expect(!page.isTrying)
     }
