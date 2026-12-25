@@ -118,7 +118,7 @@ import WebKit
         let new = shell.page.webView
         shell.view.layoutIfNeeded()
         #expect(new !== old && new.superview === shell.view && new.frame.width == 400 && !new.canGoBack)
-        #expect(shell.view.subviews.last === shell.tabBar && shell.tabBar.isHidden)
+        #expect(shell.view.subviews.suffix(2).elementsEqual([shell.tabBar, shell.opening], by: ===) && shell.tabBar.isHidden)
         for _ in 0..<1200 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
         #expect(try await say(new) == "heard")
         // Its colors are followed, not those of the one before.

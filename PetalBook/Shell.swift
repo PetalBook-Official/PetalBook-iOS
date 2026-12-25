@@ -276,6 +276,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// The page needs no help of the system to show what is written in: `data-page-still`.
     var pageIsStill = false { didSet { topTap.takes(pageIsStill, for: page.webView) } }
     private let topTap = TopTap()
+    /// Over everything at a cold start, until the page has something to show.
+    private(set) var opening: Opening?
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
     private var settling: Task<Void, Never>?
@@ -343,6 +345,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
+        let opening = Opening { [weak self] in self?.opening = nil }
+        opening.frame = view.bounds
+        view.addSubview(opening)
+        self.opening = opening
         NotificationCenter.default.addObserver(self, selector: #selector(dropPicture), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
@@ -606,6 +612,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// A new document: it says anew what the bar is to show.
     func documentStarts() {
+        opening?.waits()
         choices.dismiss()
         bar = NavBar()
         barWasShown = false
@@ -814,7 +821,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// Nothing moves while the finger is down. Only a swipe that was let go says something: one that was cancelled, as
     /// when the last layer closes under it, says nothing.
     @objc private func swipeMoves() {
-        guard swipe.state == .ended else { return }
+        // Nobody has seen yet what it would close.
+        guard swipe.state == .ended, opening?.isLeaving != false else { return }
         let away: CGFloat = swipe.edges == .right ? -1 : 1
         swiped(travel: away * swipe.translation(in: view).x, speed: away * swipe.velocity(in: view).x, began: swipe.began)
     }
@@ -874,17 +882,34 @@ struct ShellView: View {
             .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
+            .onChange(of: page.failed) { if page.failed { controller.opening?.shown() } }
+            .onChange(of: page.isTrying) {
+                // Nothing else says that it failed again.
+                if !page.isTrying, page.failed { AccessibilityNotification.Announcement(String(localized: "The page could not be loaded.")).post() }
+            }
             .overlay {
-                if page.failed {
-                    ContentUnavailableView {
-                        Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
-                    } actions: {
-                        Button("Try again") { page.tryAgain() }
+                ZStack {
+                    if page.failed {
+                        ContentUnavailableView {
+                            Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
+                        } actions: {
+                            Button { page.tryAgain() } label: {
+                                // As wide as before while it waits.
+                                Text("Try again")
+                                    .opacity(page.isTrying ? 0 : 1)
+                                    .overlay { if page.isTrying { ProgressView().tint(.white) } }
+                            }
                             .buttonStyle(.borderedProminent)
                             .tint(Color(.brand))
+                            .allowsHitTesting(!page.isTrying)
+                            .accessibilityLabel("Try again")
+                            .accessibilityValue(page.isTrying ? Text("Loading") : Text(verbatim: ""))
+                        }
+                        .background(Color(.page))
                     }
-                    .background(Color(.page))
                 }
+                // As the opening goes, which it can come after.
+                .animation(.easeOut(duration: 0.25), value: page.failed)
             }
     }
 
@@ -912,7 +937,7 @@ private struct FlatStatusWhereWide: ViewModifier {
 }
 
 extension UIColor {
-    /// Core's `--background`, also the color of the launch screen.
+    /// Core's `--background`.
     static let page = UIColor(named: "Page")!
     /// Core's `--brand` (`web/src/index.css`).
     static let brand = UIColor {

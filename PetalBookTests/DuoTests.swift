@@ -675,6 +675,9 @@ import WebKit
     func loaded() async throws {
         for _ in 0..<1200 where shell.page.webView.isLoading || shell.page.webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
         try await Task.sleep(for: .seconds(1))
+        // It takes the presses until it is gone.
+        shell.opening?.shown()
+        for _ in 0..<200 where shell.opening != nil { try await Task.sleep(for: .milliseconds(50)) }
     }
 
     /// The web asks for the bar some time after it has loaded, and that changes the insets once more.

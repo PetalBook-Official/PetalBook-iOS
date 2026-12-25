@@ -75,6 +75,13 @@ final class EditorWebView: WKWebView {
 @MainActor @Observable
 final class WebPageModel: NSObject {
     private(set) var failed = false
+    /// Asked for again after a failure, which stays on the screen until there is something to show.
+    private(set) var isTrying = false {
+        didSet { if !isTrying { patience?.cancel() } }
+    }
+    private var patience: Task<Void, Never>?
+    /// How long a load that says nothing is waited for, and a page that is loaded and does not say that it shows something.
+    var limits = (load: Duration.seconds(10), page: Duration.seconds(3))
     /// Its web process ended.
     @ObservationIgnored var ended: () -> Void = {}
     /// The page has a new web view; this was the one before.
@@ -140,11 +147,15 @@ final class WebPageModel: NSObject {
         webView = EditorWebView(frame: old.frame, configuration: configuration)
         prepare()
         replaced(old)
-        load(url)
+        go(to: url)
     }
 
     func load(_ url: URL) {
-        failed = false
+        hasSomethingToShow()
+        go(to: url)
+    }
+
+    private func go(to url: URL) {
         // A page that waits for its answer cannot be left.
         question?.cancel()
         addressToRetry = url
@@ -154,7 +165,7 @@ final class WebPageModel: NSObject {
     func back() {
         // Nothing to go back to: a failure stays on screen, with its way to try again.
         guard webView.canGoBack else { return }
-        failed = false
+        hasSomethingToShow()
         webView.goBack()
     }
 
@@ -165,7 +176,27 @@ final class WebPageModel: NSObject {
         return true
     }
 
-    func tryAgain() { load(addressToRetry) }
+    func tryAgain() {
+        guard !isTrying else { return }
+        isTrying = failed
+        go(to: addressToRetry)
+        // It may still come: only the button is there again.
+        if isTrying { wait(limits.load) { $0.isTrying = false } }
+    }
+
+    private func wait(_ time: Duration, _ then: @escaping (WebPageModel) -> Void) {
+        patience?.cancel()
+        patience = Task { [weak self] in
+            try? await Task.sleep(for: time)
+            if let self, !Task.isCancelled { then(self) }
+        }
+    }
+
+    /// The page says so (`app.shown`), or it has been loaded, or it is another one that comes.
+    func hasSomethingToShow() {
+        failed = false
+        isTrying = false
+    }
 
     /// An address the page wants in a window of its own: ours opens here, there is only one window.
     func openWindow(_ url: URL) {
@@ -179,6 +210,7 @@ final class WebPageModel: NSObject {
     private func fail(_ url: URL?) {
         if let url, origin.classify(url) == .inside { addressToRetry = url }
         failed = true
+        isTrying = false
     }
 }
 
@@ -220,6 +252,11 @@ extension WebPageModel: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Loaded, it still has nothing to show for a while, and says when it has.
+        if isTrying { wait(limits.page) { $0.hasSomethingToShow() } } else { hasSomethingToShow() }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(error)
     }
@@ -259,8 +296,10 @@ extension WebPageModel: WKNavigationDelegate {
     private func loadFailed(_ error: Error) {
         let error = error as NSError
         // A navigation we cancelled, or one replaced by the next, is not a failure.
-        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        if error.domain == "WebKitErrorDomain" && error.code == 102 { return }
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled || error.domain == "WebKitErrorDomain" && error.code == 102 {
+            isTrying = isTrying && webView.isLoading
+            return
+        }
         fail(error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
     }
 
@@ -273,7 +312,7 @@ extension WebPageModel: WKNavigationDelegate {
         // A page that ends its process again at once would do so forever.
         if let lastEnd, now - lastEnd < .seconds(10) { return fail(url) }
         // Not a new load: meant to keep the way back and the place in the page.
-        if webView.reload() == nil { load(url) }
+        if webView.reload() == nil { go(to: url) }
     }
 }
 
