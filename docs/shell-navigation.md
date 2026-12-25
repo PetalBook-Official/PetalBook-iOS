@@ -21,6 +21,7 @@ without it, no bar is shown.
 | The page while the keyboard comes | The system moves the whole page up to show the cursor. Where the page says that it does that itself (`data-page-still` on `<html>`), the app keeps it in its place as long as the keyboard is there: moved and taken back, the buttons at the top were seen to jump by 38 points and to slide back for 0.2 s |
 | A swipe back with something open over the page | The web says whether something is open that back closes (`nav.layers`). While it is, the app turns WebKit's own swipes off, forward too (only their recognizers, so that WebKit still pictures the page that is left), and watches the edge that reading starts at itself: a swipe that is let go sends `nav.back` once, with a number that goes up by one each time and when the finger came down, one that is given up sends nothing, and the page does not move under the finger. The web closes the topmost layer, unless the touch that began the swipe closed one already. VoiceOver's scrub and Command-[ send the same. With nothing open, or with an interface that never says it, the swipes are WebKit's. That holds at every width of a touch screen |
 | A question the page asks with `alert`, `confirm` or `prompt` | The app shows it in the system's dialog, over whatever is open, with its own words on the buttons and without an address. Only the page itself may ask, no frame and no other origin: they get a cancel. A cancel is also the answer when the dialog goes without a press: the page is replaced, its process ends, what lies under the dialog closes. The page stands still until it is answered, so if the window is turned meanwhile, the page behind is blank until then. A file that has arrived meanwhile is offered afterwards, and several files one after another |
+| What New offers | The web says what there is, with its texts and icons, each time (`menu.choose`), and hears which one was chosen, or none. The app shows the system's own menu beside the bar, clear of its entries, in the order given; an icon the system does not know is left out. Asked again while it is open, the menu changes and the first question is answered with none. It goes when the bar goes, the window turns or the page is replaced. Where there is no bar, or the system shows no menu within a second, the call fails and the web draws its own. **The keyboard of what was chosen:** WebKit brings it up for a field the page opens by itself only when the web view already has the input, which it has not before the first tap on a field. So the app gives it the input before it answers |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -47,6 +48,7 @@ other entries still showed the pages of the person before.
 | Window becomes narrow (375 pt): the bar appears, the page and the text just typed stay | Works | The same, with Windowed Apps, by turning it. By dragging with the build before the last changes |
 | The place in the page after a change of size | **Fails**: back at the top | The same |
 | Dark; the bar in Chinese | Works | iPhone 17e simulator, iOS 27.2 |
+| New: the system's menu, clear of the bar; closed without a choice; the quick note with its keyboard, also as the first thing after a start | Works, light and dark | iPhone 18 Pro (upright), iPhone SE (upright and on its side), closed iPhone Duo (upright and on its side) and a small window of an iPad Pro 11-inch, simulators, iOS 27.3. A real device: **not tested** |
 | Larger text | **No effect**, on the web or the bar | The same |
 | iPad: full width in portrait with this build; light; the smallest and largest | **Not tested** | |
 | Closed iPhone Duo: the bar at the side, upright and on its side; the page never under the clock or the camera, also while it turns, opens, closes or comes back from the background | Works | iPhone Duo simulator, iOS 27.2 |
@@ -94,3 +96,9 @@ or an iPhone on its side.
 | iPad, landscape | iPad, narrow window |
 |---|---|
 | ![Landscape](navigation/ipad-wide.png) | ![Narrow window](navigation/ipad-narrow.png) |
+
+| New, light | New, dark | Beside the bar of a closed iPhone Duo | A small window of an iPad |
+|---|---|---|---|
+| ![New, light](navigation/new.png) | ![New, dark](navigation/new-dark.png) | ![New, iPhone Duo](navigation/new-duo.png) | ![New, iPad](navigation/new-ipad.png) |
+
+A small iPhone on its side: ![New, on its side](navigation/new-landscape.png)

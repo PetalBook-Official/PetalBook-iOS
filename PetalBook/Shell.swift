@@ -114,6 +114,14 @@ enum ShellRules {
         return strip(size, safe: safe, edge: safe.left > 0 ? .left : .right)
     }
 
+    /// What the menu of an entry is opened from: the system lays a menu over it, and over the entry itself that hid half of the
+    /// bar. So it is beside the bar, towards the page, with a little room between. The system puts the middle of the menu on
+    /// the middle of it: at the side it is as wide as a menu is (250 pt, iOS 27.3).
+    static func menuEdge(at entry: CGRect, strip: CGRect?) -> CGRect {
+        guard let strip else { return CGRect(x: entry.minX, y: entry.minY - 13, width: entry.width, height: 1) }
+        return CGRect(x: strip.minX == 0 ? entry.maxX + 10 : entry.minX - 260, y: entry.minY, width: 250, height: entry.height)
+    }
+
     /// A keyboard that stops short of the strip leaves the bar in it.
     static func covers(_ keyboard: CGRect, _ strip: CGRect) -> Bool { keyboard.intersects(strip) }
 
@@ -245,6 +253,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
     private(set) var systemBar: SystemBar?
+    /// What New offers, `menu.choose`.
+    let choices = ChoiceMenu()
     private var strip: CGRect?
     /// The one of the two that was last shown or hidden.
     private weak var navigation: UIView?
@@ -303,6 +313,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
         companion.isUserInteractionEnabled = false
         view.addSubview(companion)
+        view.addSubview(choices)
         view.addSubview(tabBar)
         watchCorners()
         swipe.addTarget(self, action: #selector(swipeMoves))
@@ -381,6 +392,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         // In the background the system turns the app only to take its own pictures.
+        // The entry it belongs to moves.
+        choices.dismiss()
         guard ShellRules.turns(view.bounds.size, to: size), UIApplication.shared.applicationState != .background else { return }
         holdPicture()
         coordinator.animate { [weak self] _ in
@@ -589,6 +602,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// A new document: it says anew what the bar is to show.
     func documentStarts() {
+        choices.dismiss()
         bar = NavBar()
         barWasShown = false
         layersOpen = false
@@ -674,13 +688,40 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let entry = NavEntry.all[item.tag]
         bridge.send("nav.select", ["id": entry.id])
         settling?.cancel()
-        if entry.action != nil { return selectActive() }
+        if entry.action != nil {
+            selectActive()
+            // The system selects what was pressed once more after this. A menu over the bar would leave it so.
+            Task { if settling == nil { selectActive() } }
+            return
+        }
         showInStrip()
         // The web says where it went. When it stays where it is, so does the bar.
         settling = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { self?.selectActive() }
         }
+    }
+
+    /// The system's menu at an entry of the bar that is shown. It fails where there is none: the web then shows its own.
+    func choose(_ all: [Choice], at entry: String) async throws -> String? {
+        guard barIsShown, let index = NavEntry.all.firstIndex(where: { $0.id == entry }), let place = place(ofEntry: index) else {
+            throw ChoiceMenu.Failure.notShown
+        }
+        choices.frame = ShellRules.menuEdge(at: place, strip: strip)
+        return try await choices.ask(all)
+    }
+
+    /// Where the system has put an entry. It does not say it of every bar: then the middle of the entry's share.
+    func place(ofEntry index: Int) -> CGRect? {
+        guard let count = tabBar.items?.count, index < count else { return nil }
+        if let strip {
+            if let place = systemBar?.place(of: index, in: view), strip.intersects(place) { return place }
+            return CGRect(x: strip.minX, y: strip.midY, width: strip.width, height: 0)
+        }
+        if let place = tabBar.items?[index].frame(in: view), !place.isEmpty, tabBar.frame.intersects(place) { return place }
+        let width = tabBar.bounds.width / CGFloat(count)
+        let fromLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? count - 1 - index : index
+        return CGRect(x: CGFloat(fromLeft) * width, y: tabBar.frame.minY, width: width, height: tabBar.bounds.height - view.safeAreaInsets.bottom)
     }
 
     private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil) {
@@ -696,6 +737,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides, atSide: strip != nil)
         guard changed || shows != barIsShown else { return }
         barIsShown = shows
+        if !shows || changed { choices.dismiss() }
         // Down and out. In the strip the system holds its bar in place against any move: there it comes with a fade and goes at
         // once, as what the system draws of a pressed entry does not fade with it.
         let height = tabBar.bounds.height

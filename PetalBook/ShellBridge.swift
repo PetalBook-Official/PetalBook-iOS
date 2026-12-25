@@ -6,7 +6,7 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
     nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
@@ -73,6 +73,7 @@ import WebKit
             // A page that was left may still speak.
             guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
+            if name == "menu.choose" { return (["result": try await choose(payload)], nil) }
             return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
             return (["code": (error as? Refusal ?? .failed).rawValue], nil)
@@ -130,6 +131,28 @@ import WebKit
             throw Refusal.unsupported
         }
         return NSNull()
+    }
+
+    /// What an entry of the bar offers, in the system's menu. The texts and what is offered are the web's.
+    func choose(_ payload: [String: Any]) async throws -> [String: Any] {
+        guard let entry = payload["entry"] as? String, NavEntry.all.contains(where: { $0.id == entry }),
+              let all = payload["choices"] as? [[String: Any]], !all.isEmpty, all.count <= 20, let shell else { throw Refusal.denied }
+        let choices = try all.map { one in
+            func text(_ value: Any?) -> String? { (value as? String).flatMap { $0.isEmpty || $0.utf8.count > 1000 ? nil : $0 } }
+            guard let id = text(one["id"]), let label = text(one["label"]) else { throw Refusal.denied }
+            return Choice(id: id, label: label, detail: text(one["detail"]), symbol: text((one["icon"] as? [String: Any])?["ios"]),
+                          isDisabled: Self.bool(one["disabled"]) ?? false)
+        }
+        guard Set(choices.map(\.id)).count == choices.count else { throw Refusal.denied }
+        do {
+            let id = try await shell.choose(choices, at: entry)
+            // What was chosen was not pressed in the page. WebKit brings the keyboard up for a field that the page then opens
+            // only when the web view has the input, which it has not before the first tap on a field.
+            if id != nil { shell.page.webView.becomeFirstResponder() }
+            return ["id": id ?? NSNull()]
+        } catch {
+            throw Refusal.failed
+        }
     }
 
     func answerOfAccount(_ name: String, _ payload: [String: Any]) async throws -> Any {
