@@ -11,7 +11,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -30,6 +33,13 @@ type App interface {
 	Token(engine, request int64, fresh bool)
 	// Changed says that the State of an engine is another now.
 	Changed(engine int64)
+	// Send has the app make a request of an engine's, a Sending as JSON
+	// (transport.go). Stop ends it, More goes on with an answer that was held back.
+	Send(request int64, head []byte)
+	Stop(request int64)
+	More(request int64)
+	// Log is a line for the system's log, with nothing of the person's in it.
+	Log(isError bool, line string)
 }
 
 // Bind has the engines that are open, the calls that are not done, and the
@@ -44,6 +54,8 @@ type Bind struct {
 	calls   map[int64]context.CancelFunc
 	bodies  map[int64]io.ReadCloser
 	tokens  map[int64]chan TokenAnswer
+	// exchanges are the requests that the app makes for the engines.
+	exchanges map[int64]*exchange
 }
 
 // engine is an open one. paused is there while it is paused, and closed by the
@@ -73,7 +85,7 @@ func (e *engine) cutOff(ctx context.Context, err error) error {
 }
 
 func New(app App) *Bind {
-	return &Bind{app: app, engines: map[int64]*engine{}, calls: map[int64]context.CancelFunc{}, bodies: map[int64]io.ReadCloser{}, tokens: map[int64]chan TokenAnswer{}}
+	return &Bind{app: app, engines: map[int64]*engine{}, calls: map[int64]context.CancelFunc{}, bodies: map[int64]io.ReadCloser{}, tokens: map[int64]chan TokenAnswer{}, exchanges: map[int64]*exchange{}}
 }
 
 // Fault is an error as the app gets it. Message is for a log, never for a
@@ -100,6 +112,8 @@ func faultOf(ctx context.Context, err error) Fault {
 		f.Code = "closed"
 	case errors.Is(err, copies.ErrPaused):
 		f.Code = "paused"
+	case errors.Is(err, errLeft):
+		f.Code = "left"
 	case errors.Is(err, copies.ErrUnsent):
 		f.Code = "unsent"
 	case errors.Is(err, copies.ErrNoCopy):
@@ -178,6 +192,8 @@ type Options struct {
 	Version, OS                       string // of the app and of the system
 	Bridge                            int
 	CacheLimit                        int64
+	// Writes is phone.Options.Writes.
+	Writes bool
 }
 
 // Open opens an account (phone.Open) as the engine of this number. The app may
@@ -188,7 +204,8 @@ func (b *Bind) Open(call, n int64, options []byte) {
 		if err := json.Unmarshal(options, &o); err != nil {
 			return nil, err
 		}
-		e, err := phone.Open(ctx, phone.Options{Dir: o.Dir, Origin: o.Origin, Person: o.Person, Name: o.Name, Device: o.Device, CacheLimit: o.CacheLimit,
+		e, err := phone.Open(ctx, phone.Options{Dir: o.Dir, Origin: o.Origin, Person: o.Person, Name: o.Name, Device: o.Device, CacheLimit: o.CacheLimit, Writes: o.Writes,
+			Transport: transport{b}, Logger: slog.New(logger{app: b.app}),
 			Host:    host{b, n},
 			Client:  copies.Client{Platform: "ios", Version: o.Version, OS: o.OS, Bridge: o.Bridge, Engine: version()},
 			Changed: func() { b.app.Changed(n) }})
@@ -301,25 +318,61 @@ func (b *Bind) forget(engine int64) {
 	delete(b.engines, engine)
 }
 
-// SignOut deletes what is kept of the account. After an error the engine may
-// still be open, or not; Close is right in both cases. It is not cut short by
-// Cancel.
-func (b *Bind) SignOut(call, n int64) {
+// ways are what the person chose for what is not sent.
+var ways = map[string]copies.Leaving{"": copies.NotAsked, "send": copies.SendFirst, "export": copies.ExportFirst, "discard": copies.DiscardThem}
+
+// errLeft: the account is signed out, and the last of its files go with the next
+// Open of any account, or with Forget.
+var errLeft = errors.New("not all files of the account are deleted yet")
+
+// SignOut deletes what is kept of the account (phone.SignOut). how is one of
+// ways, and exportTo a new folder for "export". After "left" the account is gone
+// and its number is no engine's; after any other fault nothing was deleted, and
+// the engine goes on. It is not cut short by Cancel.
+func (b *Bind) SignOut(call, n int64, how, exportTo string) {
 	b.with(call, n, func(_ context.Context, e *engine) ([]byte, error) {
+		way, ok := ways[how]
+		if !ok {
+			return nil, errors.New("that says nothing about what is not sent")
+		}
 		e.close(true)
-		err := e.SignOut(context.Background())
-		if err == nil {
-			b.forget(n)
-		} else {
-			e.close(false) // it may be open still; when it is not, Core says so
+		err := e.SignOut(context.Background(), way, exportTo)
+		if err != nil && !e.over() {
+			e.close(false)
+			return nil, err
+		}
+		b.forget(n)
+		if err != nil {
+			err = fmt.Errorf("%w: %w", errLeft, err)
 		}
 		return nil, err
 	})
 }
 
+// over says whether the engine was closed, whatever closed it.
+func (e *engine) over() bool {
+	a, err := e.Handle(context.Background(), phone.Request{Method: http.MethodHead, Path: "/device/api/session"})
+	if err != nil {
+		return errors.Is(err, phone.ErrClosed)
+	}
+	a.Body.Close()
+	return false
+}
+
 // Forget is SignOut for an account that is not open.
-func (b *Bind) Forget(call int64, dir, origin, person string) {
-	b.run(call, func(context.Context) ([]byte, error) { return nil, phone.Forget(dir, origin, person) })
+func (b *Bind) Forget(call int64, dir, origin, person, how, exportTo string) {
+	b.run(call, func(context.Context) ([]byte, error) {
+		way, ok := ways[how]
+		if !ok {
+			return nil, errors.New("that says nothing about what is not sent")
+		}
+		return nil, phone.Forget(context.Background(), dir, origin, person, way, exportTo)
+	})
+}
+
+// Export writes what is only on this device of a copy to a new folder.
+func (b *Bind) Export(call, n int64, id, dir string) {
+	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.Export(ctx, id, dir) })
 }
 
 // Spaces answers with a list of phone.Offer.
@@ -451,7 +504,9 @@ type Response struct {
 
 // Handle answers a request of the web app. Cancel is for the time until the call
 // is done; from then on CloseBody ends it.
-func (b *Bind) Handle(call, n int64, request []byte) {
+//
+// content is the body of the request as it came, nil for none.
+func (b *Bind) Handle(call, n int64, request, content []byte) {
 	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
 		var r Request
 		if err := json.Unmarshal(request, &r); err != nil {
@@ -460,7 +515,7 @@ func (b *Bind) Handle(call, n int64, request []byte) {
 		// The body lives longer than the call.
 		whole, end := context.WithCancel(context.Background())
 		un := context.AfterFunc(ctx, end)
-		a, err := e.Handle(whole, phone.Request{Method: r.Method, Path: r.Path, Header: r.Header})
+		a, err := e.Handle(whole, phone.Request{Method: r.Method, Path: r.Path, Header: r.Header, Body: content})
 		un()
 		if err != nil {
 			end()
@@ -524,7 +579,7 @@ func (b *Bind) CloseBody(n int64) {
 func (b *Bind) Held() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.engines) + len(b.calls) + len(b.bodies) + len(b.tokens)
+	return len(b.engines) + len(b.calls) + len(b.bodies) + len(b.tokens) + len(b.exchanges)
 }
 
 func encode(v any) []byte {
