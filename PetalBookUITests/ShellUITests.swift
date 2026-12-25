@@ -218,7 +218,7 @@ import XCTest
     /// Pictures of the look in Chinese; the appearance and the text size are the device's.
     func testLookInChinese() throws {
         try onlyInANarrowWindow()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-language", "zh-CN"]
         app.launch()
         let page = app.signIn()
         // Asked anew each time: until the bar is there, it is not known which of the two kinds it is.
@@ -230,7 +230,7 @@ import XCTest
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         sleep(2)
         shot("zh-page")
-        // The page is in the account's language, the bar in the device's.
+        // The page is in the account's language; the bar's is fixed by the launch argument here.
         app.webViews.buttons.matching(NSPredicate(format: "label IN {'Back', '返回'}")).firstMatch.tap()
         for _ in 0..<40 where !entry("通知").exists { usleep(250_000) }
         for name in ["通知", "我的"] {

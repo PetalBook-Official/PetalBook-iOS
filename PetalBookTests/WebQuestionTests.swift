@@ -73,7 +73,7 @@ import WebKit
             let alert = try await asked()
             #expect(alert.title == nil)
             #expect(alert.message == "Leave without saving?")
-            #expect(alert.actions.map(\.title) == [String(localized: "Cancel"), String(localized: "OK")])
+            #expect(alert.actions.map(\.title) == [String(localized: "Cancel", bundle: Words.bundle), String(localized: "OK", bundle: Words.bundle)])
             #expect(alert.actions.map(\.style) == [.cancel, .default])
             #expect(script.result == nil)
             await press(index, of: alert)
@@ -86,7 +86,7 @@ import WebKit
         let script = run("alert('Saved.')")
         let alert = try await asked()
         #expect(alert.message == "Saved.")
-        #expect(alert.actions.map(\.title) == [String(localized: "OK")])
+        #expect(alert.actions.map(\.title) == [String(localized: "OK", bundle: Words.bundle)])
         await press(0, of: alert)
         try await until("the page goes on") { script.result != nil }
         #expect(script.result == "undefined")

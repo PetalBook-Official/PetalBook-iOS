@@ -237,6 +237,47 @@ import WebKit
         #expect(shell.tabBar.isHidden)
     }
 
+    /// Beside a long title the system made the others narrower, and New was not in the middle.
+    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Notifications", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
+    func theEntriesAreEvenlyApart(_ width: CGFloat, _ titles: [String]) async throws {
+        guard #available(iOS 26, *) else { return }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let bar = UITabBar()
+        bar.traitOverrides.horizontalSizeClass = .compact
+        bar.itemPositioning = .fill
+        bar.items = ShellRules.evenTitles(titles, in: width).enumerated().map { index, title in
+            let item = UITabBarItem(title: title.text, image: UIImage(systemName: "house"), tag: index)
+            if title.size != 10 {
+                for state in [UIControl.State.normal, .selected] {
+                    item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: title.size, weight: .semibold)], for: state)
+                }
+            }
+            return item
+        }
+        window.rootViewController?.view.addSubview(bar)
+        bar.frame = CGRect(x: 0, y: 200, width: width, height: 83)
+        bar.layoutIfNeeded()
+        let middles = try #require(bar.items).map { try #require($0.frame(in: bar)).midX }
+        #expect(abs(middles[2] - width / 2) < 1, "\(middles)")
+        let gaps = zip(middles.dropFirst(), middles).map { $0 - $1 }
+        #expect(gaps.max()! - gaps.min()! < 1, "\(gaps)")
+        func labels(_ view: UIView) -> [UILabel] { [view as? UILabel].compactMap(\.self) + view.subviews.flatMap(labels) }
+        for label in labels(bar) { #expect(label.bounds.width > label.intrinsicContentSize.width - 1.5, "cut: \(label.text ?? "") \(label.bounds.width)") }
+    }
+
+    @Test func theTitleIsReadWithoutItsSpaces() throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        #expect(try #require(shell.tabBar.items).map(\.accessibilityLabel) == NavEntry.all.map(\.title))
+        let even = ShellRules.evenTitles(["Me", "Notifications"], in: 440)
+        #expect(even[1] == .init(text: "Notifications") && even[0].text.trimmingCharacters(in: .whitespaces) == "Me" && even[0].text.count > 10)
+        #expect(ShellRules.evenTitles(["Home", "Search", "New", "Notifications", "Me"], in: 320)[3].size < 8)
+    }
+
     @Test func theInterfaceCanTellATestBuild() throws {
         let info = try #require(try ShellBridge().answer("shell.info", [:]) as? [String: Any])
         #if DEBUG

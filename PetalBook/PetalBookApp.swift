@@ -13,9 +13,20 @@ struct PetalBookApp: App {
         }
         .commands {
             CommandGroup(before: .sidebar) {
-                Button("Back") { shell.goBack() }
-                    .keyboardShortcut("[")
+                BackCommand(shell: shell)
             }
         }
+    }
+}
+
+/// A view of its own, so that its name changes with the language.
+private struct BackCommand: View {
+    let shell: ShellController
+    @AppStorage(Words.key) private var language: String?
+
+    var body: some View {
+        let _ = language
+        Button(String(localized: "Back", bundle: Words.bundle)) { shell.goBack() }
+            .keyboardShortcut("[")
     }
 }

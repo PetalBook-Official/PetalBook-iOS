@@ -18,9 +18,9 @@ import WebKit
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         if case .prompt(let text) = kind { alert.addTextField { $0.text = text } }
         if case .alert = kind {} else {
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in self.answer(nil) })
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: Words.bundle), style: .cancel) { _ in self.answer(nil) })
         }
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak alert] _ in
+        alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: Words.bundle), style: .default) { [weak alert] _ in
             self.answer(alert?.textFields?.first?.text ?? "")
         })
         self.alert = alert
