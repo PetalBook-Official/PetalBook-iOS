@@ -121,6 +121,7 @@ import WebKit
             ready()
         case "app.shown":
             shell?.opening?.shown()
+            shell?.page.hasSomethingToShow()
         case Self.starts:
             starting = true
             sentKeyboard = 0

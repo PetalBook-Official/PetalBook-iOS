@@ -21,6 +21,16 @@
         }
       }
     },
+    "Loading": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载"
+          }
+        }
+      }
+    },
     "Not available here": {
       "localizations": {
         "zh-Hans": {

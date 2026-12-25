@@ -883,15 +883,27 @@ struct ShellView: View {
             // Under the failure, also for VoiceOver.
             .accessibilityHidden(page.failed)
             .onChange(of: page.failed) { if page.failed { controller.opening?.shown() } }
+            .onChange(of: page.isTrying) {
+                // Nothing else says that it failed again.
+                if !page.isTrying, page.failed { AccessibilityNotification.Announcement(String(localized: "The page could not be loaded.")).post() }
+            }
             .overlay {
                 ZStack {
                     if page.failed {
                         ContentUnavailableView {
                             Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
                         } actions: {
-                            Button("Try again") { page.tryAgain() }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color(.brand))
+                            Button { page.tryAgain() } label: {
+                                // As wide as before while it waits.
+                                Text("Try again")
+                                    .opacity(page.isTrying ? 0 : 1)
+                                    .overlay { if page.isTrying { ProgressView().tint(.white) } }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(.brand))
+                            .allowsHitTesting(!page.isTrying)
+                            .accessibilityLabel("Try again")
+                            .accessibilityValue(page.isTrying ? Text("Loading") : Text(verbatim: ""))
                         }
                         .background(Color(.page))
                     }
