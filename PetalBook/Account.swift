@@ -1,0 +1,182 @@
+import Foundation
+
+/// Who is signed in to the server on this device: Core's `docs/api.md`, "The sign-in of an app". The page never sees any of it.
+@MainActor final class Account {
+    enum Trouble: Error, Equatable {
+        /// No answer of the server's, or none that says anything of the sign-in. Nobody is signed out for it.
+        case offline
+        /// Sign in again. Without a reason the server does not know the token.
+        case ended(String?)
+    }
+
+    struct Tokens: Decodable, Equatable {
+        let access_token: String
+        let refresh_token: String
+        let expires_in: Double
+    }
+
+    /// Those after which the token is of no use. Any other keeps it: the account or the app may be let in again.
+    private static let final: Set = ["device_signed_out", "expired", "reuse_detected", "replaced", "account_deleted"]
+
+    private let server: AppServer
+    private let kept: Credentials
+    private var access: (token: String, until: ContinuousClock.Instant)?
+    private var refreshing: Task<Result<String, Trouble>, Never>?
+    private var revoking: Task<Void, Never>?
+    /// Another sign-in, or none: what was asked for the one before is not taken any more.
+    private(set) var turn = 0
+    /// The server does not know this one. It is kept, and tried again at the next start.
+    private var unknown: String?
+
+    init(server: AppServer, kept: Credentials) {
+        self.server = server
+        self.kept = kept
+    }
+
+    /// The id the server has for this device, also after its sign-in ended.
+    var device: String? { try? kept.device()?.id }
+    var user: String? { try? kept.device()?.user }
+    /// Whose stored data is still to be cleared, as somebody else signed in.
+    var leftover: String? { try? kept.device()?.leftover }
+    var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
+
+    // MARK: The access token
+
+    /// Good for some time yet. `refused`: one the server did not take.
+    func token(after refused: String? = nil) async throws(Trouble) -> String {
+        if let access, access.token != refused, access.until > .now { return access.token }
+        if refreshing == nil {
+            let mine = turn
+            refreshing = Task {
+                let result = await refresh(mine)
+                if turn == mine { refreshing = nil }
+                return result
+            }
+        }
+        return try await refreshing!.value.get()
+    }
+
+    private func refresh(_ mine: Int) async -> Result<String, Trouble> {
+        let found: Credentials.Device?
+        // Not readable, as before the first unlock, is not "nobody".
+        do { found = try kept.device() } catch { return .failure(.offline) }
+        guard let refresh = found?.refresh, refresh != unknown else { return .failure(.ended(nil)) }
+        let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", server.client)]
+        guard let answer = try? await server.post("/oauth/token", form: form), turn == mine else { return .failure(.offline) }
+        if answer.status == 200, let tokens = answer.read(Tokens.self), !tokens.refresh_token.isEmpty, !tokens.access_token.isEmpty {
+            // The new one first: the one before is good only until the new one is used.
+            do { try change(to: tokens.refresh_token) } catch { return .failure(.offline) }
+            take(tokens)
+            Task { await revokeWaiting() }
+            return .success(tokens.access_token)
+        }
+        guard answer.status == 400, answer.error == "invalid_grant" else { return .failure(.offline) }
+        let reason = answer.read(Refusal.self)?.petalbook_reason
+        access = nil
+        if let reason, Self.final.contains(reason) {
+            try? change(to: nil)
+        } else if reason == nil {
+            unknown = refresh
+        }
+        return .failure(.ended(reason))
+    }
+
+    /// The token alone: whose it is, and that something was cleared, may have been noted while the server was asked.
+    private func change(to refresh: String?) throws {
+        guard var device = try kept.device() else { return }
+        device.refresh = refresh
+        try kept.save(device)
+    }
+
+    private struct Refusal: Decodable { let petalbook_reason: String? }
+
+    private func take(_ tokens: Tokens) {
+        // A little less, for the way to the server.
+        access = (tokens.access_token, .now + .seconds(max(0, tokens.expires_in - 30)))
+    }
+
+    // MARK: The page's session
+
+    /// A new session for the page, for its cookies.
+    func session() async throws(Trouble) -> HTTPCookie {
+        var refused: String?
+        for _ in 0..<2 {
+            let mine = turn
+            let token = try await token(after: refused)
+            guard let answer = try? await server.post("/api/app/session", headers: ["Authorization": "Bearer \(token)"]), turn == mine else { throw .offline }
+            if answer.status == 204, let cookie = answer.cookies.first(where: Self.isSession) { return cookie }
+            if answer.status == 403, answer.error == "app_refused" { throw .ended("app_refused") }
+            // Whether the sign-in is over is the refresh's to say.
+            guard answer.status == 401, answer.error?.hasPrefix("token_") == true else { throw .offline }
+            refused = token
+        }
+        throw .offline
+    }
+
+    static func isSession(_ cookie: HTTPCookie) -> Bool { ["petalbook_session", "__Host-petalbook_session"].contains(cookie.name) }
+
+    // MARK: Another sign-in, or none
+
+    /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again: the server
+    /// gives one id to one person only. Stored before anything is asked with it.
+    func adopt(id: String, name: String, _ tokens: Tokens) throws {
+        let before = try kept.device(), isSame = before?.id == id
+        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, refresh: tokens.refresh_token,
+                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id })))
+        changeTurn()
+        take(tokens)
+        Task { await revokeWaiting() }
+    }
+
+    /// Whose sign-in this is. The same person can come back as another device.
+    func identify(_ user: String) {
+        guard var device = try? kept.device() else { return }
+        device.user = user
+        if device.leftover == user { device.leftover = nil }
+        try? kept.save(device)
+    }
+
+    /// Nothing of `whose` is stored here any more.
+    func cleared(_ whose: String) {
+        guard var device = try? kept.device(), device.leftover == whose else { return }
+        device.leftover = nil
+        try? kept.save(device)
+    }
+
+    /// The end of a sign-in that came too late: the server is told to forget it.
+    func refuse(_ tokens: Tokens) {
+        try? kept.revokeLater(tokens.refresh_token)
+        Task { await revokeWaiting() }
+    }
+
+    /// Nobody is signed in here from now on, with a connection or without. `revokeWaiting` tells the server.
+    func signOut() throws {
+        try kept.signOut()
+        changeTurn()
+    }
+
+    private func changeTurn() {
+        turn += 1
+        refreshing = nil
+        access = nil
+        unknown = nil
+    }
+
+    /// Tells the server of the sign-ins that ended here. Those it was not told of stay for the next time.
+    func revokeWaiting() async {
+        if let revoking { return await revoking.value }
+        // Over before anybody who waits goes on: who asks once more then gets another try.
+        let task = Task {
+            defer { revoking = nil }
+            while let token = try? kept.toRevoke().first {
+                let form = [("token", token), ("token_type_hint", "refresh_token"), ("client_id", server.client)]
+                // It answers 200 for a token it does not know too.
+                guard let answer = try? await server.post("/oauth/revoke", form: form), answer.status == 200,
+                      (try? JSONSerialization.jsonObject(with: answer.body)) is [String: Any],
+                      (try? kept.revoked(token)) != nil else { break }
+            }
+        }
+        revoking = task
+        await task.value
+    }
+}

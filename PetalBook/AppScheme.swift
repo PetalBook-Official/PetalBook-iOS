@@ -11,13 +11,32 @@ import WebKit
     private static let policy = "default-src 'self'; script-src 'self'; frame-src 'self'; img-src 'self' data: blob: https: http:; "
         + "style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
+    /// The header with the secret of a sign-in that is under way. The page is not told of it, and cannot set it.
+    nonisolated static let signInHeader = "PetalBook-Signin"
+
     private struct Forwarded {
         let task: any WKURLSchemeTask
         let transfer: URLSessionDataTask
+        /// That it was sent with.
+        let secret: String?
+        /// An answer that may say that the server no longer knows the sign-in: the page is told once it is read.
+        var held: (answer: HTTPURLResponse, body: Data)?
     }
 
+    /// The sign-in that is under way, as far as the page's requests go.
+    struct Attempt: Equatable {
+        let secret: String
+        /// The session that was made in it, once there is one: the page is then the new person's.
+        var session: String?
+    }
+    var attempt: Attempt?
+    /// The last session that was made in a sign-in, also after the server forgot the sign-in.
+    var signInSession: String?
+    /// What was fetched for somebody who signed out is not kept.
+    var person = 0
+
     private let server: URL
-    private let cookies: ServerCookies
+    let cookies: ServerCookies
     /// Asked for before the cookies were there.
     private var early: [any WKURLSchemeTask] = []
     /// Of the interface that is shown; another folder only when a new interface does not start.
@@ -51,7 +70,12 @@ import WebKit
         guard url.scheme?.lowercased() == scheme, url.host()?.lowercased() == "app", url.port == nil else { return .none }
         let path = url.path(percentEncoded: false)
         // Judged as the server would read it: `/x/../api` is not a file, `/api/../x` not the server's.
-        if path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) || path.contains("\0") { return .none }
+        // By bytes: a mark that joins the slash before it makes one character with it.
+        let parts = path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self).lowercased() }
+        if parts.contains(where: { $0 == ".." || $0 == "." }) || path.contains("\0") { return .none }
+        // The app's own, with credentials the page never sees. However it is written: something on the way to the server may
+        // not mind the case, or a second slash.
+        if parts.first == "oauth" || parts.starts(with: ["api", "app"]) { return .none }
         if path.hasPrefix("/api/") { return .server }
         #if DEBUG
         if path.hasPrefix("/probe/") { return .server }
@@ -118,8 +142,11 @@ import WebKit
 
     // MARK: The server
 
+    /// What the page says of these is not passed on.
+    private static let own: Set = ["origin", "referer", "cookie", "host", "authorization", signInHeader.lowercased()]
+
     /// The same request at the server's address, as if from the server's own page.
-    static func request(for original: URLRequest, server: URL) -> URLRequest? {
+    static func request(for original: URLRequest, server: URL, secret: String? = nil) -> URLRequest? {
         guard let url = original.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = server.scheme
         parts.host = server.host()
@@ -127,9 +154,10 @@ import WebKit
         guard let target = parts.url else { return nil }
         var request = URLRequest(url: target)
         request.httpMethod = original.httpMethod
-        for (name, value) in original.allHTTPHeaderFields ?? [:] where !["origin", "referer", "cookie", "host"].contains(name.lowercased()) {
+        for (name, value) in original.allHTTPHeaderFields ?? [:] where !own.contains(name.lowercased()) {
             request.setValue(value, forHTTPHeaderField: name)
         }
+        if let secret, target.path().hasPrefix("/api/") { request.setValue(secret, forHTTPHeaderField: signInHeader) }
         if original.value(forHTTPHeaderField: "Origin") != nil {
             request.setValue(server.absoluteString, forHTTPHeaderField: "Origin")
         }
@@ -141,7 +169,12 @@ import WebKit
     func download(_ url: URL) async throws -> URL {
         guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
         await cookies.ready()
+        let whose = person
         let (temporary, response) = try await session.download(for: request)
+        guard whose == person else {
+            try? FileManager.default.removeItem(at: temporary)
+            throw CancellationError()
+        }
         cookies.keep()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let file = try FileOffers.place(for: http.suggestedFilename)
@@ -165,9 +198,13 @@ import WebKit
             }
             return
         }
-        guard let request = Self.request(for: task.request, server: server) else { return task.didFailWithError(URLError(.badURL)) }
+        send(task, secret: attempt?.secret)
+    }
+
+    private func send(_ task: any WKURLSchemeTask, secret: String?) {
+        guard let request = Self.request(for: task.request, server: server, secret: secret) else { return task.didFailWithError(URLError(.badURL)) }
         let transfer = session.dataTask(with: request)
-        byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer)
+        byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer, secret: secret)
         byTask[ObjectIdentifier(task)] = transfer.taskIdentifier
         unanswered.insert(transfer.taskIdentifier)
         transfer.resume()
@@ -184,6 +221,32 @@ import WebKit
             headers[name] = value
         }
         return headers
+    }
+
+    private static func setsSession(_ response: HTTPURLResponse) -> Bool {
+        guard let url = response.url, let fields = response.allHeaderFields as? [String: String] else { return false }
+        return HTTPCookie.cookies(withResponseHeaderFields: fields, for: url).contains(where: Account.isSession)
+    }
+
+    private func tell(_ id: Int, _ http: HTTPURLResponse) {
+        guard let task = byTransfer[id]?.task, let url = task.request.url,
+              let told = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: Self.headers(for: http))
+        else { return }
+        unanswered.remove(id)
+        lastFailed = false
+        task.didReceive(told)
+    }
+
+    /// The server no longer knows the sign-in, as after its own restart, and refuses whatever comes with its secret. A read is
+    /// just made without it. Anything else is the page's to ask again: what makes a session needs another sign-in first.
+    private func isResent(_ id: Int, _ forwarded: Forwarded, _ body: Data) -> Bool {
+        guard (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? String == "signin_expired" else { return false }
+        if attempt?.secret == forwarded.secret { attempt = nil }
+        guard forwarded.task.request.httpMethod ?? "GET" == "GET" else { return false }
+        byTransfer[id] = nil
+        unanswered.remove(id)
+        send(forwarded.task, secret: nil)
+        return true
     }
 
     private func finish(_ id: Int, _ error: (any Error)?) {
@@ -205,26 +268,41 @@ extension AppScheme: URLSessionDataDelegate {
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                                 completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let id = dataTask.taskIdentifier
-        MainActor.assumeIsolated {
+        let goesOn = MainActor.assumeIsolated {
             // Also of an answer the page no longer waits for.
             cookies.keep()
-            guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse, let url = forwarded.task.request.url,
-                  let told = HTTPURLResponse(url: url, statusCode: http.statusCode, httpVersion: "HTTP/1.1", headerFields: Self.headers(for: http))
-            else { return }
-            unanswered.remove(id)
-            lastFailed = false
-            forwarded.task.didReceive(told)
+            guard let forwarded = byTransfer[id], let http = response as? HTTPURLResponse else { return true }
+            if let secret = forwarded.secret, secret == attempt?.secret, Self.setsSession(http) {
+                attempt?.session = cookies.session?.value
+                signInSession = attempt?.session
+            }
+            // Also when another request found it out first.
+            if forwarded.secret != nil, http.statusCode == 409 {
+                byTransfer[id]?.held = (http, Data())
+                return true
+            }
+            tell(id, http)
+            return true
         }
-        completionHandler(.allow)
+        completionHandler(goesOn ? .allow : .cancel)
     }
 
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let id = dataTask.taskIdentifier
-        MainActor.assumeIsolated { byTransfer[id]?.task.didReceive(data) }
+        MainActor.assumeIsolated {
+            if byTransfer[id]?.held != nil { byTransfer[id]?.held?.body.append(data) } else { byTransfer[id]?.task.didReceive(data) }
+        }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         let id = task.taskIdentifier
-        MainActor.assumeIsolated { finish(id, error) }
+        MainActor.assumeIsolated {
+            if error == nil, let forwarded = byTransfer[id], let held = forwarded.held, isResent(id, forwarded, held.body) { return }
+            if let held = byTransfer[id]?.held, error == nil {
+                tell(id, held.answer)
+                byTransfer[id]?.task.didReceive(held.body)
+            }
+            finish(id, error)
+        }
     }
 }

@@ -21,6 +21,11 @@ import WebKit
 
     var web: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
     var interfaces: URL { URL.applicationSupportDirectory.appending(path: "Interfaces/\(id.uuidString)") }
+    /// See `Clearing`.
+    var signingOut: URL { URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString).out") }
+    var credentials: Credentials {
+        Credentials(secrets: Keychain(), name: id.uuidString, marker: URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString)"))
+    }
 }
 
 /// The cookies of the app's own requests. They are kept in the web's store of the server; a session can only use a storage
@@ -33,15 +38,19 @@ import WebKit
     /// The kept ones are in `storage`: before that a request would be one of somebody who is not signed in.
     private(set) var isReady = false
 
+    /// None of the kept ones is used any more, as a sign-out was cut off. To be said before `ready`.
+    var isToBeEmptied = false
+
     init(_ store: WKWebsiteDataStore) { kept = store.httpCookieStore }
 
     func ready() async {
         guard !isReady else { return }
         let all = await kept.allCookies()
         guard !isReady else { return }
-        all.forEach(storage.setCookie)
-        known = Set(storage.cookies ?? [])
+        if !isToBeEmptied { all.forEach(storage.setCookie) }
+        known = isToBeEmptied ? Set(all) : Set(storage.cookies ?? [])
         isReady = true
+        if isToBeEmptied { keep() }
     }
 
     /// After an answer that sets cookies. One after the other: the last change is the one that stays.
@@ -56,6 +65,28 @@ import WebKit
             for cookie in gone { await kept.deleteCookie(cookie) }
             for cookie in new { await kept.setCookie(cookie) }
         }
+    }
+
+    /// The page's session.
+    var session: HTTPCookie? { storage.cookies?.first(where: Account.isSession) }
+
+    /// In place of the one the page has.
+    func replaceSession(_ new: HTTPCookie) async {
+        await ready()
+        for old in storage.cookies ?? [] where Account.isSession(old) { storage.deleteCookie(old) }
+        storage.setCookie(new)
+        keep()
+        await isKept()
+    }
+
+    func removeSession() async { await remove(where: Account.isSession) }
+    func removeAll() async { await remove { _ in true } }
+
+    private func remove(where isGone: (HTTPCookie) -> Bool) async {
+        await ready()
+        for cookie in storage.cookies ?? [] where isGone(cookie) { storage.deleteCookie(cookie) }
+        keep()
+        await isKept()
     }
 
     func isKept() async { await last?.value }

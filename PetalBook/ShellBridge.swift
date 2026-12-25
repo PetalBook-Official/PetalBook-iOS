@@ -6,8 +6,9 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
-    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard"]
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar"])
+    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
+    private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
@@ -15,6 +16,8 @@ import WebKit
     weak var shell: ShellController?
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
+    var signIn: SignIn?
+    private var isActive: Bool?
     private var sent: ShellInsets?
     private var sentKeyboard: CGFloat = 0
     private var keyboardGoes: Task<Void, Never>?
@@ -70,7 +73,7 @@ import WebKit
             // A page that was left may still speak.
             guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
-            return (["result": try answer(name, payload)], nil)
+            return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
             return (["code": (error as? Refusal ?? .failed).rawValue], nil)
         }
@@ -127,6 +130,49 @@ import WebKit
             throw Refusal.unsupported
         }
         return NSNull()
+    }
+
+    func answerOfAccount(_ name: String, _ payload: [String: Any]) async throws -> Any {
+        guard let signIn else { throw Refusal.unsupported }
+        /// A text of the payload that may be missing, and is not empty.
+        func text(_ name: String) throws -> String? {
+            guard let value = payload[name], !(value is NSNull) else { return nil }
+            guard let text = value as? String, !text.isEmpty, text.utf8.count <= 2048 else { throw Refusal.denied }
+            return text
+        }
+        switch name {
+        case "account.signIn":
+            let again = Self.bool(payload["again"])
+            guard again != nil || payload["again"] == nil else { throw Refusal.denied }
+            return await signIn.begin(again: again ?? false)
+        case "account.renew":
+            return ["result": await signIn.renew().rawValue]
+        case "account.signOut":
+            let keep = Self.bool(payload["keep"])
+            guard keep != nil || payload["keep"] == nil else { throw Refusal.denied }
+            do { try await signIn.signOut(keep: keep) } catch { throw Refusal.failed }
+        case "unsent.changed":
+            guard Self.bool(payload["count"]) == nil, let count = payload["count"] as? Int, count >= 0 else { throw Refusal.denied }
+            signIn.unsent = count
+        case "signin.finish":
+            return await signIn.finish()
+        case "signin.external":
+            guard let provider = try text("provider") else { throw Refusal.denied }
+            return await signIn.go(.init(provider: provider, address: try text("address"), invite: try text("invite"), link: try text("link")))
+        case "account.reauthenticate":
+            guard let provider = try text("provider") else { throw Refusal.denied }
+            return await signIn.go(.init(provider: provider, tenant: try text("tenant"), isAgain: true))
+        default:
+            throw Refusal.unsupported
+        }
+        return NSNull()
+    }
+
+    /// `app.state`: the app came to the front, or left it.
+    func setActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        send("app.state", ["active": active])
     }
 
     /// A number is not a truth value, though both arrive as `NSNumber`.

@@ -72,6 +72,28 @@ app works fully without updates, and they can be turned off for iOS.
   address kept.
 - **Passkeys** use the system's own sheet. They and the callback need the
   `webcredentials` association ([request 7](core-requests.md)).
+- **The page is told what became of it, not how.** The tokens, the secret of a sign-in,
+  a provider's code and its verifier stay in the app, and every request of the page to
+  `/api/app` and `/oauth` is refused.
+- **What stays on the device:** the refresh token and the device's id in the keychain,
+  after the first unlock and for this device only. The access token is in memory.
+- **Only the server ends a sign-in.** No connection, a time limit and an error of the
+  server sign nobody out. When the server ends it, the page asks for a new sign-in and
+  nothing is deleted.
+- **Signing out** asks the server to revoke the token and, without waiting for it, clears
+  the cookies, what the page stored, caches, and files that were fetched or wait to be
+  kept. Of text that no server has the page asks first: when some stays
+  (`keep: true`) the page's storage is left as it is, else all of it goes. Without a connection the token waits, for nothing
+  else, until it can be revoked. A sign-out that is cut off goes on at the next start.
+- **When somebody else signs in**, what the person before left in the page is cleared in
+  the same way, also when the app was ended in between. What the page could not clear is
+  cleared at the next start.
+- **Known limit:** when somebody signs in again, the answer to it is lost, and there is no
+  connection for more than 55 seconds after that, they have to sign in once more. No text
+  is lost. The server does not let the old token live on for it: whoever held that token
+  would get the new sign-in.
+- **An app that was deleted and installed again** starts signed out and revokes the token
+  it finds.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
   version Apple's native sheet.
 
