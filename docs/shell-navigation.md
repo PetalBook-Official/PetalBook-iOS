@@ -22,6 +22,7 @@ without it, no bar is shown.
 | A swipe back with something open over the page | The web says whether something is open that back closes (`nav.layers`). While it is, the app turns WebKit's own swipes off, forward too (only their recognizers, so that WebKit still pictures the page that is left), and watches the edge that reading starts at itself: a swipe that is let go sends `nav.back` once, with a number that goes up by one each time and when the finger came down, one that is given up sends nothing, and the page does not move under the finger. The web closes the topmost layer, unless the touch that began the swipe closed one already. VoiceOver's scrub and Command-[ send the same. With nothing open, or with an interface that never says it, the swipes are WebKit's. That holds at every width of a touch screen |
 | A question the page asks with `alert`, `confirm` or `prompt` | The app shows it in the system's dialog, over whatever is open, with its own words on the buttons and without an address. Only the page itself may ask, no frame and no other origin: they get a cancel. A cancel is also the answer when the dialog goes without a press: the page is replaced, its process ends, what lies under the dialog closes. The page stands still until it is answered, so if the window is turned meanwhile, the page behind is blank until then. A file that has arrived meanwhile is offered afterwards, and several files one after another |
 | What New offers | The web says what there is, with its texts and icons, each time (`menu.choose`), and hears which one was chosen, or none. The app shows the system's own menu beside the bar, clear of its entries, in the order given; an icon the system does not know is left out. Asked again while it is open, the menu changes and the first question is answered with none. It goes when the bar goes, the window turns or the page is replaced. Where there is no bar, or the system shows no menu within a second, the call fails and the web draws its own. **The keyboard of what was chosen:** WebKit brings it up for a field the page opens by itself only when the web view already has the input, which it has not before the first tap on a field. So the app gives it the input before it answers |
+| The colors | The web says the colors of the palette that is chosen, at every load and as soon as another is chosen, in light and in dark at once (`theme.colors`: Core's `docs/design/apps.md` §7.2). The app takes ten colors in each, every one `#rrggbb`, and refuses anything else without a change. The strip at the top and the ground behind the page are `ground`; the entry that is open in the bar, the app's own buttons and whatever of it spins are `accent`, with `onAccent` on a filled button; a count is `danger` with `onDanger`. The bar's ground is the system's material and is left alone. Which of the two forms is seen is the web's `theme.set`, or the system. A change begins as soon as the web says so and takes 200 ms, easing out like the page's, and no time with Reduce Motion. The last colors are kept, and the next start draws with them from its first frame; before any were ever told the app has those of the default palette. The system's launch screen before that frame is a picture in the app and cannot follow: it stays in the default palette's ground, light or dark as the system is. An interface that does not say its colors is followed as before, by the ground of its page |
 
 The names, order and icons of the five entries come from Core's `navEntries.json`, one list for the web and the apps.
 Search and New open something over the page and are no place to be at, so the selection stays.
@@ -102,3 +103,21 @@ or an iPhone on its side.
 | ![New, light](navigation/new.png) | ![New, dark](navigation/new-dark.png) | ![New, iPhone Duo](navigation/new-duo.png) | ![New, iPad](navigation/new-ipad.png) |
 
 A small iPhone on its side: ![New, on its side](navigation/new-landscape.png)
+
+### The colors
+
+On the simulators, iOS 27.3, with the interface of Core `9bae1fe5`: `ThemeUITests` chooses Default, Nord and Gruvbox, each in
+light and in dark, and starts the app again. [A recording on the iPhone](colors/colors.mp4).
+
+| Light: Default, Nord, Gruvbox | Dark |
+|---|---|
+| ![Light](colors/iphone-light.jpg) | ![Dark](colors/iphone-dark.jpg) |
+
+| Started again with Gruvbox in dark: the first frame, and the page | iPad: Nord, Gruvbox in dark, and without the dialog |
+|---|---|
+| ![Started again](colors/iphone-started.jpg) | ![iPad](colors/ipad.jpg) |
+
+From light to dark, frame by frame at 60 a second: the page begins three frames after it has told the app. The grounds
+change with it over the 200 ms; the bar's material and the shade at the top are the system's, and are dark at once.
+
+![From light to dark](colors/change.jpg)

@@ -284,6 +284,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private var colorEnd: CFTimeInterval?
     private var colorSettled: CFTimeInterval?
     private(set) var colorReads = 0
+    /// The web said its colors (`theme.colors`): the page is not asked for its ground any more.
+    private(set) var hasColors = false
     var followsColor: Bool { colorLink != nil }
 
     init(page: WebPageModel, bridge: ShellBridge) {
@@ -309,8 +311,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Above the page, behind the clock: in the page's own color.
-        view.backgroundColor = .page
+        // Above the page, behind the clock: in the ground of the palette.
+        view.backgroundColor = Look.shared.color(\.ground)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (shell: Self, _: UITraitCollection) in shell.followPageColor() }
         companion.isUserInteractionEnabled = false
         view.addSubview(companion)
@@ -321,7 +323,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         view.addGestureRecognizer(swipe)
         showPage()
         tabBar.delegate = self
-        tabBar.tintColor = .brand
+        tabBar.tintColor = Look.shared.color(\.accent)
         tabBar.itemPositioning = .fill
         // In a narrow window of an iPad too: the icon above the word.
         tabBar.traitOverrides.horizontalSizeClass = .compact
@@ -347,10 +349,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
+    /// Only for an interface that does not say its colors (`theme.colors`); one that does is not read.
     /// The page takes a new color some frames after the app does, and WebKit did not tell the observers of
     /// `underPageBackgroundColor` (seen on iPadOS 27.2). So it is read in each frame until it has changed and stayed
     /// for a third of a second, or for two seconds, and then no more.
     private func followPageColor() {
+        guard !hasColors else { return }
         colorEnd = nil
         colorSettled = nil
         guard colorLink == nil else { return }
@@ -371,6 +375,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// Whether it was a new one.
     private func readPageColor() -> Bool {
+        guard !hasColors else { return false }
         colorReads += 1
         let color = page.webView.underPageBackgroundColor
         guard view.backgroundColor != color else { return false }
@@ -561,8 +566,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             page.webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
                 MainActor.assumeIsolated { _ = self?.readPageColor() }
             },
-            // For colors that the web changes alone. Its palettes do not set `theme-color` yet: until they do, the strip
-            // follows them at the next load or change of the look.
+            // For colors that such an interface changes alone, if it says so with `theme-color`.
             page.webView.observe(\.themeColor) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.followPageColor() }
             },
@@ -584,6 +588,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
             return item
         }
+        paintCounts()
         showInStrip()
     }
 
@@ -612,6 +617,13 @@ final class ShellController: UIViewController, UITabBarDelegate {
         layersOpen = false
         pageIsStill = false
         share(false)
+        forgetColors()
+    }
+
+    /// A document that starts has not said its colors yet: until it does, the ground of its page is followed, as for an
+    /// interface that never says them. What is drawn stays as it is.
+    func forgetColors() {
+        hasColors = false
     }
 
     func share(_ on: Bool) {
@@ -623,7 +635,52 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     func set(_ theme: Theme) {
         theme.save()
-        view.window?.overrideUserInterfaceStyle = theme.style
+        guard let window = view.window, window.overrideUserInterfaceStyle != theme.style else { return }
+        recolor { window.overrideUserInterfaceStyle = theme.style }
+    }
+
+    // MARK: The colors
+
+    /// `theme.colors`: at every load, and as soon as another palette is chosen.
+    func set(_ palette: AppPalette) {
+        let first = !hasColors
+        hasColors = true
+        colorLink?.invalidate()
+        colorLink = nil
+        guard Look.shared.take(palette) || first, isViewLoaded else { return }
+        recolor(paint)
+    }
+
+    /// A change of colors takes as long as the page's own, which is made at the same moment: 200 ms, easing out.
+    private func recolor(_ change: @escaping () -> Void) {
+        let time = Look.change
+        guard time > 0, let window = view.window else { return change() }
+        // The grounds, which are the app's own. What the system draws on its material, the bar's signs and the shade at the
+        // top, it changes at once and in its own way: a picture of the bar that fades into the new one shows the
+        // material as a grey square meanwhile.
+        UIView.animate(withDuration: time, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) {
+            change()
+            window.updateTraitsIfNeeded()
+        }
+    }
+
+    private func paint() {
+        let ground = Look.shared.color(\.ground), accent = Look.shared.color(\.accent)
+        view.backgroundColor = ground
+        view.window?.backgroundColor = ground
+        page.webView.backgroundColor = ground
+        tabBar.tintColor = accent
+        systemBar?.viewIfLoaded?.tintColor = accent
+        paintCounts()
+        showInStrip()
+    }
+
+    private func paintCounts() {
+        let ground = Look.shared.color(\.danger), text = Look.shared.color(\.onDanger)
+        for item in tabBar.items ?? [] {
+            item.badgeColor = ground
+            item.setBadgeTextAttributes([.foregroundColor: text], for: .normal)
+        }
     }
 
     // MARK: The bar
@@ -879,11 +936,14 @@ struct ShellView: View {
                     ContentUnavailableView {
                         Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
                     } actions: {
-                        Button("Try again") { page.tryAgain() }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(.brand))
+                        Button { page.tryAgain() } label: {
+                            Text("Try again").foregroundStyle(Color(Look.shared.color(\.onAccent)))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(Look.shared.color(\.accent)))
                     }
-                    .background(Color(.page))
+                    .background(Color(Look.shared.color(\.ground)))
+                    .animation(.easeOut(duration: Look.change), value: Look.shared.palette)
                 }
             }
     }
@@ -908,14 +968,5 @@ private struct FlatStatusWhereWide: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-extension UIColor {
-    /// Core's `--background`, also the color of the launch screen.
-    static let page = UIColor(named: "Page")!
-    /// Core's `--brand` (`web/src/index.css`).
-    static let brand = UIColor {
-        $0.userInterfaceStyle == .dark ? UIColor(red: 0.935, green: 0.526, blue: 0.626, alpha: 1) : UIColor(red: 0.728, green: 0.123, blue: 0.353, alpha: 1)
     }
 }

@@ -41,7 +41,7 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
         super.viewDidLoad()
         view.backgroundColor = .clear
         // Of the whole view: in the strip the bar does not take the tint of `tabBar`.
-        view.tintColor = .brand
+        view.tintColor = Look.shared.color(\.accent)
     }
 
     /// An item belongs to one bar, so the tabs have copies. Of more than five the system would put the last ones under an
@@ -61,6 +61,8 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
             tab.tabBarItem.image = item.image
             tab.tabBarItem.selectedImage = item.selectedImage
             tab.tabBarItem.badgeValue = item.badgeValue
+            tab.tabBarItem.badgeColor = item.badgeColor
+            tab.tabBarItem.setBadgeTextAttributes(item.badgeTextAttributes(for: .normal), for: .normal)
             tab.tabBarItem.accessibilityValue = item.accessibilityValue
             tab.tabBarItem.setTitleTextAttributes(item.titleTextAttributes(for: .normal), for: .normal)
         }
