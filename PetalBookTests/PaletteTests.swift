@@ -135,4 +135,43 @@ import UIKit
         _ = try alone.answer("theme.colors", ["light": Self.nord["dark"]!, "dark": Self.nord["light"]!])
         #expect(Look.shared.palette.light.ground == nord.dark.ground)
     }
+
+    /// A change of colors moves for 200 ms, and not at all for who has asked for less motion.
+    @Test func whoWantsLessMotionSeesTheColorsAtOnce() async throws {
+        let before = Look.shared.palette, asked = Look.wantsLessMotion
+        defer { Look.shared.take(before); Look.wantsLessMotion = asked }
+        Look.shared.take(.standard)
+        let bridge = ShellBridge(), shell = Shell.make()
+        bridge.shell = shell
+        shell.loadViewIfNeeded()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<200 where window.backgroundColor == nil { try await Task.sleep(for: .milliseconds(50)) }
+        // The real interface says its own colors as it starts: after that, only what is said here.
+        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<40 where shell.view.layer.animation(forKey: "backgroundColor") != nil { try await Task.sleep(for: .milliseconds(50)) }
+        let nord = try #require(AppPalette(Self.nord)), other = try #require(AppPalette(["light": Self.nord["dark"]!, "dark": Self.nord["light"]!]))
+        let style = window.traitCollection.userInterfaceStyle
+        func ground(_ palette: AppPalette) -> String { style == .dark ? palette.dark.ground : palette.light.ground }
+
+        Look.wantsLessMotion = { true }
+        #expect(Look.change == 0)
+        _ = try bridge.answer("theme.colors", Self.nord)
+        #expect(hex(shell.view.backgroundColor!, style) == ground(nord))
+        #expect(shell.view.layer.animation(forKey: "backgroundColor") == nil && window.layer.animation(forKey: "backgroundColor") == nil)
+        _ = try bridge.answer("theme.set", ["mode": style == .dark ? "light" : "dark"])
+        #expect(shell.view.layer.animation(forKey: "backgroundColor") == nil)
+        _ = try bridge.answer("theme.set", ["mode": style == .dark ? "dark" : "light"])
+
+        Look.wantsLessMotion = { false }
+        #expect(Look.change == 0.2)
+        _ = try bridge.answer("theme.colors", ["light": Self.nord["dark"]!, "dark": Self.nord["light"]!])
+        #expect(hex(shell.view.backgroundColor!, style) == ground(other))
+        let move = try #require(shell.view.layer.animation(forKey: "backgroundColor"))
+        #expect(abs(move.duration - 0.2) < 0.001)
+        _ = try bridge.answer("theme.set", ["mode": "system"])
+    }
 }
