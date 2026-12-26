@@ -66,6 +66,7 @@ private final class SignInServer: @unchecked Sendable {
             case "/api/app/signin/finish":
                 (200, "", #"{"device":{"id":"\#(device)","name":"iPhone"},"access_token":"a\#(count)","token_type":"Bearer","expires_in":600,"refresh_token":"r\#(count)"}"#)
             case "/oauth/token": (200, "", #"{"access_token":"a\#(count)","expires_in":600,"refresh_token":"r\#(count)"}"#)
+            case "/api/account/links": (200, "", #"{"links":[{"id":"l1","slug":"apple","signin":true}],"providers":[]}"#)
             case "/api/session": (200, "", #"{"mode":"accounts","user":{"id":"\#(user)"}}"#)
             case "/api/app/session", "/api/app/signin/code", "/api/app/signin/apple", "/api/login": (path == "/api/login" ? 200 : 204, cookie, path == "/api/login" ? "{}" : "")
             default: (200, "", "{}")
@@ -523,7 +524,33 @@ private final class SignInServer: @unchecked Sendable {
         let line = try #require(server.heads("/api/app/signin/apple").first?.components(separatedBy: "\r\n").first { $0.hasPrefix("PetalBook-Signin: ") })
         #expect(app.apple.nonces == [AppleAnswer.nonce(String(line.dropFirst("PetalBook-Signin: ".count)))])
         #expect(result(await app.signIn.finish()) == "done")
-        #expect(app.account.apple == .init(provider: "apple", user: "001.a"))
+        #expect(app.account.apple?.provider == "apple" && app.account.apple?.user == "001.a")
+        try await until { app.account.apple?.link == "l1" }
+    }
+
+    /// Apple gives the name once, and the server may not have taken it then.
+    @Test func aNameThatDidNotArriveIsSentTheNextTime() async throws {
+        let server = try await SignInServer(), first = try await App(server)
+        first.apple.answer = .back(Self.person)
+        server.set("/api/app/signin/apple", 409, #"{"error":"signin_failed","code":"provider_unavailable"}"#)
+        #expect(result(await first.signIn.go(Self.native)) == "failed provider_unavailable")
+        server.reset("/api/app/signin/apple")
+        let app = try await App(server, after: first)
+        for (user, name) in [("002.b", nil), ("001.a", "Ann Lee"), ("001.a", nil)] as [(String, String?)] {
+            app.apple.answer = .back(AppleAnswer(user: user, token: "t.o.k", code: "c9"))
+            #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+            #expect(try sent(server)["name"] == name)
+        }
+    }
+
+    @Test func aSignOutForgetsTheName() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.apple.answer = .back(Self.person)
+        server.set("/api/app/signin/apple", 503)
+        #expect(result(await app.signIn.go(Self.native)) == "failed")
+        #expect(try app.kept.appleName(of: "001.a") == "Ann Lee")
+        try await app.signIn.signOut()
+        #expect(try app.kept.appleName(of: "001.a") == nil)
     }
 
     /// No Apple Account on the device, or a build that may not ask: Apple's page in the other sheet, in the same sign-in.
@@ -600,17 +627,16 @@ private final class SignInServer: @unchecked Sendable {
         app.apple.answer = .back(Self.person)
         #expect(result(await app.signIn.go(Self.native)) == "signedIn")
         #expect(result(await app.signIn.finish()) == "done")
+        try await until { app.account.apple?.link == "l1" }
         _ = try await app.run(Self.fill)
         return app
     }
-    private static let linked = #"{"links":[{"slug":"apple","signin":true,"id":"l1"}],"providers":[]}"#
 
     /// The person ended it at Apple. The server may know (`isEnded`), or not yet.
     @Test(arguments: [true, false]) func whatApplesSettingsEnd(_ isEnded: Bool) async throws {
         let server = try await SignInServer(), app = try await signedInWithApple(server)
-        server.set("/api/account/links", 200, Self.linked)
         await app.signIn.askApple()
-        #expect(app.account.isSignedIn && server.heads("/api/account/links").isEmpty)
+        #expect(app.account.isSignedIn && server.heads("/api/account/links").count == 1)
         app.apple.revoked = ["001.a"]
         if isEnded {
             server.set("/api/app/session", 401, #"{"error":"token_revoked"}"#)
@@ -627,10 +653,13 @@ private final class SignInServer: @unchecked Sendable {
     }
 
     /// The server tells Apple when the person removes Apple in PetalBook. They stay signed in, as with every other provider.
-    @Test func removingAppleInPetalBookSignsNobodyOut() async throws {
+    @Test(arguments: [#"{"links":[{"id":"l1","slug":"apple","signin":false},{"id":"l3","slug":"google","signin":true}]}"#,
+                      // Another Apple Account in its place.
+                      #"{"links":[{"id":"l2","slug":"apple","signin":true}]}"#])
+    func removingAppleInPetalBookSignsNobodyOut(_ links: String) async throws {
         let server = try await SignInServer(), app = try await signedInWithApple(server)
         app.apple.revoked = ["001.a"]
-        server.set("/api/account/links", 200, #"{"links":[{"slug":"apple","signin":false},{"slug":"google","signin":true}]}"#)
+        server.set("/api/account/links", 200, links)
         await app.signIn.askApple()
         #expect(app.account.isSignedIn && app.account.apple == nil)
         #expect(await app.signIn.renew() == .ok)
@@ -639,12 +668,10 @@ private final class SignInServer: @unchecked Sendable {
     @Test(arguments: ["/api/app/session", "/api/account/links"]) func withoutTheServersAnswerNobodyIsSignedOut(_ path: String) async throws {
         let server = try await SignInServer(), app = try await signedInWithApple(server)
         app.apple.revoked = ["001.a"]
-        server.set("/api/account/links", 200, Self.linked)
         server.set(path, 503)
         await app.signIn.askApple()
         #expect(app.account.isSignedIn && app.account.apple != nil)
-        server.set("/api/account/links", 200, Self.linked)
-        server.reset("/api/app/session")
+        server.reset(path)
         await app.signIn.askApple()
         #expect(!app.account.isSignedIn)
     }
@@ -655,7 +682,7 @@ private final class SignInServer: @unchecked Sendable {
         app.apple.revoked = ["001.a"]
         #expect(result(await app.signIn.begin()) == "ok")
         await app.signIn.askApple()
-        #expect(app.scheme.attempt != nil && app.account.isSignedIn && server.heads("/api/account/links").isEmpty)
+        #expect(app.scheme.attempt != nil && app.account.isSignedIn && server.heads("/api/account/links").count == 1)
     }
 
     // MARK: Two things at once, and answers that do not come

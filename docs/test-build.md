@@ -16,6 +16,9 @@ server. It is not the app for the App Store.
 In both, nothing at run time can point the app at another server.
 `scripts/server-origin.test.sh` checks which configuration takes which address.
 
+The host of the server is also in the app's signature, so that the web sheet can come back to it. `scripts/test-build.sh`
+passes it in as `SERVER_HOST`, and a build with another one stops.
+
 ## Make one
 
 ```bash
@@ -39,7 +42,7 @@ Apple's pages were read on 2026-12-24.
 | Item | State |
 |---|---|
 | Icon | There, in the archive too |
-| Privacy manifest | There. It now names the use of `UserDefaults` (reason `CA92.1`, the app's own settings): App Store Connect [does not accept](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) an app that leaves this out |
+| Privacy manifest | There, with the data the app collects, which the owner confirms ([apple-sign-in.md](apple-sign-in.md#for-the-app-store)). It names the use of `UserDefaults` (reason `CA92.1`, the app's own settings): App Store Connect [does not accept](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) an app that leaves this out |
 | Encryption | `ITSAppUsesNonExemptEncryption` is `NO`: the app uses only what iOS has, for `https` and to check signatures. **The owner confirms this**: it is a statement to Apple ([rules](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)) |
 | Camera | There |
 | Microphone | Added: "Take Video" in a file field needs it |
@@ -54,7 +57,8 @@ Apple's pages were read on 2026-12-24.
    own (2026-12-25), so there is one app, and a later app from the App Store takes the place of the test build. Each server has a store of its own
    on the device: the app then begins signed out, and finds nothing of the test server. The
    sign-in and the drafts of the test server stay on the device, and are there again when a
-   test build is installed over the app. Deleting the app deletes them.
+   test build is installed over the app. Deleting the app deletes them. To Apple's sign-in both are one app too, with an
+   effect on both servers: see [apple-sign-in.md](apple-sign-in.md#for-the-app-store).
 2. On the Mac that signs: sign in to Xcode, and put the team into `Config/Local.xcconfig`.
 3. Run `scripts/test-build.sh` with the address of the test server, open the archive in
    Xcode's Organizer, and upload it for internal testing.

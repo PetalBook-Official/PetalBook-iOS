@@ -34,7 +34,7 @@ import WebKit
         let device: Device
     }
     private struct Links: Decodable {
-        struct Link: Decodable { let slug: String; let signin: Bool }
+        struct Link: Decodable { let id, slug: String; let signin: Bool }
         let links: [Link]
     }
     private struct Whose: Decodable {
@@ -240,6 +240,17 @@ import WebKit
             if await clearing.clearStored(keepsTab: true) { clearing.whenWritten { [account] in account.cleared(other) } }
         }
         planRenewal()
+        noteLink()
+    }
+
+    /// Asked for once, after a sign-in in Apple's sheet. Nobody waits for it: without it any link to Apple counts.
+    private func noteLink() {
+        guard !isAskingApple, let mine = account.apple, mine.link == nil else { return }
+        let turn = account.turn
+        Task {
+            guard let link = await links()?.first(where: { $0.slug == mine.provider && $0.signin }) else { return }
+            account.note(link: link.id, of: mine, turn: turn)
+        }
     }
 
     private struct Unfinished: Error { let reply: Reply }
@@ -400,13 +411,18 @@ import WebKit
         guard !isAskingApple, isAtRest, let mine = account.apple else { return }
         isAskingApple = true
         defer { isAskingApple = false }
-        guard await apple.isRevoked(mine.user), isAtRest, account.apple == mine else { return }
+        // Its link may be noted meanwhile.
+        func isStill() -> Bool { isAtRest && account.apple?.user == mine.user && account.apple?.provider == mine.provider }
+        guard await apple.isRevoked(mine.user), isStill() else { return }
         // The server may know it by now, and have ended the sign-in. Without its answer it is asked the next time.
         let answer = await renew()
-        guard answer != .offline, isAtRest, account.apple == mine else { return }
+        guard answer != .offline, isStill() else { return }
         if answer == .ok {
-            guard let isThere = await isLinked(mine.provider), isAtRest, account.apple == mine else { return }
-            // The person removed Apple in PetalBook, whose server then told Apple. They sign in some other way now.
+            guard let all = await links(), isStill() else { return }
+            let link = account.apple?.link
+            let isThere = all.contains { $0.slug == mine.provider && $0.signin && (link == nil || $0.id == link) }
+            // The person removed Apple in PetalBook, whose server then told Apple. They sign in some other way now, which may
+            // be another Apple Account.
             guard isThere else { return account.forgetApple() }
         }
         try? await signOut()
@@ -418,10 +434,10 @@ import WebKit
     }
 
     /// Nil: the server did not say.
-    private func isLinked(_ provider: String) async -> Bool? {
+    private func links() async -> [Links.Link]? {
         guard let session = scheme.cookies.session,
               let answer = try? await server.get("/api/account/links", headers: ["Cookie": "\(session.name)=\(session.value)"]), answer.status == 200 else { return nil }
-        return answer.read(Links.self)?.links.contains { $0.slug == provider && $0.signin }
+        return answer.read(Links.self)?.links
     }
 
     private func leaveSignIn() async {
@@ -552,7 +568,9 @@ import WebKit
                 return Self.failed("expired")
             // Nothing was sent yet: Apple's page in the other sheet asks the same.
             case .notOpened: break
-            case .back(let answer): given = answer
+            case .back(var answer):
+                answer.name = account.appleName(answer.name, of: answer.user)
+                given = answer
             }
         }
         let path: String, body: [String: String]
@@ -595,6 +613,7 @@ import WebKit
             giveUp(evenEntered: true)
             return Self.failed("expired")
         }
+        if let given { account.forgetAppleName(of: given.user) }
         if way.link != nil || way.tenant != nil { return ["result": "signedIn"] }
         guard let cookie = answer.cookies.first(where: Account.isSession) else { return Self.failed(nil) }
         let who = given.map { Credentials.Apple(provider: way.provider, user: $0.user) }

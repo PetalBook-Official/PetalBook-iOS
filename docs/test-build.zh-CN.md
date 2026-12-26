@@ -14,6 +14,8 @@
 
 两者运行时都不能改连其他服务器。`scripts/server-origin.test.sh` 检查各配置接受哪个地址。
 
+服务器的主机名也写在 App 的签名里，网页登录窗口才能返回。`scripts/test-build.sh` 以 `SERVER_HOST` 传入，不一致时会停止构建。
+
 ## 制作
 
 ```bash
@@ -34,7 +36,7 @@ scripts/test-build.sh https://test.example.com:8443
 | 项目 | 状态 |
 |---|---|
 | 图标 | 已有，归档里也有 |
-| 隐私清单 | 已有。现在写明了使用 `UserDefaults`（理由 `CA92.1`，App 自己的设置）：缺少这一项，App Store Connect [不接受](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) |
+| 隐私清单 | 已有，并声明了收集的数据，由负责人确认（[apple-sign-in.zh-CN.md](apple-sign-in.zh-CN.md#上架相关)）。写明了使用 `UserDefaults`（理由 `CA92.1`，App 自己的设置）：缺少这一项，App Store Connect [不接受](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) |
 | 加密 | `ITSAppUsesNonExemptEncryption` 为 `NO`：只使用 iOS 自带的加密，用于 `https` 和检查签名。**需要负责人确认**，因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
 | 相机 | 已有 |
 | 麦克风 | 已补上：文件选择里的“录像”需要它 |
@@ -48,6 +50,7 @@ scripts/test-build.sh https://test.example.com:8443
    已决定测试版也用这个标识符，不另设（2026-12-25），所以只有一个 App，以后从 App Store 安装的正式版会取代测试版。
    每个服务器在设备上有各自的存储：换成正式版后要重新登录，也看不到测试服务器的内容；
    测试服务器的登录和草稿仍留在设备上，再装回测试版就能看到。删除 App 会一起删掉它们。
+   对 Apple 登录来说，两者也是同一个 App，会影响两个服务器：见 [apple-sign-in.zh-CN.md](apple-sign-in.zh-CN.md#上架相关)。
 2. 在负责签名的 Mac 上登录 Xcode，并把团队写进 `Config/Local.xcconfig`。
 3. 用测试服务器的地址运行 `scripts/test-build.sh`，在 Xcode 的 Organizer 里打开归档，上传用于内部测试。
 4. 在 TestFlight 里建立内部测试组并加入测试者，他们必须是 App Store Connect 的用户。每个构建可用 90 天。

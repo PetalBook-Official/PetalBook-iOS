@@ -1,5 +1,6 @@
 // A build for testers (docs/test-build.md): a Release build that asks another server.
 #include "Release.xcconfig"
-// The server, passed in with the build and never written here: scripts/test-build.sh <address>.
+// The server and its host, passed in with the build and never written here: scripts/test-build.sh <address>.
 TEST_SERVER =
+SERVER_HOST =
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = TEST_BUILD

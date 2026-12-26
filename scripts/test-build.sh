@@ -6,6 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 server=${1:?usage: scripts/test-build.sh <https address of the server> [version] [build number]}
+host=$(sh scripts/server-host.sh "$server")
 setting() { xcodebuild -project PetalBook.xcodeproj -target PetalBook -configuration Test -showBuildSettings 2>/dev/null | sed -n "s/^ *$1 = //p"; }
 version=${2:-$(setting MARKETING_VERSION)}
 # The minute in UTC: always higher than the build before.
@@ -15,7 +16,7 @@ printf %s "$build" | grep -qE '^[0-9]+(\.[0-9]+){0,2}$' || { echo "error: the bu
 team=$(setting DEVELOPMENT_TEAM)
 archive="build/PetalBook-Test-$version-$build.xcarchive"
 set -- -project PetalBook.xcodeproj -scheme PetalBook -configuration Test -destination generic/platform=iOS \
-  -archivePath "$archive" -quiet TEST_SERVER="$server" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
+  -archivePath "$archive" -quiet TEST_SERVER="$server" SERVER_HOST="$host" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
 if [ -n "$team" ]; then
   xcodebuild archive "$@"
   echo "Signed for team $team: $archive"

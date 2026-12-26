@@ -138,6 +138,22 @@ import Foundation
         try? kept.save(device)
     }
 
+    /// Which link at the server it is of. `turn`: of the sign-in that was asked about.
+    func note(link: String, of apple: Credentials.Apple, turn: Int) {
+        guard turn == self.turn, var device = try? kept.device(), device.apple == apple else { return }
+        device.apple?.link = link
+        try? kept.save(device)
+    }
+
+    /// The name to send for who came out of Apple's sheet: the one it gave now, or one that the server did not take before.
+    func appleName(_ given: String?, of user: String) -> String? {
+        guard let given else { return try? kept.appleName(of: user) }
+        try? kept.keep(appleName: given, of: user)
+        return given
+    }
+
+    func forgetAppleName(of user: String) { try? kept.keep(appleName: nil, of: user) }
+
     /// The sign-in no longer hangs on Apple.
     func forgetApple() {
         guard var device = try? kept.device() else { return }

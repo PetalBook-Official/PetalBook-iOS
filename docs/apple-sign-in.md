@@ -17,6 +17,10 @@ shows Apple's own sheet instead of Apple's web page. The contract is in Core's `
    that sign-in's secret. The server makes the same one, so an answer fits one sign-in only.
 3. The identity token, the code and, the first time, the name go from the app to the server.
    The page gets the result alone.
+4. Apple gives the name with the first permission alone. If the server did not take that answer
+   (no connection, or Apple could not be reached), the name stays in the keychain, by Apple's
+   identifier of the person, and goes with their next one. It is forgotten once the server took
+   it, and at a sign-out.
 
 | The sheet ends with | What follows |
 |---|---|
@@ -42,10 +46,12 @@ then wants the app to go back to being signed out, and its data on the device de
 | Server | The app |
 |---|---|
 | Has ended the device's sign-in | Signs out and clears |
-| Apple is still linked | The same |
-| Apple is no longer linked, and the device's sign-in is good | Stays signed in. The person removed Apple in PetalBook itself, and the server told Apple |
+| The Apple Account of this sign-in is still linked | The same |
+| It is no longer linked, and the device's sign-in is good | Stays signed in, also when another Apple Account is linked now. The person removed it in PetalBook itself, and the server told Apple |
 | Does not answer | Nothing; it asks again the next time |
 
+- **Which link it is** the app asks once after such a sign-in (`GET /api/account/links`), and keeps
+  its `id`. While the server has not said it, any link to Apple counts.
 - **Signing out** here is the usual one: tokens, cookies, stored pages and files go. Text
   that no server has yet stays, as it exists nowhere else.
 
@@ -55,20 +61,35 @@ should be adjusted when this is accepted.
 ## Signing
 
 - `Config/PetalBook.entitlements` has `com.apple.developer.applesignin`, for the app and not for its tests.
-  With automatic signing, Xcode turns the capability on for the identifier if it is off.
-- A team outside the Apple Developer Program cannot sign for it: `APP_ENTITLEMENTS =` in
-  `Config/Local.xcconfig` leaves it out, and the web sheet is used.
-- **Missing: `com.apple.developer.associated-domains`.** The web sheet returns to an `https`
-  address, for which Apple asks for `webcredentials:<host of the server>`
-  ([request 7](core-requests.md)). No build has it, so on a device the web sheet probably does not
-  open, for Google and the others too. The host differs between the builds, so this needs a change of its own.
+- It also has `com.apple.developer.associated-domains` with `webcredentials:$(SERVER_HOST)`: the web
+  sheet returns to an `https` address, and Apple asks for this then ([request 7](core-requests.md)).
+  `SERVER_HOST` is the host of `build/server.json`, set in `Config/Base.xcconfig`; for the test build
+  `scripts/test-build.sh` takes it from the address. A build whose server has another host stops
+  (`scripts/server-origin.sh`).
+- **The other half is the server's:** `/.well-known/apple-app-site-association` lists
+  `TEAMID.app.petalbook.ios` under `webcredentials` once `serve` has `--apple-app-id`. Apple fetches the file from
+  its own servers, by the host **without a port** and over `https`: a server that only answers at
+  another port, or that is not reachable from outside, is probably not found.
+- The identifier needs both capabilities, Sign in with Apple and Associated Domains. With automatic signing, Xcode may turn them on.
+- A team outside the Apple Developer Program can sign for neither: `APP_ENTITLEMENTS =` in
+  `Config/Local.xcconfig` leaves both out. Apple's own sheet then does not open, and on a device the
+  web sheet probably does not either.
 
 ## For the App Store
 
 - **4.8:** Apple stands beside the other providers and can hide the address.
 - **Privacy manifest and the answers in App Store Connect:** the app now hands the name and
-  address from Apple's sheet to the server. `NSPrivacyCollectedDataTypes` is still empty. It is a
-  statement to Apple about the whole app, so it is to be settled with the privacy policy.
+  address from Apple's sheet to the server. `PrivacyInfo.xcprivacy` declares name, email address, user ID,
+  photos or videos, and other user content: each linked to the person, for the app's function, never for
+  tracking. **The owner confirms the list**, which must match the answers in App Store Connect and the
+  privacy policy. Still to be decided there: whether the sound of files and videos (audio data), the
+  device's name, crash reports that a person sends, and the places the server finds for IP
+  addresses (coarse location) are to be declared too.
+- **One identifier for the test build and the store's** ([test-build.md](test-build.md)): Apple knows one
+  app. If the test server and the official one both have Sign in with Apple, removing Apple or
+  deleting an account on one probably ends the person's permission for both, and Apple's notice goes
+  to the one address that the identifier has. Whoever tests this uses an Apple Account that is
+  not used on the other server.
 
 ## To check on a Mac and a device
 
@@ -76,7 +97,11 @@ should be adjusted when this is accepted.
 - On a device with an Apple Account: signing in, the name at the first time only, hiding the address,
   canceling, linking, proving again, and that the same account opens as through the web.
 - On a device without one: what the system shows, and that the web sheet follows.
-- A build signed without the entitlement.
+- A build signed without the entitlements.
+- That the web sheet opens on a device and comes back, for Google, Microsoft and GitHub too, and that the signed app
+  names the server's host: `codesign -d --entitlements - PetalBook.app`.
+- An answer the server did not get (airplane mode after Apple's sheet): the name is there with the next one.
+- Another Apple Account linked in place of the first: the device stays signed in.
 - Stopping the use of Apple in Settings, with the app open, in the background and ended; and
   removing Apple in PetalBook, after which the person stays signed in.
 - What the simulator says of the state after a sign-in. If it says `revoked`, the app signs out there.
