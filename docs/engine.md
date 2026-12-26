@@ -45,8 +45,10 @@ and `go mod tidy` in `engine/`, then the tests below.
 - **A sign-out begins with the engine.** It refuses while something is not sent that nobody was asked about, and then nothing has
   happened. For an export the files are written to a folder of the app, the person says where they are to go, and the app looks
   whether they are there. Only then anything is deleted. The app's folder is emptied in any case.
-- **The first copy and attachments wait for a network that is not metered.** The engine is told that the server is busy, so
-  everything else goes on. That holds for an attachment that somebody wants to see, too.
+- **On a metered network the engine decides what waits.** The app only says whether the network costs by the byte, as it
+  opens the engine and whenever that changes, and sends every request. The first copy of a space then waits
+  (`waits_for_wifi`); changes come and go, and an attachment that somebody opens is fetched.
+- **The folders of an export have the date and time in their names.** One saved where another one is would take its place.
 - **A token crosses in memory only**, and is never written. The app says one of four things: the token, "not before the
   first unlock", "the server ended the sign-in", or that there is none now.
 - **In the background the engine is paused at once.** The app asks the system for time until the work under way has
@@ -89,6 +91,13 @@ xcodebuild build -project PetalBook.xcodeproj -scheme PetalBook -destination 'id
 node tools/engine/accept.mjs <simulator> [read a b c d e f]
 ```
 
+`e` puts the engine's folder on a small disk of its own and fills it, so it needs macOS. The sign-out with the system's
+window for the files, which is given up once, is `EngineUITests`, with the same server and build:
+
+```bash
+TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<simulator>' -only-testing:PetalBookUITests/EngineUITests DEV_ORIGIN=http://127.0.0.1:8097
+```
+
 ## Measured
 
 2026-12-25, Core `ed9c1f68`, Go 1.27.5. The simulator is an iPhone 18 Pro with iOS 27.3, on a Mac.
@@ -110,7 +119,7 @@ Memory with a space of 2,000 pages of 5 KB, in the test app (Debug, simulator), 
 | 10 s later | 10 to 14 MB |
 | After 50 reads of a page of 0.9 MB and 50 searches | 29 to 35 MB |
 
-With Core `0c074677` and the names of Go's functions left in, for reports of crashes, the program is 27.7 MB and the zip
+With Core `0c074677` (not measured again since) and the names of Go's functions left in, for reports of crashes, the program is 27.7 MB and the zip
 20.5 MB.
 
 **Not tested:** a real device, so neither its memory nor the protection of the files, nor that iOS gives the time to

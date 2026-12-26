@@ -42,7 +42,9 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
   正文完整读完后才交给引擎；交出去的写入会执行到底，页面放弃请求或离开 App 时也一样。
 - **退出登录从引擎开始。** 有内容没发送而又没有问过本人时，它会拒绝，这时什么都没有发生。选择导出时，文件先写到 App 的
   目录里，由本人选择存放位置，App 再检查文件是否真的在那里，之后才删除。App 目录里的文件无论如何都会清掉。
-- **首次保存和附件等不按流量计费的网络。** 引擎得到的回答是“服务器忙”，其他内容照常同步。有人正想看的附件也一样要等。
+- **按流量计费的网络上，什么要等由引擎决定。** App 只在打开引擎时和网络变化时告诉它“现在按流量计费”，请求照常发出。
+  这时空间的首次保存会等待（`waits_for_wifi`），改动照常收发，有人打开的附件照常下载。
+- **导出的文件夹名带日期和时间。** 存到已有同名文件夹的位置会把它替换掉。
 - **令牌只在内存里传递**，从不写入文件。App 的回答是四种之一：令牌、“首次解锁前读不到”、“服务器已结束这次登录”，
   或者现在没有。
 - **进入后台时引擎立即暂停。** App 会向系统申请时间，直到进行中的工作结束。
@@ -83,6 +85,13 @@ xcodebuild build -project PetalBook.xcodeproj -scheme PetalBook -destination 'id
 node tools/engine/accept.mjs <模拟器> [read a b c d e f]
 ```
 
+`e` 把引擎的目录放到一个单独的小磁盘上并写满，所以需要 macOS。带系统保存窗口的退出登录（先取消一次）是
+`EngineUITests`，用同一个服务器和同一个构建：
+
+```bash
+TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<模拟器>' -only-testing:PetalBookUITests/EngineUITests DEV_ORIGIN=http://127.0.0.1:8097
+```
+
 ## 测量结果
 
 2026-12-25，Core `ed9c1f68`，Go 1.27.5。模拟器是 iPhone 18 Pro、iOS 27.3，运行在 Mac 上。
@@ -104,7 +113,7 @@ node tools/engine/accept.mjs <模拟器> [read a b c d e f]
 | 10 秒后 | 10 到 14 MB |
 | 读 50 次 0.9 MB 的页面并搜索 50 次之后 | 29 到 35 MB |
 
-换成 Core `0c074677`，并为崩溃报告保留 Go 的函数名之后，程序文件是 27.7 MB，zip 是 20.5 MB。
+换成 Core `0c074677`（之后没有重新测量），并为崩溃报告保留 Go 的函数名之后，程序文件是 27.7 MB，zip 是 20.5 MB。
 
 **没有测试：**真机，所以真机的内存、文件保护，以及 iOS 是否给足暂停的时间都没有测；`https` 服务器；真的从 Wi-Fi
 切换到移动数据；获取副本途中 App 被系统终止。
