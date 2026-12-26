@@ -36,6 +36,8 @@ import WebKit
     /// The engine, and whether it takes nothing new just now. Nil: there is none for whoever the page is.
     var engine: () async -> Engine? = { nil }
     var isEngineHeld: () -> Bool = { false }
+    /// How many writes of the page's the engine is at.
+    private(set) var writing = 0
     private var asked: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// What was fetched for somebody who signed out is not kept.
     var person = 0
@@ -193,6 +195,9 @@ import WebKit
                     return end { answer(task, status: 503, type: "application/json", Data(#"{"error":"busy","message":"a sign-out is under way"}"#.utf8), more: ["PetalBook-API": "1"]) }
                 }
                 try Task.checkCancellation()
+                // Counted from here on, with nothing in between: a sign-out waits for these.
+                if isWrite { writing += 1 }
+                defer { if isWrite { writing -= 1 } }
                 let reply = isWrite ? try await Self.write(request, content ?? Data(), engine) : try await engine.handle(request)
                 guard asked[id] != nil, let url = task.request.url,
                       let head = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.header) else { return }
@@ -266,6 +271,7 @@ import WebKit
 
     /// An answer of the server as a file. WebKit's own download knows no scheme but http(s) and blob.
     func download(_ url: URL) async throws -> URL {
+        if Self.route(url) == .device { return try await downloadFromDevice(url) }
         guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
         await cookies.ready()
         let whose = person
@@ -278,6 +284,29 @@ import WebKit
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let file = try FileOffers.place(for: http.suggestedFilename)
         do { try FileManager.default.moveItem(at: temporary, to: file) } catch {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            throw error
+        }
+        return file
+    }
+
+    /// A file of a space that is kept on the device: the engine has it, with or without a network.
+    private func downloadFromDevice(_ url: URL) async throws -> URL {
+        guard let request = Self.engineRequest(for: URLRequest(url: url)), let engine = await engine() else { throw URLError(.badURL) }
+        let whose = person
+        let reply = try await engine.handle(request)
+        defer { reply.body.close() }
+        guard reply.status == 200 else { throw URLError(.badServerResponse) }
+        let head = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: reply.header)
+        let file = try FileOffers.place(for: head?.suggestedFilename)
+        do {
+            guard FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil) else { throw URLError(.cannotCreateFile) }
+            let to = try FileHandle(forWritingTo: file)
+            defer { try? to.close() }
+            while let part = try await reply.body.read() { try to.write(contentsOf: part) }
+            // Somebody else signed in meanwhile: it is not theirs to be offered.
+            guard whose == person else { throw CancellationError() }
+        } catch {
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
             throw error
         }

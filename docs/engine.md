@@ -43,8 +43,13 @@ and `go mod tidy` in `engine/`, then the tests below.
   Only our page in the window itself is answered. A body is read whole before the engine sees any of it, and a write that was
   handed over runs to its end, also when the page gives it up or the app is left.
 - **A sign-out begins with the engine.** It refuses while something is not sent that nobody was asked about, and then nothing has
-  happened. For an export the files are written to a folder of the app, the person says where they are to go, and the app looks
-  whether they are there. Only then anything is deleted. The app's folder is emptied in any case.
+  happened. For an export the sign-out first waits for what the page had the engine write. Then the files are
+  written to a folder of the app, the person says where they are to go, and the app looks whether they are there. Only then
+  anything is deleted, and that folder is emptied in any case. As the engine deletes it writes once more what the server does
+  not have: what is in the saved folders already, at the same place and with the same content, is dropped, and anything else
+  (of a space on no list, or written after all) is in no engine and on no server any more. It waits in `EngineLeft`, which
+  outlives the app, and is offered until it is saved: a window that is closed brings the next one, and so does the next start.
+- **A link to a file of a kept space** is answered by the engine and offered as a file, like one of the server's.
 - **On a metered network the engine decides what waits.** The app only says whether the network costs by the byte, as it
   opens the engine and whenever that changes, and sends every request. The first copy of a space then waits
   (`waits_for_wifi`); changes come and go, and an attachment that somebody opens is fetched.

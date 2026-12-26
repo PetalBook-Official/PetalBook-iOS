@@ -321,7 +321,7 @@ import UIKit
 
     /// The engine of a signed-in person, with the parts of the app around it.
     @MainActor private final class Kept {
-        let sample: Sample, place: Place, account: Account, keeper: EngineKeeper, saver = FakeSaver()
+        let sample: Sample, place: Place, account: Account, keeper: EngineKeeper, saver = FakeSaver(), left: URL
         var said: [String] = []
 
         init() async throws {
@@ -332,7 +332,8 @@ import UIKit
             _ = try kept.device()
             try kept.save(.init(id: "d", name: "A test", user: sample.person, userName: sample.name, refresh: "r"))
             account = Account(server: AppServer(URL(string: sample.origin)!), kept: kept)
-            keeper = EngineKeeper(account: account, origin: sample.origin, folder: place.folder, out: .temporaryDirectory.appending(path: "\(place.folder.lastPathComponent).out"))
+            left = .temporaryDirectory.appending(path: "\(place.folder.lastPathComponent).left")
+            keeper = EngineKeeper(account: account, origin: sample.origin, folder: place.folder, out: .temporaryDirectory.appending(path: "\(place.folder.lastPathComponent).out"), left: left)
             keeper.token = { _, fresh in await Sample.token(fresh) }
             keeper.saver = saver
             keeper.changed = { [weak self] in self?.said.append("\($0) \($1)") }
@@ -433,12 +434,99 @@ import UIKit
         app.saver.during = { [unowned app] in
             #expect(app.keeper.isLeaving)
             if app.saver.seen.count == 1 { try? await app.write("Late") }
+            // The engine has deleted it by now, and it is in no file of the person's: a window that is closed, or files
+            // that are not where they should be, are no end of it.
+            app.saver.answer = [2: .canceled, 3: .failed][app.saver.seen.count] ?? .saved
+            if app.saver.seen.count == 2 { #expect((try? app.place.content.isEmpty) == true) }
+            if app.saver.seen.count > 1 { #expect(!Saved.files(in: app.left).isEmpty) }
         }
         try await app.keeper.leave(.export)
-        #expect(app.saver.seen.map(\.count) == [2, 1])
-        #expect(app.saver.seen.last?.values.first?.contains("Only here: Late") == true)
+        #expect(app.saver.seen.map(\.count) == [2, 1, 1, 1])
+        for seen in app.saver.seen.dropFirst() { #expect(seen.values.first?.contains("Only here: Late") == true) }
         #expect(try app.place.content.isEmpty)
+        #expect(Saved.files(in: app.left).isEmpty)
         try await Sample.network(true)
+    }
+
+    /// A link to a file of a kept space is no page: the file is offered, as one of the server's is.
+    @Test(.enabled(if: isServed)) func whatTheEngineHasCanBeSavedAsAFile() async throws {
+        let app = try await Kept()
+        try await app.keep()
+        let scheme = AppScheme(server: URL(string: app.sample.origin)!, files: .temporaryDirectory)
+        scheme.engine = { [weak app] in await app?.keeper.ready() }
+        let path = "/device/api/spaces/\(app.sample.space)/pages"
+        let file = try await scheme.download(URL(string: "petalbook://app\(path)")!)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let same = try await #require(await app.keeper.ready()).handle(.init(path: path)).body.all()
+        #expect(try Data(contentsOf: file) == same && !same.isEmpty)
+        // What the engine does not have is no file.
+        await #expect(throws: URLError.self) { try await scheme.download(URL(string: "petalbook://app/device/api/spaces/none/files/x.png")!) }
+        // Without an engine there is nothing to ask.
+        scheme.engine = { nil }
+        await #expect(throws: URLError.self) { try await scheme.download(URL(string: "petalbook://app\(path)")!) }
+        try await app.keeper.leave(.discard)
+    }
+
+    /// The app may end while the person is asked where the rest goes.
+    @Test func whatASignOutLeftIsOfferedAtTheNextStart() async throws {
+        let root = URL.temporaryDirectory.appending(path: "left-\(UUID().uuidString)"), left = root.appending(path: "left")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = left.appending(path: "\(UUID().uuidString)/Garden 2026-12-26 10.00.00")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: left.appending(path: "empty/Nothing"), withIntermediateDirectories: true)
+        try Data("Only here".utf8).write(to: folder.appending(path: "Fern.md"))
+        let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: root.appending(path: "marker"))
+        let account = Account(server: AppServer(URL(string: "http://127.0.0.1:9")!), kept: kept)
+        func start() -> EngineKeeper {
+            EngineKeeper(account: account, origin: "http://127.0.0.1:9", folder: root.appending(path: "engine"), out: root.appending(path: "out"), left: left)
+        }
+        let saver = FakeSaver()
+        saver.answer = .canceled
+        do {
+            let keeper = start()
+            keeper.saver = saver
+            for _ in 0..<300 where saver.seen.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(saver.seen.count >= 2 && saver.seen.first == ["Garden 2026-12-26 10.00.00/Fern.md": "Only here"])
+            #expect(Saved.files(in: left).count == 1)
+        }
+        // Another start, and now it is taken.
+        let before = saver.seen.count
+        saver.answer = .saved
+        let keeper = start()
+        keeper.saver = saver
+        for _ in 0..<300 where !Saved.files(in: left).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(saver.seen.count > before && Saved.files(in: left).isEmpty)
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: left.path(percentEncoded: false)))?.isEmpty == true)
+        // With nothing left, nobody is asked.
+        let asked = saver.seen.count
+        let next = start()
+        next.saver = saver
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(saver.seen.count == asked)
+        _ = (keeper, next)
+    }
+
+    @Test func onlyWhatThePersonHasIsDroppedFromWhatIsLeft() throws {
+        let root = URL.temporaryDirectory.appending(path: "drop-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func make(_ files: [String: String], in side: String) throws {
+            for (path, content) in files {
+                let file = root.appending(path: side).appending(path: path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(content.utf8).write(to: file)
+            }
+        }
+        // Saved under the names the app gave; left under the engine's.
+        try make(["Garden 1/Fern.md": "fern", "Garden 1/Moss.md": "moss", "Garden 1/files/a.png": "same", "Trips 1/Rome.md": "rome", "Trips 1/todo.md": ""], in: "saved")
+        try make(["Garden/Fern.md": "fern", "Garden/Moss.md": "moss, and more", "Garden/files/a.png": "same", "Garden/Late.md": "late",
+                  "Trips/Rome.md": "rome", "Trips/todo.md": "",
+                  // Of a space that was on no list: like files that were saved, but in none of those places.
+                  "Notes/Fern.md": "fern", "Notes/todo.md": "", "Notes/files/b.png": "same"], in: "left")
+        EngineKeeper.drop(from: root.appending(path: "left"), whatIsIn: root.appending(path: "saved"))
+        #expect(Set(Saved.files(in: root.appending(path: "left")).keys) == ["Garden/Moss.md", "Garden/Late.md", "Notes/Fern.md", "Notes/todo.md", "Notes/files/b.png"])
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "left/Trips").path(percentEncoded: false)))
+        // The saved ones are not touched.
+        #expect(Saved.files(in: root.appending(path: "saved")).count == 5)
     }
 
     @Test(.enabled(if: isServed)) func aSignOutSendsOrThrowsAway() async throws {

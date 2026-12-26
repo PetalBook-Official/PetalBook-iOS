@@ -52,7 +52,8 @@ final class EngineNetwork: NSObject, Sendable {
         monitor.pathUpdateHandler = { [weak self] path in
             self?.set(isOnline: path.status == .satisfied, isMetered: path.isExpensive || path.isConstrained)
         }
-        monitor.start(queue: .global(qos: .utility))
+        // One after another: the last word of the system is the state.
+        monitor.start(queue: DispatchQueue(label: "app.petalbook.ios.network", qos: .utility))
     }
 
     /// Is called when the network costs by the byte or no longer does, and when there is one again.

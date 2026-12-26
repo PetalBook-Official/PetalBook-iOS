@@ -44,6 +44,7 @@ final class EditorWebView: WKWebView {
             keeper.changed = { [weak bridge] in bridge?.send("copies.changed", ["space": $0, "state": $1]) }
             scheme.engine = { [weak keeper, weak signIn] in signIn?.isBetween == false ? await keeper?.ready() : nil }
             scheme.isEngineHeld = { [weak keeper] in keeper?.isLeaving == true }
+            keeper.isWriting = { [weak scheme] in (scheme?.writing ?? 0) > 0 }
             signIn.keeper = keeper
             keeper.follow()
         }

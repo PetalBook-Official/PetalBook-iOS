@@ -55,7 +55,6 @@ type transport struct{ b *Bind }
 func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	x := &exchange{began: make(chan struct{}), body: req.Body}
 	x.news.L = &x.mu
-	defer x.noBody()
 	head := Sending{Method: req.Method, URL: req.URL.String(), Header: map[string]string{}, Length: req.ContentLength}
 	if req.Body == nil || req.Body == http.NoBody {
 		head.Length = 0
@@ -94,7 +93,10 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return out, nil
 }
 
-// noBody closes the body of a request, once it has an answer.
+// noBody closes the body of a request: at the end of the exchange, not with the
+// first word of an answer. A server may answer before it has read all of a
+// body, and the app goes on sending until its request ends; a body that broke
+// off there would take the answer along.
 func (x *exchange) noBody() {
 	x.sending.Lock()
 	defer x.sending.Unlock()
@@ -127,6 +129,7 @@ func (b *Bind) drop(n int64, x *exchange) {
 	goesOn := x.end == nil || !errors.Is(x.end, io.EOF)
 	x.closed, x.data = true, nil
 	x.mu.Unlock()
+	x.noBody()
 	if is && goesOn {
 		b.app.Stop(n)
 	}
@@ -193,7 +196,11 @@ func (b *Bind) Data(n int64, p []byte) bool {
 		return true
 	}
 	x.data = append(x.data, p...)
-	x.held = len(x.data) >= waits
+	// Held until Read says More: the app stopped at the first false, and a
+	// later true would leave it stopped for good.
+	if len(x.data) >= waits {
+		x.held = true
+	}
 	x.news.Broadcast()
 	return !x.held
 }
@@ -203,11 +210,14 @@ func (b *Bind) End(n int64, why string) {
 	x := b.exchange(n)
 	switch {
 	case x == nil:
+		return
 	case why == "":
 		x.finish(io.EOF)
 	default:
 		x.finish(errors.New(why))
 	}
+	// Not here: a read of the body may wait for the disk.
+	go x.noBody()
 }
 
 // incoming is the body of an answer.

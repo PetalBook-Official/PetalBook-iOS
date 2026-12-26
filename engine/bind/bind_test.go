@@ -631,3 +631,148 @@ func TestTheLogHasNothingOfThePersons(t *testing.T) {
 		t.Errorf("%q", s.log)
 	}
 }
+
+// quiet is an app that only notes what it is asked.
+type quiet struct {
+	sent  chan int64
+	mores atomic.Int64
+	stops atomic.Int64
+}
+
+func (*quiet) Done(int64, []byte, []byte) {}
+func (*quiet) Token(int64, int64, bool)   {}
+func (*quiet) Changed(int64)              {}
+func (q *quiet) Send(n int64, _ []byte)   { q.sent <- n }
+func (q *quiet) Stop(int64)               { q.stops.Add(1) }
+func (q *quiet) More(int64)               { q.mores.Add(1) }
+func (*quiet) Log(bool, string)           {}
+
+type closing struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (c *closing) Close() error { c.closed.Store(true); return nil }
+
+func asked(t *testing.T, method string, body io.ReadCloser, length int64) (*Bind, *quiet, int64, chan *http.Response) {
+	t.Helper()
+	q := &quiet{sent: make(chan int64, 1)}
+	b := New(q)
+	req, err := http.NewRequest(method, "http://server.test/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Body, req.ContentLength = body, length
+	}
+	got := make(chan *http.Response, 1)
+	go func() {
+		resp, err := transport{b}.RoundTrip(req)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- resp
+	}()
+	return b, q, <-q.sent, got
+}
+
+// An answer that was held back stays so until it is read: the app stopped at the
+// first false, and nothing but More starts it again.
+func TestHeldUntilRead(t *testing.T) {
+	b, q, n, got := asked(t, "GET", nil, 0)
+	b.Answer(n, encode(Answered{Status: 200}))
+	resp := <-got
+	if !b.Data(n, make([]byte, waits-10<<10)) {
+		t.Fatal("held back too early")
+	}
+	if b.Data(n, make([]byte, 16<<10)) {
+		t.Fatal("not held back")
+	}
+	// Some of it is read, not half.
+	if _, err := io.ReadFull(resp.Body, make([]byte, 32<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if b.Data(n, make([]byte, 16<<10)) {
+		t.Error("goes on by itself: the app is not told to")
+	}
+	if q.mores.Load() != 0 {
+		t.Error("More too early")
+	}
+	if _, err := io.ReadFull(resp.Body, make([]byte, waits/2+64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if q.mores.Load() != 1 {
+		t.Errorf("More %d times", q.mores.Load())
+	}
+	if !b.Data(n, []byte("end")) {
+		t.Error("held back after More")
+	}
+	b.End(n, "")
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil || !bytes.HasSuffix(rest, []byte("end")) {
+		t.Error(len(rest), err)
+	}
+	resp.Body.Close()
+	if q.mores.Load() != 1 || q.stops.Load() != 0 {
+		t.Error(q.mores.Load(), q.stops.Load())
+	}
+}
+
+// A server may answer before it has read a body. The body goes on until the
+// request ends, and the answer can be read.
+func TestAnsweredBeforeTheBodyIsSent(t *testing.T) {
+	body := &closing{Reader: bytes.NewReader(make([]byte, 3<<20))}
+	b, q, n, got := asked(t, "PUT", body, 3<<20)
+	part := make([]byte, 64<<10)
+	if b.SendMore(n, part) <= 0 {
+		t.Fatal("no body")
+	}
+	b.Answer(n, encode(Answered{Status: 413}))
+	resp := <-got
+	if resp.StatusCode != 413 {
+		t.Fatal(resp.StatusCode)
+	}
+	if got := b.SendMore(n, part); got <= 0 {
+		t.Fatalf("the body broke off with the answer: %d", got)
+	}
+	if body.closed.Load() {
+		t.Error("closed while it is sent")
+	}
+	b.Data(n, []byte(`{"code":"too_large"}`))
+	b.End(n, "")
+	text, err := io.ReadAll(resp.Body)
+	if err != nil || string(text) != `{"code":"too_large"}` {
+		t.Error(string(text), err)
+	}
+	resp.Body.Close()
+	for end := time.Now().Add(5 * time.Second); !body.closed.Load() && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
+	if !body.closed.Load() {
+		t.Error("the body is never closed")
+	}
+	if b.SendMore(n, part) != -1 || q.stops.Load() != 0 {
+		t.Error("goes on after its end", q.stops.Load())
+	}
+}
+
+// A request that is given up closes its body too.
+func TestGivenUpClosesTheBody(t *testing.T) {
+	body := &closing{Reader: bytes.NewReader(make([]byte, 1<<20))}
+	q := &quiet{sent: make(chan int64, 1)}
+	b := New(q)
+	ctx, stop := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "PUT", "http://server.test/x", body)
+	failed := make(chan error, 1)
+	go func() {
+		_, err := transport{b}.RoundTrip(req)
+		failed <- err
+	}()
+	<-q.sent
+	stop()
+	if err := <-failed; !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+	if !body.closed.Load() || q.stops.Load() != 1 {
+		t.Error(body.closed.Load(), q.stops.Load())
+	}
+}

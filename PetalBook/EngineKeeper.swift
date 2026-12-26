@@ -20,6 +20,12 @@ import UIKit
     private let folder: URL
     /// Where files wait until the person has said where they are to go.
     private let out: URL
+    /// Where what the engine wrote as it deleted an account waits until it was saved. It is nowhere else, so it outlives
+    /// the app.
+    private let left: URL
+    private var offering: Task<Void, Never>?
+    /// Whether the engine is still at something that the page had it write.
+    var isWriting: () -> Bool = { false }
     var token: @MainActor (_ person: String, _ fresh: Bool) async -> Engine.Token = { _, _ in .none }
     var saver: (any FolderSaver)?
     /// To the page: `copies.changed`.
@@ -39,12 +45,16 @@ import UIKit
     private var told: [Engine.State.Space]?
     private var isToTell = false
 
-    init(account: Account, origin: String, folder: URL = EngineFolder.standard, out: URL = .applicationSupportDirectory.appending(path: "EngineOut")) {
+    init(account: Account, origin: String, folder: URL = EngineFolder.standard, out: URL = .applicationSupportDirectory.appending(path: "EngineOut"),
+         left: URL = .applicationSupportDirectory.appending(path: "EngineLeft")) {
         self.account = account
         self.origin = origin
         self.folder = folder
         self.out = out
+        self.left = left
         try? FileManager.default.removeItem(at: out)
+        // The app ended before the person had said where it goes.
+        if !Self.waiting(in: left).isEmpty { offerLeft() }
         EngineNetwork.shared.whenChanged { [weak self] isMetered, isBack in
             Task { @MainActor in
                 guard let engine = self?.engine else { return }
@@ -259,27 +269,86 @@ import UIKit
     }
 
     private func exportAll(_ engine: Engine) async throws {
-        let first = out.appending(path: UUID().uuidString), second = out.appending(path: UUID().uuidString)
-        defer { for place in [first, second] { try? FileManager.default.removeItem(at: place) } }
+        // What the page had the engine write is all in it first, so that it is in the files.
+        for _ in 0..<1500 where isWriting() { try? await Task.sleep(for: .milliseconds(20)) }
+        let first = out.appending(path: UUID().uuidString), second = left.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: first) }
         try await write(engine.state?.spaces ?? [], of: engine, to: first)
         try await save(first)
-        let saved = Set(Saved.files(in: first).values)
         // The engine writes by itself what it deletes: also what came since, or what is of a space on no list.
         var isGone = false
-        do { try await engine.signOut(.export, to: second) } catch let failure as Engine.Failure where failure.code == .left { isGone = true }
-        for (file, content) in Saved.files(in: second) where saved.contains(content) { try? FileManager.default.removeItem(at: second.appending(path: file)) }
+        do { try await engine.signOut(.export, to: second) } catch let failure as Engine.Failure where failure.code == .left {
+            isGone = true
+        } catch {
+            // Nothing was deleted.
+            try? FileManager.default.removeItem(at: second)
+            throw error
+        }
+        Self.drop(from: second, whatIsIn: first)
         // The engine names these.
         let stamp = Self.stamp(.now)
-        for folder in (try? FileManager.default.contentsOfDirectory(at: second, includingPropertiesForKeys: nil)) ?? [] {
-            if Saved.files(in: folder).isEmpty { try? FileManager.default.removeItem(at: folder) }
-            else { try? FileManager.default.moveItem(at: folder, to: second.appending(path: "\(folder.lastPathComponent) \(stamp)", directoryHint: .isDirectory)) }
+        for folder in Self.folders(in: second) {
+            try? FileManager.default.moveItem(at: folder, to: second.appending(path: "\(folder.lastPathComponent) \(stamp)", directoryHint: .isDirectory))
         }
-        while !Saved.files(in: second).isEmpty, let saver {
-            // It is nowhere else any more, so it is offered until it was saved, or the person said no.
-            if await saver.save((try? FileManager.default.contentsOfDirectory(at: second, includingPropertiesForKeys: nil)) ?? []) != .failed { break }
-            try? await Task.sleep(for: .seconds(1))
-        }
+        await offerLeft().value
         if isGone { throw Engine.Failure(.left) }
+    }
+
+    private static func folders(in place: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil)) ?? []).filter(\.hasDirectoryPath)
+    }
+
+    /// Removes the files that the person has already: each folder goes with the one of `saved` that it has most in common
+    /// with, a saved one for one folder only, and loses what is there too, at the same place in it and with the same
+    /// content. A file that is like one somewhere else stays.
+    static func drop(from place: URL, whatIsIn saved: URL) {
+        let had = folders(in: saved).map { Saved.files(in: $0) }, now = folders(in: place).map { ($0, Saved.files(in: $0)) }
+        var pairs: [(folder: Int, saved: Int, same: [String])] = []
+        for (n, (_, files)) in now.enumerated() {
+            for (m, found) in had.enumerated() {
+                let same = files.filter { found[$0] == $1 }.map(\.key)
+                if !same.isEmpty { pairs.append((n, m, same)) }
+            }
+        }
+        var done: Set<Int> = [], taken: Set<Int> = []
+        for pair in pairs.sorted(by: { $0.same.count > $1.same.count }) where !done.contains(pair.folder) && !taken.contains(pair.saved) {
+            done.insert(pair.folder)
+            taken.insert(pair.saved)
+            for file in pair.same { try? FileManager.default.removeItem(at: now[pair.folder].0.appending(path: file)) }
+        }
+        for (folder, _) in now where Saved.files(in: folder).isEmpty { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// The folders that wait to be saved, of every sign-out.
+    private static func waiting(in left: URL) -> [URL] {
+        folders(in: left).flatMap { batch in
+            let full = folders(in: batch).filter { !Saved.files(in: $0).isEmpty }
+            if full.isEmpty { try? FileManager.default.removeItem(at: batch) }
+            return full
+        }
+    }
+
+    /// Offers what waits until it is saved: it is in no engine and on no server, so a window that is closed is no answer,
+    /// and it comes again.
+    @discardableResult private func offerLeft() -> Task<Void, Never> {
+        if let offering { return offering }
+        let task = Task { [weak self] in
+            while true {
+                guard let self else { return }
+                let folders = Self.waiting(in: left)
+                if folders.isEmpty {
+                    offering = nil
+                    return
+                }
+                if let saver, await saver.save(folders) == .saved {
+                    for folder in folders { try? FileManager.default.removeItem(at: folder) }
+                } else {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+        offering = task
+        return task
     }
 
     /// The engine did not open.
