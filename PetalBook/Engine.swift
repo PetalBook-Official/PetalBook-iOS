@@ -144,7 +144,7 @@ final class Engine: Sendable {
     private struct Options: Encodable {
         var dir, origin, person, name, device, version, os: String
         var bridge = 1
-        var writes: Bool
+        var writes, metered: Bool
     }
 
     /// Opens the account in a folder of `EngineFolder`. No server is asked.
@@ -152,14 +152,14 @@ final class Engine: Sendable {
     /// Both closures are called from any thread, also before this returns, and are held until the engine is closed: they
     /// must not hold the engine. `changed` may be called once more after `close` returned.
     static func open(
-        _ account: Account, in folder: URL, device: String, writes: Bool = false,
+        _ account: Account, in folder: URL, device: String, writes: Bool = false, metered: Bool = false,
         token: @escaping @Sendable (_ fresh: Bool) async -> Token, changed: @escaping @Sendable () -> Void = {}
     ) async throws -> Engine {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         let options = Options(
             dir: folder.path(percentEncoded: false), origin: account.origin, person: account.person, name: account.name, device: device,
             version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-            os: "\(system.majorVersion).\(system.minorVersion)", writes: writes)
+            os: "\(system.majorVersion).\(system.minorVersion)", writes: writes, metered: metered)
         let number = Library.host(.init(token: token, changed: changed))
         do {
             try await Library.call { PBOpen($0, number, Library.text(options)) }
@@ -238,12 +238,9 @@ final class Engine: Sendable {
 
     func event(_ event: Event) { PBEvent(number, event.rawValue) }
 
-    /// There is a network again, or one that costs nothing. The first is only heard by an engine that found none, and a
-    /// first copy that waits for Wi-Fi is not such a one: `unlocked` has it ask again too.
-    func networkIsBetter() {
-        event(.networkBack)
-        event(.unlocked)
-    }
+    /// Whether the network costs by the byte, as mobile data does: said whenever that changes, and before the `networkBack`
+    /// of the same change. The engine decides what waits for it; every request is sent all the same.
+    func metered(_ on: Bool) { PBMetered(number, on ? 1 : 0) }
 
     /// Nothing is asked of the server or written from now on, until `resume`. It returns when what was under way has ended:
     /// then the system may stop the app. What is here can be read meanwhile.

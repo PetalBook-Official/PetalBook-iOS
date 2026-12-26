@@ -150,6 +150,9 @@ func PBFree(s *C.char) { C.free(unsafe.Pointer(s)) }
 //export PBEvent
 func PBEvent(engine C.int64_t, event C.int32_t) { b.Event(int64(engine), int(event)) }
 
+//export PBMetered
+func PBMetered(engine C.int64_t, on C.int32_t) { b.Metered(int64(engine), on != 0) }
+
 //export PBQuiet
 func PBQuiet(call, engine C.int64_t) { b.Quiet(int64(call), int64(engine)) }
 

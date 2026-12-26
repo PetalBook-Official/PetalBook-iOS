@@ -6,8 +6,7 @@ import Synchronization
 /// Makes the requests of the engines to their server with the system's network: `engine/bind/transport.go` is the other
 /// side. No cookies, nothing kept on the disk, no redirect followed. The headers hold tokens: they are for no log.
 ///
-/// The first copy of a space and attachments wait for a network that costs nothing by the byte. The engine is told so as a
-/// server would say that it is busy: that copy waits, and everything else goes on.
+/// Every request is sent. What waits for a network that costs nothing by the byte is for the engine to say, which is told of it.
 final class EngineNetwork: NSObject, Sendable {
     static let shared = EngineNetwork()
 
@@ -33,7 +32,7 @@ final class EngineNetwork: NSObject, Sendable {
     private struct Now {
         var exchanges: [Int64: Exchange] = [:]
         var isMetered = false, isOnline = true
-        var back: @Sendable () -> Void = {}
+        var changed: @Sendable (_ isMetered: Bool, _ isBack: Bool) -> Void = { _, _ in }
     }
 
     /// Up to so much is read whole before it is sent, so that the system can send it again by itself.
@@ -56,29 +55,22 @@ final class EngineNetwork: NSObject, Sendable {
         monitor.start(queue: .global(qos: .utility))
     }
 
-    /// Is called when there is a network again, or one that costs nothing.
-    func whenBack(_ back: @escaping @Sendable () -> Void) { now.withLock { $0.back = back } }
+    /// Is called when the network costs by the byte or no longer does, and when there is one again.
+    func whenChanged(_ changed: @escaping @Sendable (_ isMetered: Bool, _ isBack: Bool) -> Void) { now.withLock { $0.changed = changed } }
+
+    var isMetered: Bool { now.withLock { $0.isMetered } }
 
     /// What the system says of the network, or a test.
     func set(isOnline: Bool, isMetered: Bool) {
-        let back: (@Sendable () -> Void)? = now.withLock {
-            let isBetter = isOnline && (!$0.isOnline || $0.isMetered && !isMetered)
-            ($0.isOnline, $0.isMetered) = (isOnline, isMetered)
-            return isBetter ? $0.back : nil
+        let tell: (@Sendable (Bool, Bool) -> Void, Bool)? = now.withLock { now in
+            let isBack = isOnline && !now.isOnline, isOther = isMetered != now.isMetered
+            (now.isOnline, now.isMetered) = (isOnline, isMetered)
+            return isBack || isOther ? (now.changed, isBack) : nil
         }
-        back?()
+        if let (changed, isBack) = tell { changed(isMetered, isBack) }
     }
 
     var held: Int { now.withLock { $0.exchanges.count } }
-
-    /// Attachments, and the changes of a space from the begin: those are asked for with no commit that is here.
-    static func waits(_ url: URL) -> Bool {
-        let parts = url.path().split(separator: "/")
-        guard parts.count == 5, parts.starts(with: ["api", "app", "spaces"]) else { return false }
-        if parts[4] == "files" { return true }
-        let names = Set((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map(\.name))
-        return parts[4] == "changes" && names.isDisjoint(with: ["since", "contents"])
-    }
 
     private func current() -> URLSession {
         session.withLock {
@@ -102,12 +94,6 @@ final class EngineNetwork: NSObject, Sendable {
     func send(_ number: Int64, _ head: Data) {
         guard let head = try? JSONDecoder().decode(Head.self, from: head), let url = URL(string: head.URL) else {
             return PBEnd(number, "a request that cannot be read")
-        }
-        if Self.waits(url), now.withLock({ $0.isMetered }) {
-            answer(number, .init(Status: 503, Header: ["PetalBook-API": "1", "Retry-After": "5", "Content-Type": "application/json"]))
-            let body = Data(#"{"error":"waits_for_wifi","message":"it waits for a network that is not metered"}"#.utf8)
-            _ = body.withUnsafeBytes { PBData(number, UnsafeMutableRawPointer(mutating: $0.baseAddress!), Int64($0.count)) }
-            return PBEnd(number, nil)
         }
         var request = URLRequest(url: url)
         request.httpMethod = head.Method

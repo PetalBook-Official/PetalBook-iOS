@@ -192,8 +192,8 @@ type Options struct {
 	Version, OS                       string // of the app and of the system
 	Bridge                            int
 	CacheLimit                        int64
-	// Writes is phone.Options.Writes.
-	Writes bool
+	// Writes is phone.Options.Writes, and Metered phone.Options.Metered.
+	Writes, Metered bool
 }
 
 // Open opens an account (phone.Open) as the engine of this number. The app may
@@ -204,7 +204,7 @@ func (b *Bind) Open(call, n int64, options []byte) {
 		if err := json.Unmarshal(options, &o); err != nil {
 			return nil, err
 		}
-		e, err := phone.Open(ctx, phone.Options{Dir: o.Dir, Origin: o.Origin, Person: o.Person, Name: o.Name, Device: o.Device, CacheLimit: o.CacheLimit, Writes: o.Writes,
+		e, err := phone.Open(ctx, phone.Options{Dir: o.Dir, Origin: o.Origin, Person: o.Person, Name: o.Name, Device: o.Device, CacheLimit: o.CacheLimit, Writes: o.Writes, Metered: o.Metered,
 			Transport: transport{b}, Logger: slog.New(logger{app: b.app}),
 			Host:    host{b, n},
 			Client:  copies.Client{Platform: "ios", Version: o.Version, OS: o.OS, Bridge: o.Bridge, Engine: version()},
@@ -410,6 +410,14 @@ func (b *Bind) State(engine int64) []byte {
 		s.Spaces = []phone.SpaceState{}
 	}
 	return encode(s)
+}
+
+// Metered passes on what the app says of the network (phone.Engine.Metered). It
+// comes before the NetworkBack of the same change.
+func (b *Bind) Metered(n int64, on bool) {
+	if e := b.engine(n); e != nil {
+		e.Metered(on)
+	}
 }
 
 // Event passes on a phone.Event.

@@ -17,8 +17,8 @@ import UIKit
         deinit { try? FileManager.default.removeItem(at: folder) }
         var content: [String] { get throws { try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) } }
 
-        func open(changed: @escaping @Sendable () -> Void = {}, token: @escaping @Sendable (Bool) async -> Engine.Token = { _ in .none }) async throws -> Engine {
-            try await Engine.open(account, in: folder, device: "A test", token: token, changed: changed)
+        func open(metered: Bool = false, changed: @escaping @Sendable () -> Void = {}, token: @escaping @Sendable (Bool) async -> Engine.Token = { _ in .none }) async throws -> Engine {
+            try await Engine.open(account, in: folder, device: "A test", metered: metered, token: token, changed: changed)
         }
     }
 
@@ -253,34 +253,46 @@ import UIKit
 
     // MARK: The network
 
-    @Test(arguments: [("/changes", true), ("/changes?at=1&after=2", true), ("/changes?since=1", false), ("/changes?since=1&at=1", false), ("/changes?contents=none", false),
-                      ("/files", true), ("/apply", false), ("", false)])
-    func whatWaitsForWiFi(_ path: String, _ waits: Bool) throws {
-        #expect(EngineNetwork.waits(try #require(URL(string: "https://notes.example/api/app/spaces/A" + path))) == waits)
-    }
-
     @Test(.enabled(if: isServed)) func theFirstCopyWaitsForWiFiAndLaterChangesDoNot() async throws {
-        let sample = try await Sample.get(), place = try Place(), network = EngineNetwork.shared
+        let sample = try await Sample.get(), place = try Place()
         place.account = .init(origin: sample.origin, person: sample.person, name: sample.name)
         try await Sample.network(true)
-        network.set(isOnline: true, isMetered: true)
-        defer { network.set(isOnline: true, isMetered: false) }
-        let engine = try await place.open(token: Sample.token)
+        let engine = try await place.open(metered: true, token: Sample.token)
         _ = try await engine.keep(sample.space)
-        try await until("it is told when it tries again") { (engine.state?.spaces.first?.next ?? 0) > 0 }
-        #expect(engine.state?.spaces.first?.state == "making")
+        // By hand too. It is no failure, and nothing is put off for it.
+        try await engine.syncNow()
+        let waits = try #require(engine.state?.spaces.first)
+        #expect(waits.state == "making" && waits.reason == "waits_for_wifi" && waits.error.isEmpty && waits.next == 0)
         // Nothing else waits for it.
         #expect(try await engine.spaces().contains { $0.space == sample.space })
-        network.set(isOnline: true, isMetered: false)
-        engine.networkIsBetter()
+        engine.metered(false)
         for _ in 0..<800 where engine.state?.spaces.first?.state != "ok" { try await Task.sleep(for: .milliseconds(50)) }
         #expect(engine.state?.spaces.first?.state == "ok")
-        network.set(isOnline: true, isMetered: true)
+        engine.metered(true)
         try await engine.syncNow()
-        #expect(engine.state?.spaces.first?.state == "ok")
+        let whole = try #require(engine.state?.spaces.first)
+        #expect(whole.state == "ok" && whole.reason != "waits_for_wifi" && whole.error.isEmpty)
         try await engine.signOut()
         try await nothingHeld()
-        #expect(network.held == 0)
+        #expect(EngineNetwork.shared.held == 0)
+    }
+
+    @Test func theNetworkSaysWhatChanged() {
+        let network = EngineNetwork.shared, said = Mutex<[String]>([])
+        network.set(isOnline: true, isMetered: false)
+        network.whenChanged { isMetered, isBack in said.withLock { $0.append("\(isMetered) \(isBack)") } }
+        defer {
+            network.whenChanged { _, _ in }
+            network.set(isOnline: true, isMetered: false)
+        }
+        network.set(isOnline: true, isMetered: false)
+        network.set(isOnline: true, isMetered: true)
+        network.set(isOnline: false, isMetered: true)
+        network.set(isOnline: true, isMetered: false)
+        network.set(isOnline: false, isMetered: false)
+        network.set(isOnline: true, isMetered: false)
+        #expect(said.withLock { $0 } == ["true false", "false true", "false true"])
+        #expect(!network.isMetered)
     }
 
     // MARK: The keeper
@@ -342,6 +354,24 @@ import UIKit
             try await body()
             Issue.record("not refused")
         } catch { #expect(error as? EngineKeeper.Refusal == refusal) }
+    }
+
+    @Test(.enabled(if: isServed)) func theEngineOfWhoIsSignedInHearsOfTheNetwork() async throws {
+        let network = EngineNetwork.shared
+        network.set(isOnline: true, isMetered: true)
+        defer { network.set(isOnline: true, isMetered: false) }
+        // As it opens.
+        let app = try await Kept()
+        try await app.keeper.set(app.sample.space, keep: true, sure: false)
+        try await app.until("it waits for Wi-Fi") { $0.spaces.first?.reason == "waits_for_wifi" }
+        #expect(await app.state?.spaces.first?.state == "making")
+        // And later.
+        network.set(isOnline: true, isMetered: false)
+        try await app.until("a whole copy") { $0.spaces.first?.state == "ok" }
+        network.set(isOnline: true, isMetered: true)
+        try await app.write("On mobile data")
+        try await app.until("sent all the same") { $0.spaces.first.map { $0.state == "ok" && $0.unsent == 0 } == true }
+        try await app.keeper.leave(nil)
     }
 
     @Test(.enabled(if: isServed)) func aCopyIsSetExportedAndDropped() async throws {

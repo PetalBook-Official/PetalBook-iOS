@@ -45,7 +45,13 @@ import UIKit
         self.folder = folder
         self.out = out
         try? FileManager.default.removeItem(at: out)
-        EngineNetwork.shared.whenBack { [weak self] in Task { @MainActor in self?.engine?.networkIsBetter() } }
+        EngineNetwork.shared.whenChanged { [weak self] isMetered, isBack in
+            Task { @MainActor in
+                guard let engine = self?.engine else { return }
+                engine.metered(isMetered)
+                if isBack { engine.event(.networkBack) }
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.follow() }
         }
@@ -95,11 +101,13 @@ import UIKit
             let folder = try EngineFolder.prepare(folder)
             if let other = device.leftover, other != wanted { try? await Engine.forget(.init(origin: origin, person: other, name: ""), in: folder) }
             let new = try await Engine.open(
-                .init(origin: origin, person: wanted, name: device.userName ?? ""), in: folder, device: device.name, writes: Self.isOn,
+                .init(origin: origin, person: wanted, name: device.userName ?? ""), in: folder, device: device.name, writes: Self.isOn, metered: EngineNetwork.shared.isMetered,
                 token: { [weak self] fresh in await self?.answer(wanted, fresh) ?? .none },
                 changed: { [weak self] in Task { @MainActor in self?.tell() } })
             (engine, person, turn, isEnded, told) = (new, wanted, account.turn, false, nil)
             life = EngineLife(new)
+            // It may have changed while the engine opened.
+            new.metered(EngineNetwork.shared.isMetered)
             tell()
         } catch { Self.report("the engine does not open", error) }
     }
