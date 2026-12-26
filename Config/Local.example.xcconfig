@@ -2,6 +2,9 @@
 DEVELOPMENT_TEAM = YOURTEAMID
 // Your own identifier when you build from source.
 // PRODUCT_BUNDLE_IDENTIFIER = org.example.petalbook
+// A team that is not in the Apple Developer Program cannot sign for Sign in with Apple. Without it the app signs in with
+// Apple's web page instead.
+// APP_ENTITLEMENTS =
 // On a real device: the address of the Mac that serves the sample data.
 // DEV_ORIGIN = http:/$()/192.0.2.10:5173
 // Debug builds only: the public keys of the test server started with --keys, for starts from the Home Screen.

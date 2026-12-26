@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import WebKit
 
@@ -31,8 +32,9 @@ final class EditorWebView: WKWebView {
         let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         bridge.add(to: configuration)
-        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet()
-        let app = AppServer(server), signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, clearing: clearing)
+        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet(), apple = SystemAppleSheet()
+        let app = AppServer(server)
+        let signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
         signIn.goOn(configuration.userContentController)
         signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
         bridge.signIn = signIn
@@ -40,6 +42,10 @@ final class EditorWebView: WKWebView {
         let shell = ShellController(page: page, bridge: bridge)
         clearing.page = { [weak page] in page?.webView }
         sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
+        apple.window = sheet.window
+        NotificationCenter.default.addObserver(forName: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil, queue: .main) { [weak bridge] _ in
+            MainActor.assumeIsolated { bridge?.signIn?.appleTells() }
+        }
         for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
                 MainActor.assumeIsolated {

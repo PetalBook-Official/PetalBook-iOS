@@ -38,6 +38,8 @@ import Foundation
     var user: String? { try? kept.device()?.user }
     /// Whose stored data is still to be cleared, as somebody else signed in.
     var leftover: String? { try? kept.device()?.leftover }
+    /// Also when the server has ended the sign-in since.
+    var apple: Credentials.Apple? { try? kept.device()?.apple }
     var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
 
     // MARK: The access token
@@ -119,10 +121,10 @@ import Foundation
 
     /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again: the server
     /// gives one id to one person only. Stored before anything is asked with it.
-    func adopt(id: String, name: String, _ tokens: Tokens) throws {
+    func adopt(id: String, name: String, _ tokens: Tokens, apple: Credentials.Apple? = nil) throws {
         let before = try kept.device(), isSame = before?.id == id
         try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, refresh: tokens.refresh_token,
-                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id })))
+                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id }), apple: apple))
         changeTurn()
         take(tokens)
         Task { await revokeWaiting() }
@@ -133,6 +135,13 @@ import Foundation
         guard var device = try? kept.device() else { return }
         device.user = user
         if device.leftover == user { device.leftover = nil }
+        try? kept.save(device)
+    }
+
+    /// The sign-in no longer hangs on Apple.
+    func forgetApple() {
+        guard var device = try? kept.device() else { return }
+        device.apple = nil
         try? kept.save(device)
     }
 

@@ -2,4 +2,6 @@
 // which is not committed: copy Local.example.xcconfig to make one.
 PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios
 CODE_SIGN_STYLE = Automatic
+// Of the app alone, not of its tests: what it may ask of the system.
+APP_ENTITLEMENTS = Config/PetalBook.entitlements
 #include? "Local.xcconfig"

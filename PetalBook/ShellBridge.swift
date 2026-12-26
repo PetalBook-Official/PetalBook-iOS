@@ -185,10 +185,11 @@ import WebKit
             return await signIn.finish()
         case "signin.external":
             guard let provider = try text("provider") else { throw Refusal.denied }
-            return await signIn.go(.init(provider: provider, address: try text("address"), invite: try text("invite"), link: try text("link")))
+            return await signIn.go(.init(provider: provider, address: try text("address"), invite: try text("invite"),
+                                         link: try text("link"), isNative: try text("native") == "apple"))
         case "account.reauthenticate":
             guard let provider = try text("provider") else { throw Refusal.denied }
-            return await signIn.go(.init(provider: provider, tenant: try text("tenant"), isAgain: true))
+            return await signIn.go(.init(provider: provider, tenant: try text("tenant"), isAgain: true, isNative: try text("native") == "apple"))
         default:
             throw Refusal.unsupported
         }

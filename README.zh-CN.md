@@ -21,6 +21,7 @@ iPhone 和 iPad 上的 PetalBook。
 
 外壳的行为、iPad 布局和审核要求见 [`docs/shell.zh-CN.md`](docs/shell.zh-CN.md)。
 给测试者的构建见 [`docs/test-build.zh-CN.md`](docs/test-build.zh-CN.md)。
+通过 Apple 登录见 [`docs/apple-sign-in.zh-CN.md`](docs/apple-sign-in.zh-CN.md)。
 
 ## 接下来的工作
 
