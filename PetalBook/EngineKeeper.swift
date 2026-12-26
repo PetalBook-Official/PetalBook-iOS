@@ -245,7 +245,14 @@ import UIKit
             isLeaving = false
             follow()
         }
-        guard let user = account.user else { return }
+        let user: String?
+        do { user = try account.kept.device()?.user } catch {
+            // It cannot be said now who is signed in: not "nobody". Whose the copies are is not known without an engine, and the
+            // sign-in could not be ended after they were deleted. So nothing is, whatever was chosen.
+            guard engine != nil || holdsAnything else { return }
+            throw changes != .discard && changes != .export && mayHoldUnsent ? Refusal.unsent : .failed
+        }
+        guard let user else { return }
         guard let engine, person == user else { return try await forget(user, changes) }
         do {
             switch changes {
@@ -267,6 +274,16 @@ import UIKit
             throw isUnsent && changes != .discard && changes != .export ? Refusal.unsent : .failed
         }
     }
+
+    /// Whether an account may have something in the folder. One that cannot be looked into may.
+    private var holdsAnything: Bool {
+        let path = folder.path(percentEncoded: false)
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty != true
+    }
+
+    /// Also where only an engine could say it, and none is open.
+    private var mayHoldUnsent: Bool { engine?.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } ?? true }
 
     private func exportAll(_ engine: Engine) async throws {
         // What the page had the engine write is all in it first, so that it is in the files.
