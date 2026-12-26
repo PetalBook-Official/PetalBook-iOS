@@ -242,6 +242,58 @@ import WebKit
         #expect(shell.tabBar.isHidden)
     }
 
+    /// The bar beside the search: it was seen to slide away and back with every keyboard.
+    @Test func theBarHoldsStillUnderTheKeyboard() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        try #require(shell.view.bounds.width < ShellRules.wide && !shell.hasSideBars)
+        shell.set(NavBar(active: "search", visible: true))
+        // Other tests post keyboards of their own meanwhile.
+        NotificationCenter.default.removeObserver(shell)
+        let bar = shell.tabBar, screen = window.screen.bounds
+        func keyboard(_ height: CGFloat) {
+            // As the system does it: within the keyboard's animation.
+            UIView.animate(withDuration: 0.2) {
+                shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: screen.height - height, width: screen.width, height: 330),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.2]))
+            }
+        }
+        func fades() -> Bool { bar.layer.animationKeys()?.contains { $0.hasPrefix("opacity") } == true }
+        for _ in 0..<2 {
+            keyboard(330)
+            #expect(!bar.isHidden && bar.transform == .identity && bar.alpha == 1, "it goes before it is covered")
+            for _ in 0..<100 where bar.alpha != 0 { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(bar.alpha == 0, "it shines through the keyboard")
+            await #expect(throws: ChoiceMenu.Failure.self) { try await shell.choose([], at: "new") }
+            keyboard(0)
+            #expect(!bar.isHidden && bar.transform == .identity && bar.alpha == 1 && !fades(), "it is not back before the keyboard goes")
+        }
+        // Gone again before it had covered the bar.
+        keyboard(330)
+        keyboard(0)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(bar.alpha == 1)
+        // The strip of a keyboard on the desk leaves a piece of the bar.
+        keyboard(60)
+        #expect(bar.transform != .identity)
+        keyboard(0)
+        #expect(bar.transform == .identity)
+    }
+
+    @Test(arguments: [(CGRect(x: 0, y: 740, width: 400, height: 60), ShellRules.Cover.part), (CGRect(x: 0, y: 500, width: 400, height: 300), .whole),
+                      (CGRect(x: 0, y: 710, width: 400, height: 90), .whole), (CGRect(x: 40, y: 300, width: 320, height: 260), .none),
+                      (CGRect(x: 420, y: 600, width: 320, height: 260), .none), (CGRect(x: 0, y: 800, width: 400, height: 300), .none), (CGRect.zero, .none)])
+    func whatAKeyboardCoversOfTheBar(_ keyboard: CGRect, _ cover: ShellRules.Cover) {
+        #expect(ShellRules.cover(keyboard, over: CGRect(x: 0, y: 717, width: 400, height: 83)) == cover)
+    }
+
     @Test func theInterfaceCanTellATestBuild() throws {
         let info = try #require(try ShellBridge().answer("shell.info", [:]) as? [String: Any])
         #if DEBUG
