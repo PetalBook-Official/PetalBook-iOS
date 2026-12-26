@@ -97,6 +97,29 @@ app works fully without updates, and they can be turned off for iOS.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
   version Apple's native sheet.
 
+## The opening
+
+At a cold start the mark opens on the brand's magenta and stands until the page says
+`app.shown` (Core's `docs/design/apps.md` §7.10; `PetalBook/Opening.swift`).
+
+![A cold start in light, dark and on an iPad](opening/starts.png)
+
+[Recording](opening/cold-start.mp4)
+
+- The system's launch screen before it has the same ground and no mark.
+- It goes by itself ten seconds after the start, and when the app's own message
+  "The page could not be loaded." comes. A page whose process ends is loaded again,
+  and the mark waits for that load.
+- An interface that never says `app.shown` is covered for those ten seconds: the Core
+  in `vendor-web` must have it.
+- The launch screen's color is a second entry in the assets, `Launch`. The system shows
+  its numbers as if they were Display P3, so with `#be185d` in both the ground changed
+  visibly at the first frame. **To verify** on real devices: all of this was measured in
+  simulators with iOS 27.3. A start by the test runner on an iPad in landscape showed the
+  numbers unchanged.
+- In light mode the clock turns dark for about 0.1 s as the launch screen goes, and white
+  again. The app's own status bar style does not change that.
+
 ## First launch
 
 Welcome and sign-in are one view, from Core ([request 22](core-requests.md)).

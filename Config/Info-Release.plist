@@ -10,7 +10,7 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
-		<string>Page</string>
+		<string>Launch</string>
 	</dict>
 	<key>PBInterfaceUpdates</key>
 	<string>$(INTERFACE_UPDATES)</string>
