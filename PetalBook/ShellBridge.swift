@@ -6,7 +6,7 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "nav.page", "menu.choose"])
     nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
@@ -108,6 +108,19 @@ import WebKit
             let room = Self.bool(payload["room"])
             guard room != nil || payload["room"] == nil else { throw Refusal.denied }
             shell?.set(NavBar(active: active, visible: visible, unread: unread, canCreate: canCreate, room: room))
+        case "nav.page":
+            // Before anything is refused: a secret is not to be seen whatever else is wrong with it.
+            shell?.ground.hides(theEntryOnTheScreen: payload["private"] != nil && Self.bool(payload["private"]) != false)
+            shell?.pageIsFirst = Self.bool(payload["first"]) == true
+            guard payload["private"] == nil || Self.bool(payload["private"]) != nil,
+                  payload["first"] == nil || Self.bool(payload["first"]) != nil else { throw Refusal.denied }
+            // The rest of it is for an app that keeps pictures of the pages.
+            switch PageMotion.read(payload) {
+            case nil: throw Refusal.denied
+            case .nothing: break
+            case .still: shell?.pageMotion = nil
+            case .moves(let motion): shell?.pageMotion = motion
+            }
         case "theme.set":
             guard let theme = (payload["mode"] as? String).flatMap(Theme.init) else { throw Refusal.denied }
             shell?.set(theme)

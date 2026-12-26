@@ -114,6 +114,19 @@ enum ShellRules {
         return strip(size, safe: safe, edge: safe.left > 0 ? .left : .right)
     }
 
+    /// Where the bar is while its page is not on the screen (the web's `ui/slide`): a page on top goes the whole width, the one
+    /// below gives way by a third and is covered by the other.
+    static func barAway(shows: Bool, how: PageMotion.How, width: CGFloat) -> (x: CGFloat, isCovered: Bool) {
+        // What is opened comes on top, and what is left by Back was.
+        shows == (how == .open) ? (width, false) : (-width / 3, true)
+    }
+
+    /// For a dialog or another reason that is no page: as whatever comes from the bottom of the window (Core's motion.md, "Sheets").
+    static func barMotion(shows: Bool) -> UIViewPropertyAnimator {
+        let ease = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.32, y: 0.72), controlPoint2: CGPoint(x: 0, y: 1))
+        return UIViewPropertyAnimator(duration: shows ? 0.32 : 0.25, timingParameters: ease)
+    }
+
     /// What the menu of an entry is opened from: the system lays a menu over it, and over the entry itself that hid half of the
     /// bar. So it is beside the bar, towards the page, with a little room between. The system puts the middle of the menu on
     /// the middle of it: at the side it is as wide as a menu is (250 pt, iOS 27.3).
@@ -124,6 +137,15 @@ enum ShellRules {
 
     /// A keyboard that stops short of the strip leaves the bar in it.
     static func covers(_ keyboard: CGRect, _ strip: CGRect) -> Bool { keyboard.intersects(strip) }
+
+    enum Cover { case none, part, whole }
+
+    /// How much of the bar at the bottom a keyboard lies over. The row of shortcuts of a hardware keyboard leaves a piece of
+    /// the bar. A floating keyboard can be beside the window.
+    static func cover(_ keyboard: CGRect, over bar: CGRect) -> Cover {
+        guard keyboard.maxY >= bar.maxY, keyboard.intersects(bar) else { return .none }
+        return keyboard.contains(bar) ? .whole : .part
+    }
 
     /// A page that shares the status bar has the whole window. Otherwise it starts under the status bar and stays out of
     /// what is beside it, also while the bar is hidden.
@@ -248,8 +270,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
             swipe.isEnabled = layersOpen
         }
     }
+    /// `first` of `nav.page`: a place of the bar or the settings' own list. A swipe does not go back from there.
+    var pageIsFirst = false {
+        didSet { if pageIsFirst != oldValue { holdPageSwipes() } }
+    }
     private var backs = 0
-    /// WebKit's swipes that are off while a layer is open.
+    /// WebKit's swipes that are off while a layer is open or on a first page.
     private var heldSwipes: [UIGestureRecognizer] = []
     /// In place of the bar where a closed Duo has a strip for it. No other device ever makes one.
     private(set) var systemBar: SystemBar?
@@ -278,6 +304,11 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private let topTap = TopTap()
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
+    /// How the page that comes moves, until the bar has followed it.
+    var pageMotion: PageMotion?
+    let ground = SwipeGround()
+    private var barIsCovered = false
+    private var veil: Task<Void, Never>?
     private var settling: Task<Void, Never>?
     private var colorSources: [NSKeyValueObservation] = []
     private var colorLink: CADisplayLink?
@@ -345,7 +376,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(dropPicture), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(goesAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(comesBack), name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
@@ -400,6 +432,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // In the background the system turns the app only to take its own pictures.
         // The entry it belongs to moves.
         choices.dismiss()
+        // Made for the width that goes.
+        tabBar.mask = nil
         guard ShellRules.turns(view.bounds.size, to: size), UIApplication.shared.applicationState != .background else { return }
         holdPicture()
         coordinator.animate { [weak self] _ in
@@ -451,7 +485,14 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
     }
 
-    @objc private func dropPicture() {
+    @objc private func goesAway() {
+        dropPicture()
+        ground.cover(view)
+    }
+
+    @objc private func comesBack() { ground.uncover() }
+
+    private func dropPicture() {
         picture?.removeFromSuperview()
         picture = nil
     }
@@ -478,6 +519,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
         // The window can turn or change its size without a word from the keyboard.
         keyboard = isKeyboardDocked
+        veilBar(after: 0)
         update(animated: false)
     }
 
@@ -551,6 +593,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     }
 
     private func showPage() {
+        ground.attach(to: page.webView)
         view.insertSubview(page.webView, at: 0)
         topTap.frame.size.width = view.bounds.width
         view.insertSubview(topTap, at: 0)
@@ -606,7 +649,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // A new count is no answer to a press.
         if moved || settling == nil { selectActive() }
         showInStrip()
-        update(animated: !first)
+        update(animated: !first || pageMotion != nil, along: pageMotion)
+        pageMotion = nil
     }
 
     /// A new document: it says anew what the bar is to show.
@@ -615,7 +659,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
         bar = NavBar()
         barWasShown = false
         layersOpen = false
+        pageIsFirst = false
+        ground.hides(theEntryOnTheScreen: false)
         pageIsStill = false
+        pageMotion = nil
         share(false)
         forgetColors()
     }
@@ -765,7 +812,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// The system's menu at an entry of the bar that is shown. It fails where there is none: the web then shows its own.
     func choose(_ all: [Choice], at entry: String) async throws -> String? {
-        guard barIsShown, let index = NavEntry.all.firstIndex(where: { $0.id == entry }), let place = place(ofEntry: index) else {
+        guard barIsShown, !barIsCovered, let index = NavEntry.all.firstIndex(where: { $0.id == entry }), let place = place(ofEntry: index) else {
             throw ChoiceMenu.Failure.notShown
         }
         choices.frame = ShellRules.menuEdge(at: place, strip: strip)
@@ -785,7 +832,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         return CGRect(x: CGFloat(fromLeft) * width, y: tabBar.frame.minY, width: width, height: tabBar.bounds.height - view.safeAreaInsets.bottom)
     }
 
-    private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil) {
+    private func update(animated: Bool, with curve: UIViewPropertyAnimator? = nil, along page: PageMotion? = nil) {
         tellInsets()
         let nav: UIView = strip == nil ? tabBar : systemBar?.layer ?? tabBar
         // Opened or closed: the other one goes at once.
@@ -798,35 +845,81 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let shows = ShellRules.showsBar(bar, width: view.bounds.width, keyboard: keyboardHides, atSide: strip != nil)
         guard changed || shows != barIsShown else { return }
         barIsShown = shows
+        // On its way out it hears no press: one is meant for the page that covers it, and a mask does not stop it.
+        nav.isUserInteractionEnabled = shows
         if !shows || changed { choices.dismiss() }
-        // Down and out. In the strip the system holds its bar in place against any move: there it comes with a fade and goes at
-        // once, as what the system draws of a pressed entry does not fade with it.
-        let height = tabBar.bounds.height
+        // With its page, or down and out. In the strip the system holds its bar in place against any move: there it comes with a
+        // fade and goes at once, as what the system draws of a pressed entry does not fade with it.
+        let size = tabBar.bounds.size, page = page.flatMap { $0.isOver() ? nil : $0 }
+        let away = page.map { ShellRules.barAway(shows: shows, how: $0.how, width: size.width) }
         let place = { [tabBar] (shown: Bool) in
-            if nav === tabBar {
-                nav.transform = shown ? .identity : CGAffineTransform(translationX: 0, y: height)
-            } else {
-                nav.alpha = shown ? 1 : 0
-            }
+            guard nav === tabBar else { return nav.alpha = shown ? 1 : 0 }
+            nav.transform = shown ? .identity : away.map { CGAffineTransform(translationX: $0.x, y: 0) } ?? CGAffineTransform(translationX: 0, y: size.height)
         }
+        // Up to the edge of the page on top, and with room for the shadow elsewhere.
+        let uncovered = { (whole: Bool) in CGRect(x: -size.width, y: -50, width: size.width * (whole ? 2 : 4 / 3), height: size.height + 100) }
         guard animated, !changed, shows || nav === tabBar, !UIAccessibility.isReduceMotionEnabled else {
             slide?.stopAnimation(true)
+            tabBar.mask = nil
             place(shows)
             nav.isHidden = !shows
             return
         }
+        slide?.stopAnimation(true)
+        if away?.isCovered != true || nav !== tabBar {
+            tabBar.mask = nil
+        } else if tabBar.mask == nil {
+            let cut = UIView(frame: uncovered(!nav.isHidden))
+            cut.backgroundColor = .black
+            tabBar.mask = cut
+        }
+        // (A motion that another one cut short goes on from where it is, and so does its edge.)
         if nav.isHidden { place(false) }
         nav.isHidden = false
-        slide?.stopAnimation(true)
-        let animator = curve ?? UIViewPropertyAnimator(duration: 0.25, curve: .easeOut)
+        let move = { [tabBar] in
+            place(shows)
+            tabBar.mask?.frame = uncovered(shows)
+        }
+        let animator = page?.animator(move) ?? {
+            let animator = curve ?? ShellRules.barMotion(shows: shows)
+            animator.addAnimations(move)
+            return animator
+        }()
         slide = animator
-        animator.addAnimations { place(shows) }
-        animator.addCompletion { _ in if !self.barIsShown { nav.isHidden = true } }
+        animator.addCompletion { [tabBar] _ in
+            tabBar.mask = nil
+            if !self.barIsShown { nav.isHidden = true }
+        }
         animator.startAnimation()
     }
 
-    /// The bar gives way to any docked keyboard, in the strip only to one that covers it.
-    private var keyboardHides: Bool { strip.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? keyboard }
+    /// In the strip the bar gives way to a keyboard that covers it. At the bottom it holds still and the keyboard lies over
+    /// it, unless that would leave a piece of the bar.
+    private var keyboardHides: Bool {
+        strip.map { keyboard && ShellRules.covers(keyboardInView, $0) } ?? (cover == .part)
+    }
+
+    private var cover: ShellRules.Cover {
+        let height = tabBar.bounds.height
+        return ShellRules.cover(keyboardInView, over: CGRect(x: 0, y: view.bounds.maxY - height, width: view.bounds.width, height: height))
+    }
+
+    /// The keyboard lets through what is under it. Once it covers the bar, the bar is not drawn; as it goes, the bar is there
+    /// from the first moment. The system tells of the keyboard within its animation, which would fade the bar in.
+    private func veilBar(after delay: TimeInterval) {
+        let covered = strip == nil && cover == .whole
+        guard covered != barIsCovered else { return }
+        barIsCovered = covered
+        veil?.cancel()
+        let draw = { [tabBar] (alpha: CGFloat) in UIView.performWithoutAnimation { tabBar.alpha = alpha } }
+        guard covered else { return draw(1) }
+        choices.dismiss()
+        guard delay > 0 else { return draw(0) }
+        veil = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            if !Task.isCancelled { draw(0) }
+        }
+    }
 
     private var keyboardInView: CGRect {
         guard let screen = view.window?.screen else { return .zero }
@@ -853,6 +946,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // of ours changes within it: the keyboard is then gone within a frame, ahead of the page (iPadOS 27.2.1). What is
         // set here counts, an animation of our own started here does not.
         if keyboardFrame.isEmpty { companion.transform.ty = companion.transform.ty == 0 ? 40 : 0 }
+        veilBar(after: duration)
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
@@ -866,7 +960,11 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private func holdPageSwipes() {
         heldSwipes.forEach { $0.isEnabled = true }
         let web = page.webView
-        heldSwipes = layersOpen ? (web.gestureRecognizers ?? []).filter { $0 is UIScreenEdgePanGestureRecognizer && $0.isEnabled } : []
+        let back = ShellRules.backEdge(web.effectiveUserInterfaceLayoutDirection)
+        heldSwipes = (web.gestureRecognizers ?? []).filter {
+            guard let swipe = $0 as? UIScreenEdgePanGestureRecognizer, swipe.isEnabled else { return false }
+            return layersOpen || pageIsFirst && swipe.edges == back
+        }
         heldSwipes.forEach { $0.isEnabled = false }
         // None to be found: rather a blank picture than two swipes at once.
         web.allowsBackForwardNavigationGestures = !(layersOpen && heldSwipes.isEmpty)
