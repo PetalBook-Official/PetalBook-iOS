@@ -59,8 +59,11 @@ async function until(what, isSo, limit = 60_000) {
 }
 const copy = async () => (await page(`return (await device('GET', '/copies')).body`))?.copies?.find((c) => c.space === sample.space)
 async function isSent() {
+  // The test's network comes back without a word of the system: the engine finds it at its own pace.
   let c
-  await until('all is sent', async () => { c = await copy(); return c?.state === 'ok' && c.unsent === 0 }).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(c)}`) })
+  const from = Date.now()
+  await until('all is sent', async () => { c = await copy(); return c?.state === 'ok' && c.unsent === 0 }, 240_000).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(c)}`) })
+  if (Date.now() - from > 30_000) console.log(`     sent after ${Math.round((Date.now() - from) / 1000)} s`)
 }
 
 async function signIn() {
@@ -207,7 +210,10 @@ const cases = {
         await page(`location.href = '/s/' + S + '/p/${id}'`)
         await until('the editor', () => page(`
           [...document.querySelectorAll('button')].find((b) => /^(Skip|跳过)$/.test(b.textContent.trim()))?.click()
-          return !!document.querySelector('.ProseMirror[contenteditable=true]')`, 5000).catch(() => false))
+          return !!document.querySelector('.ProseMirror[contenteditable=true]')`, 5000).catch(() => false), 30_000).catch(async (e) => {
+          simctl('io', sim, 'screenshot', path.join(tmpdir(), 'accept-no-editor.png'))
+          throw new Error(e.message + ': ' + JSON.stringify(await page(`return [location.href, document.body.innerText.slice(0, 400)]`, 8000).catch((x) => x.message.slice(0, 200))))
+        })
         await pause(1500)
       }
       await open(typed)
