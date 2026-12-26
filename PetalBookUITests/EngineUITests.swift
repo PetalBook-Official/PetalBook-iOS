@@ -70,8 +70,10 @@ import XCTest
             if me.waitForExistence(timeout: 5) {
                 me.tap()
             } else {
-                if !menu.exists, side.exists { side.tap() }
+                // In a sidebar that may be closed: there, but not to be pressed.
+                if !(menu.exists && menu.isHittable), side.exists { side.tap() }
                 XCTAssertTrue(menu.waitForExistence(timeout: 5), "no menu of the account")
+                for _ in 0..<50 where !menu.isHittable { usleep(100_000) }
                 menu.tap()
             }
         }
