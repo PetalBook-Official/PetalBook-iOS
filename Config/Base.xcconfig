@@ -4,4 +4,9 @@ PRODUCT_BUNDLE_IDENTIFIER = app.petalbook.ios
 CODE_SIGN_STYLE = Automatic
 // The engine (scripts/engine.sh) is made for the simulator of a Mac with Apple silicon only.
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
+// Of the app alone, not of its tests: what it may ask of the system.
+APP_ENTITLEMENTS = Config/PetalBook.entitlements
+// The host of build/server.json, in the entitlements: the web sheet may come back to it alone. The build stops when the two
+// differ (scripts/server-origin.sh).
+SERVER_HOST = app.petalbook.app
 #include? "Local.xcconfig"

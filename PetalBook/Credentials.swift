@@ -42,6 +42,13 @@ struct Keychain: Secrets {
 /// What is kept of the sign-in to one server. The tokens that are still to be revoked lie apart from the one in use: whoever
 /// signs in again before that is not touched by it.
 struct Credentials {
+    /// A sign-in in Apple's own sheet: the provider's name at the server, and Apple's for the person.
+    struct Apple: Codable, Equatable {
+        var provider, user: String
+        /// The link at the server that this sign-in was made with, once the server has said it. The person may put another
+        /// Apple Account in its place, which has the same provider.
+        var link: String?
+    }
     struct Device: Codable, Equatable {
         /// Kept after the sign-in ended: the server then knows the device again.
         var id: String
@@ -58,6 +65,8 @@ struct Credentials {
         var former: String?
         /// Whose stored data may still lie here, when somebody else signed in since: to be cleared.
         var leftover: String?
+        /// The sign-in was made in Apple's own sheet, and Apple may say that it is over.
+        var apple: Apple?
     }
 
     let secrets: any Secrets
@@ -68,6 +77,7 @@ struct Credentials {
 
     private var deviceItem: String { "\(name).device" }
     private var revokeItem: String { "\(name).revoke" }
+    private var namesItem: String { "\(name).apple-names" }
 
     /// Throws where the keychain cannot be read, as before the first unlock: that is not "nobody is signed in".
     func device() throws -> Device? {
@@ -92,9 +102,35 @@ struct Credentials {
 
     /// From here on the token is only there to be revoked.
     func signOut() throws {
-        guard let refresh = try device()?.refresh else { return }
-        try revokeLater(refresh)
+        try? secrets.delete(namesItem)
+        guard var device = try device() else { return }
+        if let refresh = device.refresh {
+            try revokeLater(refresh)
+            try settle()
+        } else if device.apple != nil {
+            device.apple = nil
+            try save(device)
+        }
+    }
+
+    /// Apple gives a person's name with their first permission alone. By Apple's name for the person, until the server took a
+    /// sign-in of theirs.
+    func appleName(of user: String) throws -> String? {
         try settle()
+        return try names()[user]
+    }
+
+    /// Nil forgets it.
+    func keep(appleName: String?, of user: String) throws {
+        try settle()
+        var all = try names()
+        guard all[user] != appleName else { return }
+        all[user] = appleName
+        if all.isEmpty { try secrets.delete(namesItem) } else { try secrets.write(namesItem, JSONEncoder().encode(all)) }
+    }
+
+    private func names() throws -> [String: String] {
+        try secrets.read(namesItem).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
     }
 
     func revoked(_ token: String) throws {
@@ -126,10 +162,12 @@ struct Credentials {
                 try secrets.delete(deviceItem)
             } else if let refresh = device.refresh, try waiting().contains(refresh) {
                 device.refresh = nil
+                device.apple = nil
                 try secrets.write(deviceItem, JSONEncoder().encode(device))
             }
         }
         if isNew {
+            if try secrets.read(namesItem) != nil { try secrets.delete(namesItem) }
             try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data().write(to: marker, options: .noFileProtection)
         }

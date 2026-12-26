@@ -18,6 +18,10 @@ case "$origin" in
   https://*) ;;
   *) fail "the origin must be https" ;;
 esac
+# Without it the system does not let the web sheet come back to the app.
+host=${origin#https://}
+host=${host%%:*}
+[ "${SERVER_HOST-}" = "$host" ] || fail "the app is signed for SERVER_HOST '${SERVER_HOST-}', but its server is $host"
 new=$(printf 'enum BuiltOrigin {\n    static let server = "%s"\n}' "$origin")
 # Runs with every build, and leaves an equal file alone, so that nothing is compiled again for it.
 [ "$new" = "$(cat "$SCRIPT_OUTPUT_FILE_0" 2>/dev/null || true)" ] || printf '%s\n' "$new" > "$SCRIPT_OUTPUT_FILE_0"

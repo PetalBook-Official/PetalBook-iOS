@@ -19,6 +19,23 @@ import WebKit
     func close() { waiting?.resume(returning: .closed); waiting = nil }
 }
 
+@MainActor private final class FakeApple: AppleSheet {
+    var nonces: [String] = []
+    /// None: this device has no Apple Account.
+    var answer: AppleEnd? = .notOpened
+    var revoked: Set<String> = []
+    private var waiting: CheckedContinuation<AppleEnd, Never>?
+    var isOpen: Bool { waiting != nil }
+
+    func show(nonce: String, for limit: Duration) async -> AppleEnd {
+        nonces.append(nonce)
+        if let answer { return answer }
+        return await withCheckedContinuation { waiting = $0 }
+    }
+    func close() { waiting?.resume(returning: .closed); waiting = nil }
+    func isRevoked(_ user: String) async -> Bool { revoked.contains(user) }
+}
+
 /// What a server does for the sign-in of an app, as far as it matters here.
 private final class SignInServer: @unchecked Sendable {
     let http: TestServer
@@ -29,7 +46,7 @@ private final class SignInServer: @unchecked Sendable {
 
     init() async throws {
         http = try await TestServer(cookie: "seen=1; Path=/")
-        for path in ["/api/app/signin", "/api/app/signin/code", "/api/app/signin/finish", "/api/app/session", "/api/session", "/oauth/token", "/oauth/revoke", "/api/logout", "/api/login"] {
+        for path in ["/api/app/signin", "/api/app/signin/code", "/api/app/signin/apple", "/api/app/signin/finish", "/api/app/session", "/api/session", "/api/account/links", "/oauth/token", "/oauth/revoke", "/api/logout", "/api/login"] {
             http.set(path, .made { [weak self] in self?.answer(path, $0) ?? (500, "", "") })
         }
     }
@@ -49,8 +66,9 @@ private final class SignInServer: @unchecked Sendable {
             case "/api/app/signin/finish":
                 (200, "", #"{"device":{"id":"\#(device)","name":"iPhone"},"access_token":"a\#(count)","token_type":"Bearer","expires_in":600,"refresh_token":"r\#(count)"}"#)
             case "/oauth/token": (200, "", #"{"access_token":"a\#(count)","expires_in":600,"refresh_token":"r\#(count)"}"#)
+            case "/api/account/links": (200, "", #"{"links":[{"id":"l1","slug":"apple","signin":true}],"providers":[]}"#)
             case "/api/session": (200, "", #"{"mode":"accounts","user":{"id":"\#(user)"}}"#)
-            case "/api/app/session", "/api/app/signin/code", "/api/login": (path == "/api/login" ? 200 : 204, cookie, path == "/api/login" ? "{}" : "")
+            case "/api/app/session", "/api/app/signin/code", "/api/app/signin/apple", "/api/login": (path == "/api/login" ? 200 : 204, cookie, path == "/api/login" ? "{}" : "")
             default: (200, "", "{}")
             }
         }
@@ -63,7 +81,7 @@ private final class SignInServer: @unchecked Sendable {
         let secrets: FakeSecrets
         let folder: URL
         let store: WKWebsiteDataStore
-        let sheet = FakeSheet(), scheme: AppScheme, account: Account, signIn: SignIn, clearing: Clearing, web: WKWebView
+        let sheet = FakeSheet(), apple = FakeApple(), scheme: AppScheme, account: Account, signIn: SignIn, clearing: Clearing, web: WKWebView
         var told: [String?] = []
         var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")) }
 
@@ -82,7 +100,7 @@ private final class SignInServer: @unchecked Sendable {
             account = Account(server: app, kept: Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")))
             clearing = Clearing(mark: folder.appending(path: "out"), store: store, temporary: folder.appending(path: "tmp"))
             clearing.written = written
-            signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, clearing: clearing)
+            signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
             signIn.goOn(configuration.userContentController)
             web = WKWebView(frame: .zero, configuration: configuration)
             clearing.page = { [weak web] in web }
@@ -477,6 +495,196 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
     }
 
+    // MARK: Apple's own sheet
+
+    private static let person = AppleAnswer(user: "001.a", token: "t.o.k", code: "c9", name: "Ann Lee")
+    private static let native = SignIn.Way(provider: "apple", invite: "i1", isNative: true)
+
+    private func sent(_ server: SignInServer) throws -> [String: String] {
+        let head = try #require(server.heads("/api/app/signin/apple").last)
+        return try #require(try JSONSerialization.jsonObject(with: Data(head.components(separatedBy: "\r\n\r\n")[1].utf8)) as? [String: String])
+    }
+
+    /// The server makes the same one: Core's `docs/api.md`.
+    @Test func theNonceIsMadeFromTheSecret() {
+        #expect(AppleAnswer.nonce("pbs_test") == "4d26073c13d5dc118a3f60c6b11d0f41cf1bca69dd7379253ccc1f98595c6bd6")
+    }
+
+    @Test func aNameIsOnlySentWhenThereIsOne() {
+        #expect(AppleAnswer.text(nil) == nil && AppleAnswer.text(PersonNameComponents()) == nil)
+        #expect(AppleAnswer.text(PersonNameComponents(givenName: "Ann", familyName: "Lee"))?.contains("Ann") == true)
+    }
+
+    @Test func applesOwnSheet() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.apple.answer = .back(Self.person)
+        #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+        #expect(app.sheet.shown.isEmpty && server.heads("/api/app/signin/code").isEmpty)
+        #expect(try sent(server) == ["provider": "apple", "identityToken": "t.o.k", "code": "c9", "name": "Ann Lee", "invite": "i1"])
+        let line = try #require(server.heads("/api/app/signin/apple").first?.components(separatedBy: "\r\n").first { $0.hasPrefix("PetalBook-Signin: ") })
+        #expect(app.apple.nonces == [AppleAnswer.nonce(String(line.dropFirst("PetalBook-Signin: ".count)))])
+        #expect(result(await app.signIn.finish()) == "done")
+        #expect(app.account.apple?.provider == "apple" && app.account.apple?.user == "001.a")
+        try await until { app.account.apple?.link == "l1" }
+    }
+
+    /// Apple gives the name once, and the server may not have taken it then.
+    @Test func aNameThatDidNotArriveIsSentTheNextTime() async throws {
+        let server = try await SignInServer(), first = try await App(server)
+        first.apple.answer = .back(Self.person)
+        server.set("/api/app/signin/apple", 409, #"{"error":"signin_failed","code":"provider_unavailable"}"#)
+        #expect(result(await first.signIn.go(Self.native)) == "failed provider_unavailable")
+        server.reset("/api/app/signin/apple")
+        let app = try await App(server, after: first)
+        for (user, name) in [("002.b", nil), ("001.a", "Ann Lee"), ("001.a", nil)] as [(String, String?)] {
+            app.apple.answer = .back(AppleAnswer(user: user, token: "t.o.k", code: "c9"))
+            #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+            #expect(try sent(server)["name"] == name)
+        }
+    }
+
+    @Test func aSignOutForgetsTheName() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.apple.answer = .back(Self.person)
+        server.set("/api/app/signin/apple", 503)
+        #expect(result(await app.signIn.go(Self.native)) == "failed")
+        #expect(try app.kept.appleName(of: "001.a") == "Ann Lee")
+        try await app.signIn.signOut()
+        #expect(try app.kept.appleName(of: "001.a") == nil)
+    }
+
+    /// No Apple Account on the device, or a build that may not ask: Apple's page in the other sheet, in the same sign-in.
+    @Test func withoutApplesSheetTheOtherOneOpens() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+        #expect(app.sheet.shown.count == 1 && server.heads("/api/app/signin").count == 1 && server.heads("/api/app/signin/apple").isEmpty)
+        #expect(result(await app.signIn.finish()) == "done")
+        #expect(app.account.apple == nil)
+    }
+
+    @Test func whatApplesSheetEndsWithIsSaidAndNotTriedAgain() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.sheet.answer = { Self.back($0) }
+        for (end, said) in [(AppleEnd.closed, "canceled"), (.late, "failed expired")] {
+            app.apple.answer = end
+            #expect(result(await app.signIn.go(Self.native)) == said)
+        }
+        #expect(server.heads("/api/app/signin/apple").isEmpty)
+        app.apple.answer = .back(Self.person)
+        for (status, body, said) in [(409, #"{"error":"signin_failed","code":"join_waiting"}"#, "failed join_waiting"),
+                                     (409, #"{"error":"signin_expired"}"#, "failed expired"), (500, "", "failed")] {
+            server.set("/api/app/signin/apple", status, body)
+            #expect(result(await app.signIn.go(Self.native)) == said)
+        }
+        #expect(app.sheet.shown.isEmpty && app.scheme.cookies.session == nil)
+    }
+
+    @Test func aNewOneAndASignOutEndApplesSheet() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.apple.answer = nil
+        async let first = app.signIn.go(Self.native)
+        try await until { app.apple.isOpen }
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(.init(provider: "acme"))) == "signedIn")
+        #expect(result(await first) == "canceled")
+        async let second = app.signIn.go(Self.native)
+        try await until { app.apple.isOpen }
+        try await app.signIn.signOut()
+        #expect(result(await second) == "canceled")
+        #expect(server.heads("/api/app/signin/apple").isEmpty)
+    }
+
+    @Test func provingAndLinkingInApplesSheet() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        app.apple.answer = .back(Self.person)
+        #expect(result(await app.signIn.go(.init(provider: "apple", link: "ticket", isNative: true))) == "signedIn")
+        // Only linked: the device did not sign in with it.
+        #expect(app.account.apple == nil)
+        #expect(result(await app.signIn.go(.init(provider: "apple", isAgain: true, isNative: true))) == "signedIn")
+        #expect(app.account.apple?.user == "001.a")
+        // An organization's is never Apple's.
+        app.sheet.answer = { Self.back($0) }
+        #expect(result(await app.signIn.go(.init(provider: "acme", tenant: "org", isAgain: true, isNative: true))) == "signedIn")
+        #expect(app.sheet.shown.count == 1 && app.apple.nonces.count == 2)
+        // Another way in takes its place.
+        try await app.enterAndFinish()
+        #expect(app.account.apple == nil)
+    }
+
+    /// Somebody who came in with Apple, went back, and signed in with a password in the same sign-in.
+    @Test func anotherWayInTheSameSignInIsNotApples() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        app.apple.answer = .back(Self.person)
+        #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+        try await app.enterAndFinish()
+        #expect(app.account.apple == nil)
+    }
+
+    private func signedInWithApple(_ server: SignInServer) async throws -> App {
+        let app = try await App(server)
+        app.apple.answer = .back(Self.person)
+        #expect(result(await app.signIn.go(Self.native)) == "signedIn")
+        #expect(result(await app.signIn.finish()) == "done")
+        try await until { app.account.apple?.link == "l1" }
+        _ = try await app.run(Self.fill)
+        return app
+    }
+
+    /// The person ended it at Apple. The server may know (`isEnded`), or not yet.
+    @Test(arguments: [true, false]) func whatApplesSettingsEnd(_ isEnded: Bool) async throws {
+        let server = try await SignInServer(), app = try await signedInWithApple(server)
+        await app.signIn.askApple()
+        #expect(app.account.isSignedIn && server.heads("/api/account/links").count == 1)
+        app.apple.revoked = ["001.a"]
+        if isEnded {
+            server.set("/api/app/session", 401, #"{"error":"token_revoked"}"#)
+            server.set("/oauth/token", 400, #"{"error":"invalid_grant","petalbook_reason":"device_signed_out"}"#)
+        }
+        await app.signIn.askApple()
+        #expect(!app.account.isSignedIn && app.account.apple == nil && app.scheme.cookies.session == nil)
+        // Text that no server has stays.
+        #expect(try await app.run(Self.left) == Self.unsent)
+        try await until { app.told.last == .some(nil) }
+        let told = app.told.count
+        await app.signIn.askApple()
+        #expect(app.told.count == told)
+    }
+
+    /// The server tells Apple when the person removes Apple in PetalBook. They stay signed in, as with every other provider.
+    @Test(arguments: [#"{"links":[{"id":"l1","slug":"apple","signin":false},{"id":"l3","slug":"google","signin":true}]}"#,
+                      // Another Apple Account in its place.
+                      #"{"links":[{"id":"l2","slug":"apple","signin":true}]}"#])
+    func removingAppleInPetalBookSignsNobodyOut(_ links: String) async throws {
+        let server = try await SignInServer(), app = try await signedInWithApple(server)
+        app.apple.revoked = ["001.a"]
+        server.set("/api/account/links", 200, links)
+        await app.signIn.askApple()
+        #expect(app.account.isSignedIn && app.account.apple == nil)
+        #expect(await app.signIn.renew() == .ok)
+    }
+
+    @Test(arguments: ["/api/app/session", "/api/account/links"]) func withoutTheServersAnswerNobodyIsSignedOut(_ path: String) async throws {
+        let server = try await SignInServer(), app = try await signedInWithApple(server)
+        app.apple.revoked = ["001.a"]
+        server.set(path, 503)
+        await app.signIn.askApple()
+        #expect(app.account.isSignedIn && app.account.apple != nil)
+        server.reset(path)
+        await app.signIn.askApple()
+        #expect(!app.account.isSignedIn)
+    }
+
+    /// Whoever is about to sign in, as while the code is in their mail, is not taken out of it.
+    @Test func applesNoticeWaitsForASignInThatIsOpen() async throws {
+        let server = try await SignInServer(), app = try await signedInWithApple(server)
+        app.apple.revoked = ["001.a"]
+        #expect(result(await app.signIn.begin()) == "ok")
+        await app.signIn.askApple()
+        #expect(app.scheme.attempt != nil && app.account.isSignedIn && server.heads("/api/account/links").count == 1)
+    }
+
     // MARK: Two things at once, and answers that do not come
 
     private func until(_ isSo: () -> Bool) async throws {
@@ -757,7 +965,7 @@ private final class SignInServer: @unchecked Sendable {
             Issue.record("answered without a sign-in")
         } catch { #expect(error as? ShellBridge.Refusal == .unsupported) }
         bridge.signIn = app.signIn
-        for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]),
+        for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]), ("signin.external", ["provider": "apple", "native": 1]),
                                 ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("unsent.changed", ["count": -1]),
                                 ("unsent.changed", ["count": true])] as [(String, [String: Any])] {
             do {
@@ -769,5 +977,12 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.signIn.unsent == 2)
         let begun = try await bridge.answerOfAccount("account.signIn", [:]) as? [String: String]
         #expect(begun == ["result": "ok"])
+        // A word for another sheet than Apple's is of a later version, and the web's sheet is right for it.
+        app.apple.answer = .back(Self.person)
+        app.sheet.answer = { Self.back($0) }
+        for native in ["apple", "other"] {
+            #expect(try await bridge.answerOfAccount("signin.external", ["provider": "apple", "native": native]) as? [String: String] == ["result": "signedIn"])
+        }
+        #expect(app.apple.nonces.count == 1 && app.sheet.shown.count == 1)
     }
 }
