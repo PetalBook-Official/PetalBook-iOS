@@ -79,36 +79,6 @@ import WebKit
         #expect(Set(told.keys.map { $0.lowercased() }) == ["content-type", "etag"])
     }
 
-    /// Whether a page that says nothing may be waiting for the server.
-    /// Goes with Core PR 238.
-    @Test func knowsWhenTheServerIsSilent() async throws {
-        let server = try await TestServer()
-        server.set("/api/slow", .never)
-        server.set("/api/good", .data(Data("{}".utf8)))
-        server.set("/api/cut", .cut(Data("{".utf8), of: 100))
-        let scheme = AppScheme(server: server.url, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        web.load(URLRequest(url: URL(string: "petalbook://app/favicon.svg")!))
-        // Up to a minute, here and in the waits below: a busy computer takes long to load a page.
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
-        func ask(_ path: String) async throws { _ = try await web.callAsyncJavaScript("try { await (await fetch(path)).text() } catch {}", arguments: ["path": path], contentWorld: .page) }
-        #expect(!scheme.isServerSilent)
-        try await ask("/api/good")
-        #expect(!scheme.isServerSilent)
-        try await ask("/api/cut")
-        #expect(scheme.isServerSilent)
-        try await ask("/api/good")
-        #expect(!scheme.isServerSilent)
-        _ = try await web.callAsyncJavaScript("window.stop = new AbortController(); fetch('/api/slow', { signal: window.stop.signal }).catch(() => {})", contentWorld: .page)
-        for _ in 0..<1200 where !server.asked.contains("/api/slow") { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(scheme.isServerSilent)
-        _ = try await web.callAsyncJavaScript("window.stop.abort()", contentWorld: .page)
-        for _ in 0..<1200 where scheme.isServerSilent { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(!scheme.isServerSilent, "the page itself gave it up")
-    }
-
     @Test func interfaceIsInTheApp() {
         let files = Bundle.main.bundleURL.appending(path: "vendor-web")
         #expect(FileManager.default.fileExists(atPath: files.appending(path: "index.html").path()))

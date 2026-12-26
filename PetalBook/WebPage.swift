@@ -60,8 +60,7 @@ final class EditorWebView: WKWebView {
         }
         let isActive = { UIApplication.shared.applicationState == .active }
         Task { [weak shell] in
-            // UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent`.
-            await interfaces.watch(isActive: isActive, isServerSilent: { scheme.isServerSilent }) { files in
+            await interfaces.watch(isActive: isActive) { files in
                 scheme.files = files
                 NavEntry.use(files)
                 shell?.page.startOver(at: AppScheme.start)
