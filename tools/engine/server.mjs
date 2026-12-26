@@ -7,7 +7,7 @@
 // For accept.mjs, which drives the app:
 //   POST /test/driver/run    a script for the page, answered with what it gave; GET next and POST said are the app's
 //   POST /test/server        {method, path, body}: asked of the server as the person, from somewhere else
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -59,7 +59,7 @@ createServer(async (req, res) => {
   const say = (body) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
   try {
     if (url.pathname === '/test') return say(await made)
-    if (url.pathname === '/test/login') return say({ identifier: 'edith', password })
+    if (url.pathname === '/test/login') return age(), say({ identifier: 'edith', password })
     if (url.pathname === '/test/server') {
       const { method = 'GET', path, body } = JSON.parse(await whole(req))
       const { cookie } = (elsewhere ??= await ask('/api/login', { identifier: 'edith', password }))
@@ -110,6 +110,9 @@ const ask = async (route, body, headers = {}) => {
   return { body: text ? JSON.parse(text) : {}, cookie: r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') }
 }
 
+/** A person may add ten devices a day, which many runs use up: those there are were added before. */
+const age = () => execFileSync('sqlite3', ['-cmd', '.timeout 3000', path.join(dir, 'petalbook.db'), 'UPDATE app_devices SET created = created - 172800000'])
+
 // The sign-in of an app, as Core's docs/api.md has it.
 let signIn
 async function token(fresh) {
@@ -144,4 +147,6 @@ const made = (async () => {
   return { origin, person, name: 'Edith', space, page, word: 'heliotrope', times: 40_000 }
 })()
 await made
+// At once: later the ones that sign in by hand may have used up what a person may add in a day.
+await token()
 console.log(`ready: ${origin}`)

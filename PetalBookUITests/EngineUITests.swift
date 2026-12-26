@@ -1,0 +1,109 @@
+import XCTest
+
+/// Signing out with something that was not sent, by hand: the page's question and the system's window for the files.
+/// Needs the server of `tools/engine/server.mjs` and a Debug build with `DEV_ORIGIN=http://127.0.0.1:8097`; skipped unless
+/// `TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097` is given.
+@MainActor final class EngineUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var server = URL(string: "http://127.0.0.1:8097")!
+    private var web: XCUIElementQuery { app.webViews }
+
+    override func setUp() async throws {
+        let text = try XCTUnwrap(ProcessInfo.processInfo.environment["ENGINE_SERVER"] ?? "")
+        try XCTSkipIf(text.isEmpty, "no server given")
+        server = try XCTUnwrap(URL(string: text))
+        continueAfterFailure = false
+        _ = try await ask("network?on=1")
+        app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-PBDriver", server.appending(path: "test/driver").absoluteString]
+        app.launch()
+    }
+
+    override func tearDown() async throws { _ = try? await ask("network?on=1") }
+
+    private func ask(_ path: String, _ body: String? = nil) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: path.isEmpty ? "test" : "test/\(path)", relativeTo: server)!, timeoutInterval: 90)
+        request.httpMethod = body == nil && path != "network?on=1" && path != "network?on=0" ? "GET" : "POST"
+        request.httpBody = body.map { Data($0.utf8) }
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// Runs a script in the page and gives what it returns, as JSON.
+    @discardableResult private func page(_ script: String) async throws -> String {
+        let said = try await ask("driver/run", script)
+        XCTAssertNil(said["error"] as? String)
+        return said["value"] as? String ?? ""
+    }
+
+    private func until(_ what: String, _ isSo: () async throws -> Bool) async throws {
+        let stop = Date.now.addingTimeInterval(60)
+        while try await !isSo() {
+            if Date.now > stop { return XCTFail("not in time: \(what)") }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    private func unsent() async throws -> String {
+        try await page("return (await (await fetch('/device/api/copies')).json()).copies.map((c) => c.state + ' ' + c.unsent).join()")
+    }
+
+    private func shot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func askToSignOut() {
+        let signOut = web.descendants(matching: .any).matching(NSPredicate(format: "label == 'Sign out'")).firstMatch
+        if !signOut.waitForExistence(timeout: 3) {
+            let me = app.systemBar.buttons["Me"]
+            if me.exists { me.tap() } else { web.buttons["Account menu"].firstMatch.tap() }
+        }
+        XCTAssertTrue(signOut.waitForExistence(timeout: 15), "no way to sign out")
+        signOut.tap()
+        XCTAssertTrue(web.buttons["Save as files"].waitForExistence(timeout: 15), "no question about what was not sent")
+    }
+
+    func testAnExportThatIsGivenUpDeletesNothing() async throws {
+        let sample = try await ask(""), space = try XCTUnwrap(sample["space"] as? String)
+        if try await !page("return (await (await fetch('/api/session')).json()).user ? 1 : 0").contains("1") {
+            throw XCTSkip("sign in first: node tools/engine/accept.mjs <simulator> read")
+        }
+        try await until("the copy") { try await self.unsent().hasSuffix(" 0") }
+        _ = try await ask("network?on=0")
+        let title = "By hand \(Int.random(in: 1000...9999))"
+        try await page("""
+            return (await fetch('/device/api/spaces/\(space)/pages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ meta: { title: '\(title)' }, body: 'only here' }) })).status
+            """)
+        try await until("unsent") { try await !self.unsent().hasSuffix(" 0") }
+        let before = try await unsent()
+
+        askToSignOut()
+        shot("question")
+        web.buttons["Save as files"].tap()
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch
+        let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move'}")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "the system's window did not come")
+        shot("window")
+        cancel.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+        sleep(2)
+        shot("canceled")
+        let left = try await unsent()
+        XCTAssertEqual(left, before, "after giving up")
+
+        // The question may still be there.
+        if !web.buttons["Save as files"].exists { askToSignOut() }
+        web.buttons["Save as files"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        save.tap()
+        let replace = app.buttons["Replace"].firstMatch
+        if replace.waitForExistence(timeout: 3) { replace.tap() }
+        XCTAssertTrue(save.waitForNonExistence(timeout: 20), "the window stayed")
+        try await until("signed out") { try await !self.page("return (await (await fetch('/api/session')).json()).user ? 1 : 0").contains("1") }
+        shot("signed-out")
+    }
+}

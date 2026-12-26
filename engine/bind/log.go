@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -53,8 +54,19 @@ func (h logger) WithAttrs(a []slog.Attr) slog.Handler {
 }
 func (h logger) WithGroup(string) slog.Handler { return h }
 
-// kind is what an error is, without its words.
+// kind is what an error is, without its words. Of several it says each once.
 func kind(err error) string {
+	for at := err; at != nil; at = errors.Unwrap(at) {
+		if several, ok := at.(interface{ Unwrap() []error }); ok {
+			var all []string
+			for _, one := range several.Unwrap() {
+				if k := kind(one); !slices.Contains(all, k) && len(all) < 5 {
+					all = append(all, k)
+				}
+			}
+			return strings.Join(all, "+")
+		}
+	}
 	var no syscall.Errno
 	if errors.As(err, &no) {
 		return strings.ReplaceAll(no.Error(), " ", "_")
@@ -67,6 +79,9 @@ func kind(err error) string {
 	}
 	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
 		err = next
+	}
+	if c, ok := err.(interface{ Code() int }); ok { // SQLite's
+		return fmt.Sprintf("%T:%d", err, c.Code())
 	}
 	return fmt.Sprintf("%T", err)
 }

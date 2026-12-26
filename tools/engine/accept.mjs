@@ -40,7 +40,7 @@ const HELP = `
     return { status: r.status, api: r.headers.get('PetalBook-API'), body: text ? JSON.parse(text) : null }
   }
   const device = (method, path, body) => ask(method, '/device/api' + path, body)
-  const shell = (name, payload) => window.petalbookShell.call(name, payload).then(() => 'ok', (e) => e.code)
+  const shell = (name, payload) => window.petalbookShell.call(name, payload).then(() => 'ok', (e) => e.code);
 `
 const server = (method, route, body) => post('/server', { method, path: route, body })
 const pages = async () => {
@@ -58,7 +58,10 @@ async function until(what, isSo, limit = 60_000) {
   }
 }
 const copy = async () => (await page(`return (await device('GET', '/copies')).body`))?.copies?.find((c) => c.space === sample.space)
-const isSent = () => until('all is sent', async () => { const c = await copy(); return c?.state === 'ok' && c.unsent === 0 && c })
+async function isSent() {
+  let c
+  await until('all is sent', async () => { c = await copy(); return c?.state === 'ok' && c.unsent === 0 }).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(c)}`) })
+}
 
 async function signIn() {
   const login = await (await fetch(`${at}/login`)).json()
@@ -176,6 +179,8 @@ const cases = {
   // The engine's folder on a small disk of its own, which is then filled.
   async e() {
     const made = (await write('No room', 'before\n')).body.id
+    const typed = (await write('Typed', 'before\n')).body.id
+    const other = (await write('Typed too', 'before\n')).body.id
     await isSent()
     end()
     const dir = mkdtempSync(path.join(tmpdir(), 'engine-disk-'))
@@ -196,18 +201,72 @@ const cases = {
       const full = await save(made, 'there is none. '.repeat(100_000))
       assert.ok(full.status >= 500 && full.api === '1', JSON.stringify(full).slice(0, 300))
       console.log(`     a full disk: ${full.status} ${JSON.stringify(full.body)}`)
-      assert.equal((await read(made)).body.body, 'there is room\n')
+      // What the person is told who writes in the page's own editor. With a network the server would have the draft.
+      await network(false)
+      const open = async (id) => {
+        await page(`location.href = '/s/' + S + '/p/${id}'`)
+        await until('the editor', () => page(`
+          [...document.querySelectorAll('button')].find((b) => /^(Skip|跳过)$/.test(b.textContent.trim()))?.click()
+          return !!document.querySelector('.ProseMirror[contenteditable=true]')`, 5000).catch(() => false))
+        await pause(1500)
+      }
+      await open(typed)
+      // What is said to be saved has to be there after an end of the app. A few words may still fit, many do not.
+      const type = async (text) => {
+        await page(`document.querySelector('.ProseMirror[contenteditable=true]').focus(); return document.execCommand('insertText', false, ${JSON.stringify(text)})`)
+        await pause(1000)
+        let said
+        await until('an end of saving', async () => {
+          said = await page(`const b = document.querySelector('[data-slot=save-state]'); return b && b.getAttribute('aria-label') + ' (' + b.dataset.icon + ')'`)
+          return said && !said.includes('cloud-upload')
+        })
+        return said
+      }
+      const few = await type('a few words ')
+      console.log(`     a few words: ${few}`)
+      const many = await type('very many words '.repeat(12_000))
+      console.log(`     very many: ${many}`)
+      await network(true)
+      const there = async () => {
+        const { status, body } = await read(typed), text = JSON.stringify(body)
+        return { status, few: text.includes('a few words'), many: text.includes('very many words'), rev: body?.rev, base: body?.draft?.baseRev }
+      }
+      const before = await there()
+      kill()
+      start()
+      // The engine may not even open now. What it has comes back with the room.
+      console.log(`     after an end, still full: ${JSON.stringify(await there())}`)
       end()
       start()
       rmSync(path.join(dir, 'v/fill'))
+      const roomy = await there()
+      console.log(`     with room: ${JSON.stringify(roomy)}`)
+      if (/Saved on/.test(few)) assert.ok(roomy.few, 'a few words: said to be saved, and is not')
+      if (/Saved on/.test(many)) assert.ok(roomy.many, 'very many: said to be saved, and is not')
+      // An end in the middle of writing the draft to its file has it wait for its person, as if somebody else had written.
+      await pause(8000)
+      const waits = await there()
+      if (waits.base) {
+        console.log(`     the draft still waits, its file is ${waits.rev === before.rev ? 'as it was' : 'another'}, its base ${waits.base === waits.rev ? 'the same' : 'older'}`)
+        await page(`const now = (await device('GET', '/spaces/' + S + '/pages/${typed}')).body; return (await device('DELETE', '/spaces/' + S + '/pages/${typed}/draft?version=' + encodeURIComponent(now.draft.version))).status`)
+      }
       assert.equal((await read(made)).body.body, 'there is room\n')
       assert.equal((await save(made, 'there is room again\n')).status, 200)
       await isSent()
+      // No write gets through any more.
+      await network(false)
+      await open(other)
+      disk('detach', path.join(dir, 'v'), '-force')
+      const none = await type('nowhere to go ')
+      console.log(`     without the disk: ${none}`)
+      simctl('io', sim, 'screenshot', path.join(tmpdir(), 'accept-no-disk.png'))
+      assert.doesNotMatch(none, /: Saved/)
+      await network(true)
     } finally {
       end()
       rmSync(folder, { force: true })
       renameSync(folder + '.before', folder)
-      disk('detach', path.join(dir, 'v'), '-force')
+      try { disk('detach', path.join(dir, 'v'), '-force') } catch {}
       rmSync(dir, { recursive: true, force: true })
       start()
       await until('the copy is there', copy)
