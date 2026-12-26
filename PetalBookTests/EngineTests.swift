@@ -509,7 +509,11 @@ import UIKit
         secrets.isLocked = false
         #expect(await open.ready() != nil)
         try await open.leave(nil)
+        // As a sign-out goes on: else the engine of who is still signed in opens again.
+        try account.signOut()
+        #expect(await open.ready() == nil)
         #expect(try place.content.isEmpty)
+        try await nothingHeld()
     }
 
     /// The system can take the app's window away in the background, and with it the one that asks where the files are to go. No
