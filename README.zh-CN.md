@@ -22,6 +22,11 @@ iPhone 和 iPad 上的 PetalBook。
 外壳的行为、iPad 布局和审核要求见 [`docs/shell.zh-CN.md`](docs/shell.zh-CN.md)。
 给测试者的构建见 [`docs/test-build.zh-CN.md`](docs/test-build.zh-CN.md)。
 
+## 构建
+
+`scripts/web.sh <Core 的路径>` 放入网页界面，`scripts/engine.sh` 放入引擎
+（[`docs/engine.zh-CN.md`](docs/engine.zh-CN.md)）；编译 App 之前各运行一次。
+
 ## 接下来的工作
 
 按顺序见 [`docs/plan.zh-CN.md`](docs/plan.zh-CN.md)。
