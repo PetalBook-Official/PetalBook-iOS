@@ -3,11 +3,13 @@ import WebKit
 
 /// `window.petalbookShell`, the contract with the web: Core's `docs/design/apps.md` §7. Only what is made is listed.
 @MainActor final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
-    enum Refusal: String, Error { case unsupported, denied, failed }
+    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
-    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"]
+    static let calls = ["shell.info", "link.openExternal", "theme.set", "app.ready", "statusbar.share", "nav.layers"] + account + copies + (NavEntry.all.isEmpty ? [] : ["nav.bar", "menu.choose"])
+    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"] + (EngineKeeper.isOn ? ["copies.changed"] : [])
+    /// Of the spaces kept on this device.
+    private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
@@ -74,9 +76,10 @@ import WebKit
             guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
             if name == "menu.choose" { return (["result": try await choose(payload)], nil) }
+            if Self.copies.contains(name) { return (["result": try await answerOfCopies(name, payload)], nil) }
             return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
-            return (["code": (error as? Refusal ?? .failed).rawValue], nil)
+            return (["code": Self.refusal(error).rawValue], nil)
         }
     }
 
@@ -155,6 +158,32 @@ import WebKit
         }
     }
 
+    private static func refusal(_ error: any Error) -> Refusal {
+        switch error as? EngineKeeper.Refusal {
+        case .unsent: .unsent
+        case .canceled: .canceled
+        case .failed: .failed
+        case nil: error as? Refusal ?? .failed
+        }
+    }
+
+    func answerOfCopies(_ name: String, _ payload: [String: Any]) async throws -> Any {
+        guard let signIn, let keeper = signIn.keeper else { throw Refusal.unsupported }
+        // In a sign-in that is not finished the page is not the account's.
+        guard !signIn.isBetween, let space = payload["space"] as? String, !space.isEmpty, space.utf8.count <= 64 else { throw Refusal.denied }
+        switch name {
+        case "copies.set":
+            let sure = Self.bool(payload["sure"])
+            guard let keep = Self.bool(payload["keep"]), sure != nil || payload["sure"] == nil else { throw Refusal.denied }
+            try await keeper.set(space, keep: keep, sure: sure ?? false)
+        case "copies.export":
+            try await keeper.export(space)
+        default:
+            throw Refusal.unsupported
+        }
+        return NSNull()
+    }
+
     func answerOfAccount(_ name: String, _ payload: [String: Any]) async throws -> Any {
         guard let signIn else { throw Refusal.unsupported }
         /// A text of the payload that may be missing, and is not empty.
@@ -173,7 +202,9 @@ import WebKit
         case "account.signOut":
             let keep = Self.bool(payload["keep"])
             guard keep != nil || payload["keep"] == nil else { throw Refusal.denied }
-            do { try await signIn.signOut(keep: keep) } catch { throw Refusal.failed }
+            let changes = (payload["changes"] as? String).flatMap(EngineKeeper.Changes.init)
+            guard changes != nil || payload["changes"] == nil else { throw Refusal.denied }
+            try await signIn.signOut(keep: keep, changes: changes)
         case "unsent.changed":
             guard Self.bool(payload["count"]) == nil, let count = payload["count"] as? Int, count >= 0 else { throw Refusal.denied }
             signIn.unsent = count

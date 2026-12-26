@@ -21,6 +21,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Loads the sample data from a development Mac.</string>
+	<key>PBEngineWrites</key>
+	<string>$(ENGINE_WRITES)</string>
 	<key>PBInterfaceUpdates</key>
 	<string>$(INTERFACE_UPDATES)</string>
 	<key>PBInterfaceKey</key>

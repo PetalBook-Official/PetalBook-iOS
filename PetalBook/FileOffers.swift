@@ -15,7 +15,8 @@ import UIKit
 
     /// Where a file waits, in a new folder of its own. A name that is none, or that would lead out of the folder, is replaced.
     nonisolated static func place(for name: String?) throws -> URL {
-        let last = URL(filePath: name ?? "").lastPathComponent
+        // Of the name alone: a URL would put "." and ".." into the folder the process is in.
+        let last = ((name ?? "") as NSString).lastPathComponent
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder.appending(path: name?.isEmpty != false || [".", "..", "/", ""].contains(last) ? "download" : last)

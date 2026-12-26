@@ -36,9 +36,22 @@ final class EditorWebView: WKWebView {
         signIn.goOn(configuration.userContentController)
         signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
         bridge.signIn = signIn
+        let saver = SystemFolderSaver()
+        if EngineKeeper.isOn {
+            let keeper = EngineKeeper(account: signIn.account, origin: app.origin)
+            keeper.token = { [weak signIn] in await signIn?.tokenForEngine(of: $0, fresh: $1) ?? .none }
+            keeper.saver = saver
+            keeper.changed = { [weak bridge] in bridge?.send("copies.changed", ["space": $0, "state": $1]) }
+            scheme.engine = { [weak keeper, weak signIn] in signIn?.isBetween == false ? await keeper?.ready() : nil }
+            scheme.isEngineHeld = { [weak keeper] in keeper?.isLeaving == true }
+            keeper.isWriting = { [weak scheme] in (scheme?.writing ?? 0) > 0 }
+            signIn.keeper = keeper
+            keeper.follow()
+        }
         let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
         let shell = ShellController(page: page, bridge: bridge)
         clearing.page = { [weak page] in page?.webView }
+        saver.window = { [weak shell] in shell?.viewIfLoaded?.window }
         sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
         for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
@@ -188,7 +201,7 @@ extension WebPageModel: WKNavigationDelegate {
         if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
         guard let url = action.request.url else { return .cancel }
         // What the server answers is data: a file to keep, never a page.
-        if let scheme, AppScheme.route(url) == .server, !Self.isProbe(url) {
+        if let scheme, AppScheme.route(url).isData, !Self.isProbe(url) {
             if action.request.httpMethod == "GET" { keep(url, from: scheme) }
             return .cancel
         }
@@ -209,7 +222,7 @@ extension WebPageModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         // Nor a frame.
-        if let url = response.response.url, AppScheme.route(url) == .server, !Self.isProbe(url) { return .cancel }
+        if let url = response.response.url, AppScheme.route(url).isData, !Self.isProbe(url) { return .cancel }
         // A server or proxy that is down answers with a page of its own, not ours.
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 500 else { return .allow }
         fail(http.url)

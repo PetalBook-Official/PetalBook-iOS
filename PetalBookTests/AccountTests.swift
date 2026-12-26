@@ -64,7 +64,7 @@ final class FakeSecrets: Secrets {
         account.identify("u1")
         gate.signal()
         #expect(await asked.value == (isTaken ? nil : .ended("expired")))
-        #expect(try kept.device() == .init(id: "d1", name: "iPhone", user: "u1", refresh: isTaken ? "r2" : nil))
+        #expect(try kept.device() == .init(id: "d1", name: "iPhone", user: "u1", refresh: isTaken ? "r2" : nil, ended: isTaken ? nil : .init(code: "expired", copies: "keep")))
     }
 
     @Test func aTokenThatIsOldOrRefusedIsRenewed() async throws {
@@ -94,7 +94,7 @@ final class FakeSecrets: Secrets {
         #expect(await trouble { try await account.token() } == .ended(reason))
         #expect(await trouble { try await account.token() } == .ended(nil))
         #expect(server.asked.count == 1)
-        #expect(try kept.device() == .init(id: "d1", name: "iPhone"))
+        #expect(try kept.device() == .init(id: "d1", name: "iPhone", ended: .init(code: reason, copies: "keep")))
         #expect(try kept.toRevoke().isEmpty)
     }
 

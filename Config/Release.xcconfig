@@ -12,3 +12,5 @@ INTERFACE_RESERVE_KEY =
 // Lists of interfaces with this `serial` or a lower one are refused. Raise it with every release of the app: to the
 // `serial` of the last list that was published.
 INTERFACE_LOWEST_SERIAL = 0
+// The engine keeps spaces on this device, and lets the person write in them (docs/engine.md). Not in the app for everybody yet.
+ENGINE_WRITES = NO
