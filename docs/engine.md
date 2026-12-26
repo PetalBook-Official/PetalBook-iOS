@@ -49,6 +49,11 @@ and `go mod tidy` in `engine/`, then the tests below.
   not have: what is in the saved folders already, at the same place and with the same content, is dropped, and anything else
   (of a space on no list, or written after all) is in no engine and on no server any more. It waits in `EngineLeft`, which
   outlives the app, and is offered until it is saved: a window that is closed brings the next one, and so does the next start.
+- **While the keychain does not answer** it cannot be said who is signed in, and that is not "nobody". A sign-out is then refused
+  before anything is deleted, also with `discard`, as the sign-in could not be ended either: `unsent` where something may be
+  unsent or that cannot be found out, else `failed`. Only where the engine's folder is empty does it go on.
+- **The system may take the app's window away in the background,** and with it the one that asks where files are to go. That
+  counts as closed (`canceled`): all is as it was, and the page, which stays, asks again in the window made anew.
 - **A link to a file of a kept space** is answered by the engine and offered as a file, like one of the server's.
 - **On a metered network the engine decides what waits.** The app only says whether the network costs by the byte, as it
   opens the engine and whenever that changes, and sends every request. The first copy of a space then waits

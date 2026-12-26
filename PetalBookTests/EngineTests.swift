@@ -467,6 +467,96 @@ import UIKit
         try await app.keeper.leave(.discard)
     }
 
+    /// The keychain does not answer. It was taken for "nobody is signed in": when it answered again a moment later, the person
+    /// was signed out, and what was not sent stayed behind without a word.
+    @Test func nobodyIsSignedOutWhileItCannotBeSaidWhoIsThere() async throws {
+        let place = try Place(), secrets = FakeSecrets(), root = URL.temporaryDirectory.appending(path: "unread-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kept = Credentials(secrets: secrets, name: "one", marker: root.appending(path: "marker"))
+        _ = try kept.device()
+        try kept.save(.init(id: "d", name: "A test", user: place.account.person, refresh: "r"))
+        let account = Account(server: AppServer(URL(string: place.account.origin)!), kept: kept)
+        func start() -> EngineKeeper {
+            EngineKeeper(account: account, origin: place.account.origin, folder: place.folder, out: root.appending(path: "out"), left: root.appending(path: "left"))
+        }
+
+        // No engine could be opened: whose that is, and whether it was sent, cannot be found out.
+        let rest = place.folder.appending(path: "rest")
+        try Data("Only here".utf8).write(to: rest)
+        secrets.isLocked = true
+        let closed = start()
+        await refused(.unsent) { try await closed.leave(nil) }
+        await refused(.unsent) { try await closed.leave(.send) }
+        // The sign-in cannot be ended now, so nothing is deleted for it either.
+        await refused(.failed) { try await closed.leave(.export) }
+        await refused(.failed) { try await closed.leave(.discard) }
+        #expect(try place.content == ["rest"] && !closed.isLeaving)
+        // Nothing of anybody is here.
+        try FileManager.default.removeItem(at: rest)
+        try await closed.leave(nil)
+        // It looks once more who is there: before the keychain answers again.
+        #expect(await closed.ready() == nil)
+
+        // With an engine that has nothing unsent.
+        secrets.isLocked = false
+        let open = start()
+        open.follow()
+        #expect(await open.ready() != nil)
+        secrets.isLocked = true
+        for changes in [nil, .send, .export, .discard] as [EngineKeeper.Changes?] { await refused(.failed) { try await open.leave(changes) } }
+        #expect(try !place.content.isEmpty)
+        // It answers again.
+        secrets.isLocked = false
+        #expect(await open.ready() != nil)
+        try await open.leave(nil)
+        #expect(try place.content.isEmpty)
+    }
+
+    /// The system can take the app's window away in the background, and with it the one that asks where the files are to go. No
+    /// answer came then, and the sign-out never ended.
+    @Test(.timeLimit(.minutes(1))) func aWindowThatIsTakenAwayIsACancel() async throws {
+        let root = URL.temporaryDirectory.appending(path: "window-\(UUID().uuidString)"), folder = root.appending(path: "Garden", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("Only here".utf8).write(to: folder.appending(path: "Fern.md"))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func make() -> UIWindow {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIViewController()
+            window.isHidden = false
+            return window
+        }
+        func shown(in window: UIWindow) async throws -> UIDocumentPickerViewController {
+            for _ in 0..<200 where !(window.rootViewController?.presentedViewController is UIDocumentPickerViewController) { try await Task.sleep(for: .milliseconds(50)) }
+            return try #require(window.rootViewController?.presentedViewController as? UIDocumentPickerViewController)
+        }
+        let first = make(), second = make(), saver = SystemFolderSaver(), said = Says<Saved?>(nil)
+        defer { for window in [first, second] { window.isHidden = true; window.rootViewController = nil } }
+        var there: UIWindow? = first
+        saver.window = { there }
+        let asked = Task { said.now = await saver.save([folder]) }
+        let picker = try await shown(in: first)
+        // What covers the whole window can take the app's view out of it.
+        there = nil
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(said.now == nil)
+        first.windowScene = nil
+        await asked.value
+        #expect(said.now == .canceled)
+
+        // It is asked again in the window made anew. A late answer from the one that has gone is not for this.
+        there = second
+        said.now = nil
+        let again = Task { said.now = await saver.save([folder]) }
+        let next = try await shown(in: second)
+        saver.documentPicker(picker, didPickDocumentsAt: [folder])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(said.now == nil)
+        saver.documentPicker(next, didPickDocumentsAt: [folder])
+        await again.value
+        #expect(said.now == .saved)
+    }
+
     /// The app may end while the person is asked where the rest goes.
     @Test func whatASignOutLeftIsOfferedAtTheNextStart() async throws {
         let root = URL.temporaryDirectory.appending(path: "left-\(UUID().uuidString)"), left = root.appending(path: "left")
