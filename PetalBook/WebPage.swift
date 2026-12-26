@@ -122,7 +122,7 @@ final class WebPageModel: NSObject {
         webView.allowsBackForwardNavigationGestures = true
         // Until the page is drawn: not white in the dark.
         webView.isOpaque = false
-        webView.backgroundColor = .page
+        webView.backgroundColor = Look.shared.color(\.ground)
         // iOS's own menu on a link loads the address in a small window, also one outside our origin.
         webView.allowsLinkPreview = false
         #if DEBUG

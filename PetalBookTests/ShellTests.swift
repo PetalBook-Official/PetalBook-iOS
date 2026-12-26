@@ -121,7 +121,9 @@ import WebKit
         #expect(shell.view.subviews.last === shell.tabBar && shell.tabBar.isHidden)
         for _ in 0..<1200 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
         #expect(try await say(new) == "heard")
-        // Its colors are followed, not those of the one before.
+        // Its colors are followed, not those of the one before: as for an interface that does not say them itself.
+        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
+        shell.forgetColors()
         for _ in 0..<1200 where shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
         let reads = shell.colorReads
         _ = try await new.callAsyncJavaScript("""
@@ -145,6 +147,9 @@ import WebKit
         defer { window.isHidden = true; window.rootViewController = nil }
         for _ in 0..<1200 where shell.page.webView.isLoading || shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
         try #require(!shell.followsColor && shell.colorReads > 0)
+        // From here as an interface that does not say its colors: one that does is not read at all.
+        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
+        shell.forgetColors()
         let reads = shell.colorReads
         try await Task.sleep(for: .seconds(5))
         #expect(shell.colorReads == reads)
