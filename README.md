@@ -29,6 +29,11 @@ How the shell behaves, the iPad layout and what review asks for:
 [`docs/shell.md`](docs/shell.md). The build for testers:
 [`docs/test-build.md`](docs/test-build.md).
 
+## Building
+
+`scripts/web.sh <path to Core>` puts the web interface in, and `scripts/engine.sh` the engine
+([`docs/engine.md`](docs/engine.md)); both once before the app is built.
+
 ## What comes next
 
 The next work, in order: [`docs/plan.md`](docs/plan.md).

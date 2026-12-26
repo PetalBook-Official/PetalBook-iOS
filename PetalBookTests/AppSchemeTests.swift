@@ -34,6 +34,16 @@ import WebKit
         ("petalbook://app/api/apps", .server),
         ("petalbook://app/api/pages/app", .server),
         ("petalbook://app/s/oauth", .file("/s/oauth")),
+        ("petalbook://app/device/api/spaces?x=1", .device),
+        ("petalbook://app/device/api/spaces/a/files/b%2Fc", .device),
+        ("petalbook://app/device/api", .none),
+        ("petalbook://app/device/x", .none),
+        ("petalbook://app/Device/api/spaces", .none),
+        ("petalbook://app//device/api/spaces", .none),
+        ("petalbook://app/%64evice/api/spaces", .none),
+        ("petalbook://app/device/api/%2e%2e/x", .none),
+        ("petalbook://app/devices", .file("/devices")),
+        ("https://app/device/api/spaces", .none),
         ("petalbook://other/api/me", .none),
         ("petalbook://app:1/api/me", .none),
         ("https://app/api/me", .none),
@@ -69,6 +79,25 @@ import WebKit
         #expect(request.value(forHTTPHeaderField: "Referer") == nil)
         #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"v1\"")
+    }
+
+    @Test func theEngineIsAskedByOurPageAloneAndGetsNoCredential() throws {
+        var original = URLRequest(url: URL(string: "petalbook://app/device/api/spaces/a/pages?q=%E8%8A%B1%20b")!)
+        #expect(!AppScheme.mayAskDevice(original))
+        original.mainDocumentURL = URL(string: "https://elsewhere.example/")
+        #expect(!AppScheme.mayAskDevice(original))
+        original.mainDocumentURL = URL(string: "petalbook://app/s/a")
+        #expect(AppScheme.mayAskDevice(original))
+        for (origin, may) in [("petalbook://app", true), ("null", false), ("https://elsewhere.example", false), ("petalbook://app.elsewhere", false)] {
+            original.setValue(origin, forHTTPHeaderField: "Origin")
+            #expect(AppScheme.mayAskDevice(original) == may, "\(origin)")
+        }
+        original.httpMethod = "PUT"
+        for name in ["Authorization", "Cookie", "PetalBook-Signin", "PetalBook-Request"] { original.setValue("x", forHTTPHeaderField: name) }
+        let request = try #require(AppScheme.engineRequest(for: original))
+        #expect(request.method == "PUT")
+        #expect(request.path == "/device/api/spaces/a/pages?q=%E8%8A%B1%20b")
+        #expect(request.header == ["PetalBook-Request": "x"])
     }
 
     @Test func pageIsNotToldOfCookiesOrRedirects() throws {

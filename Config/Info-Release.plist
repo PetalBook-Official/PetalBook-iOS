@@ -12,6 +12,8 @@
 		<key>UIColorName</key>
 		<string>Launch</string>
 	</dict>
+	<key>PBEngineWrites</key>
+	<string>$(ENGINE_WRITES)</string>
 	<key>PBInterfaceUpdates</key>
 	<string>$(INTERFACE_UPDATES)</string>
 	<key>PBInterfaceKey</key>

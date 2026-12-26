@@ -48,7 +48,11 @@ struct Credentials {
         var name: String
         /// Whose sign-in it is or was, where the server said it.
         var user: String?
+        /// What they are called there.
+        var userName: String?
         var refresh: String?
+        /// How the server ended the sign-in for good. The engine is told, also by a later start.
+        var ended: Engine.End?
         /// The token of the sign-in this one took the place of, until it is among those to be revoked. In one item with the
         /// new one, so that an app that is ended between the two loses neither.
         var former: String?
