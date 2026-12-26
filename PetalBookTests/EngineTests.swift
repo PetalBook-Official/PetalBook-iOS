@@ -297,6 +297,15 @@ import UIKit
 
     // MARK: The keeper
 
+    @Test func foldersThatAreOfferedSayWhen() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 9, minute: 7, second: 3))!
+        #expect(EngineKeeper.stamp(date) == "2026-12-05 09.07.03")
+        #expect(EngineKeeper.name("  a/b:c\\d. ") == "a b c d")
+        #expect(EngineKeeper.name("...") == "PetalBook")
+    }
+
     @MainActor private final class FakeSaver: FolderSaver {
         var answer = Saved.saved, seen: [[String: String]] = [], during: () async -> Void = {}
         func save(_ folders: [URL]) async -> Saved {
@@ -389,7 +398,8 @@ import UIKit
         app.saver.answer = .saved
         try await app.keeper.export(space)
         #expect(app.saver.seen.count == 3)
-        #expect(app.saver.seen[2].count == 1 && app.saver.seen[2].keys.first == "Garden/Marigold.md")
+        let saved = try #require(app.saver.seen[2].keys.first)
+        #expect(app.saver.seen[2].count == 1 && saved.wholeMatch(of: /Garden \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\/Marigold\.md/) != nil, "\(saved)")
         #expect(app.saver.seen[2].values.first?.contains("Only here: Marigold") == true)
         await refused(.failed) { try await app.keeper.export("elsewhere") }
         try await app.keeper.set(space, keep: false, sure: true)

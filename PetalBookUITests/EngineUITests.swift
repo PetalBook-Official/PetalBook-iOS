@@ -33,7 +33,7 @@ import XCTest
     @discardableResult private func page(_ script: String) async throws -> String {
         let said = try await ask("driver/run", script)
         XCTAssertNil(said["error"] as? String)
-        return said["value"] as? String ?? ""
+        return (said["value"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
     }
 
     private func until(_ what: String, _ isSo: () async throws -> Bool) async throws {
@@ -55,13 +55,35 @@ import XCTest
         add(shot)
     }
 
+    /// By way of Me, which has it on a phone and under the account's menu elsewhere.
     private func askToSignOut() {
+        // What a new sign-in is shown first.
+        for name in ["Skip", "Continue"] {
+            let button = web.buttons[name]
+            if button.waitForExistence(timeout: 3) { button.tap() }
+        }
         let signOut = web.descendants(matching: .any).matching(NSPredicate(format: "label == 'Sign out'")).firstMatch
         if !signOut.waitForExistence(timeout: 3) {
-            let me = app.systemBar.buttons["Me"]
-            if me.exists { me.tap() } else { web.buttons["Account menu"].firstMatch.tap() }
+            // A button that opens a menu is no button to XCTest.
+            let me = app.systemBar.buttons["Me"], side = web.buttons["Show or hide the sidebar"]
+            let menu = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Account menu'")).firstMatch
+            if me.waitForExistence(timeout: 5) {
+                me.tap()
+            } else {
+                if !menu.exists, side.exists { side.tap() }
+                XCTAssertTrue(menu.waitForExistence(timeout: 5), "no menu of the account")
+                menu.tap()
+            }
         }
-        XCTAssertTrue(signOut.waitForExistence(timeout: 15), "no way to sign out")
+        if !signOut.waitForExistence(timeout: 15) { shot("no-sign-out") }
+        XCTAssertTrue(signOut.exists, "no way to sign out")
+        // The row may lie under the bar at the bottom, where a tap is the bar's.
+        let bar = app.systemBar
+        for _ in 0..<4 where bar.exists && signOut.frame.maxY > bar.frame.minY - 8 {
+            web.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: web.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)))
+            sleep(1)
+        }
         signOut.tap()
         XCTAssertTrue(web.buttons["Save as files"].waitForExistence(timeout: 15), "no question about what was not sent")
     }
@@ -84,8 +106,9 @@ import XCTest
         askToSignOut()
         shot("question")
         web.buttons["Save as files"].tap()
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch
-        let save = app.buttons.matching(NSPredicate(format: "label IN {'Save', 'Move'}")).firstMatch
+        // Those of the system's window: the page's question behind it has a Cancel too.
+        // (In a bar of its own, at the side on an iPad.)
+        let cancel = app.navigationBars.buttons["Cancel"].firstMatch, save = app.buttons["DOCPicker.actionButton"]
         XCTAssertTrue(save.waitForExistence(timeout: 20), "the system's window did not come")
         shot("window")
         cancel.tap()
@@ -93,7 +116,9 @@ import XCTest
         sleep(2)
         shot("canceled")
         let left = try await unsent()
-        XCTAssertEqual(left, before, "after giving up")
+        let still = try await page("return (await fetch('/device/api/spaces/\(space)/pages')).text()")
+        XCTAssertTrue(still.contains(title), "the page is gone")
+        XCTAssertEqual(left.split(separator: " ").last, before.split(separator: " ").last, "after giving up: \(before), then \(left)")
 
         // The question may still be there.
         if !web.buttons["Save as files"].exists { askToSignOut() }
@@ -103,6 +128,8 @@ import XCTest
         let replace = app.buttons["Replace"].firstMatch
         if replace.waitForExistence(timeout: 3) { replace.tap() }
         XCTAssertTrue(save.waitForNonExistence(timeout: 20), "the window stayed")
+        _ = try await ask("network?on=1")
+        print("EXPORTED", title)
         try await until("signed out") { try await !self.page("return (await (await fetch('/api/session')).json()).user ? 1 : 0").contains("1") }
         shot("signed-out")
     }

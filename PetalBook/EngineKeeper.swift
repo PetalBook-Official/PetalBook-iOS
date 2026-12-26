@@ -187,8 +187,9 @@ import UIKit
     private func write(_ copies: [Engine.State.Space], of engine: Engine, to place: URL) async throws {
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         var names: Set<String> = []
+        let stamp = Self.stamp(.now)
         for copy in copies {
-            let plain = Self.name(copy.name)
+            let plain = "\(Self.name(copy.name)) \(stamp)"
             var name = plain, n = 2
             while !names.insert(name.lowercased()).inserted { (name, n) = ("\(plain) \(n)", n + 1) }
             let to = place.appending(path: name, directoryHint: .isDirectory)
@@ -201,6 +202,15 @@ import UIKit
         let plain = space.components(separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
         return plain.isEmpty ? "PetalBook" : String(plain.prefix(60))
+    }
+
+    /// In the name of every folder that is offered: one saved where another one is would take its place, and that one may
+    /// be all there is of what an earlier sign-out left.
+    static func stamp(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return format.string(from: date)
     }
 
     private func save(_ place: URL) async throws {
@@ -258,6 +268,12 @@ import UIKit
         var isGone = false
         do { try await engine.signOut(.export, to: second) } catch let failure as Engine.Failure where failure.code == .left { isGone = true }
         for (file, content) in Saved.files(in: second) where saved.contains(content) { try? FileManager.default.removeItem(at: second.appending(path: file)) }
+        // The engine names these.
+        let stamp = Self.stamp(.now)
+        for folder in (try? FileManager.default.contentsOfDirectory(at: second, includingPropertiesForKeys: nil)) ?? [] {
+            if Saved.files(in: folder).isEmpty { try? FileManager.default.removeItem(at: folder) }
+            else { try? FileManager.default.moveItem(at: folder, to: second.appending(path: "\(folder.lastPathComponent) \(stamp)", directoryHint: .isDirectory)) }
+        }
         while !Saved.files(in: second).isEmpty, let saver {
             // It is nowhere else any more, so it is offered until it was saved, or the person said no.
             if await saver.save((try? FileManager.default.contentsOfDirectory(at: second, includingPropertiesForKeys: nil)) ?? []) != .failed { break }
