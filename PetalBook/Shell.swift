@@ -34,8 +34,8 @@ struct NavEntry: Decodable {
         return ((try? JSONDecoder().decode([NavEntry].self, from: data)) ?? []).sorted { $0.order < $1.order }
     }
 
-    var title: String {
-        label[Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? "zh-CN" : "en-US"] ?? id
+    @MainActor var title: String {
+        label[Words.localization().hasPrefix("zh") ? "zh-CN" : "en-US"] ?? id
     }
 }
 
@@ -127,12 +127,40 @@ enum ShellRules {
         return UIViewPropertyAnimator(duration: shows ? 0.32 : 0.25, timingParameters: ease)
     }
 
+    struct Title: Equatable {
+        var text: String
+        /// Of the font. The bar's own is 10 pt, and does not grow with the size of text.
+        var size: CGFloat = 10
+    }
+
+    /// The system gives an entry with a long title more of the bar and takes it from the others (iOS 26 and later): beside
+    /// "Notifications" the middle one stood 12 pt off the middle, and no setting of the bar changes that. So every title is as
+    /// wide as the widest, with hair spaces at both ends, and one that is wider than its share is set smaller.
+    static func evenTitles(_ titles: [String], in bar: CGFloat) -> [Title] {
+        func width(_ text: String, _ size: CGFloat = 10) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width
+        }
+        // What the system leaves for a title, measured at 320 to 440 pt (iOS 27.2).
+        let room = (bar - 70) / CGFloat(max(titles.count, 1)) - 3
+        let wide = min(titles.map { width($0) }.max() ?? 0, room), space = "\u{200A}", pair = width(space + space)
+        return titles.map { title in
+            let own = width(title)
+            if own > wide {
+                // Not in proportion: small letters stand further apart.
+                let size = stride(from: 9.75, to: 5, by: -0.25).first { width(title, $0) <= wide } ?? 5
+                return Title(text: title, size: size)
+            }
+            let side = String(repeating: space, count: Int(((wide - own) / pair).rounded()))
+            return Title(text: side + title + side)
+        }
+    }
+
     /// What the menu of an entry is opened from: the system lays a menu over it, and over the entry itself that hid half of the
-    /// bar. So it is beside the bar, towards the page, with a little room between. The system puts the middle of the menu on
-    /// the middle of it: at the side it is as wide as a menu is (250 pt, iOS 27.3).
+    /// bar. So it is beside the bar, towards the page. The system puts the middle of the menu on the middle of it, and then
+    /// moves the menu, however wide, until it is clear of the safe area: at the side that is the strip.
     static func menuEdge(at entry: CGRect, strip: CGRect?) -> CGRect {
         guard let strip else { return CGRect(x: entry.minX, y: entry.minY - 13, width: entry.width, height: 1) }
-        return CGRect(x: strip.minX == 0 ? entry.maxX + 10 : entry.minX - 260, y: entry.minY, width: 250, height: entry.height)
+        return CGRect(x: strip.minX == 0 ? strip.maxX : strip.minX - 1, y: entry.minY, width: 1, height: entry.height)
     }
 
     /// A keyboard that stops short of the strip leaves the bar in it.
@@ -295,6 +323,9 @@ final class ShellController: UIViewController, UITabBarDelegate {
     var hasSideBars = false
     private var bar = NavBar()
     private var barWasShown = false
+    private struct Titled: Equatable { let width: CGFloat, isLow: Bool }
+    /// What the titles of the bar are made for.
+    private var titled: Titled?
     private var barIsShown = false
     /// On the screen, as last told.
     private var keyboardFrame = CGRect.zero
@@ -510,6 +541,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let side = ShellRules.side(size, safe: view.safeAreaInsets, edge: barEdge)
         let frame = ShellRules.webFrame(size, top: topInset, side: side, shared: shares)
         if page.webView.frame != frame { page.webView.frame = frame }
+        titleEntries()
         let height = tabBar.sizeThatFits(size).height
         tabBar.bounds.size = CGSize(width: size.width, height: height)
         tabBar.center = CGPoint(x: size.width / 2, y: size.height - height / 2)
@@ -536,6 +568,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// The window's buttons can come and go, or their room change, some milliseconds after the window has its new size, and
     /// nothing else asks for a layout then.
     private func watchCorners() {
+        // As in `windowControls`: no other window has buttons to wait for.
         guard #available(iOS 26, *), traitCollection.userInterfaceIdiom == .pad else { return }
         for axis in [UIView.LayoutRegion.AdaptivityAxis.vertical, .horizontal] {
             let watch = GuideWatch()
@@ -545,7 +578,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
     }
 
-    /// Only an iPad's window has them. On a phone the two differ for other reasons.
+    /// Only an iPad's window has them, and the system does not say so itself. The numbers alone would mislead: on a phone on
+    /// its side the two safe areas differ too, for the round corners.
     private var windowControls: ShellInsets.Controls? {
         guard traitCollection.userInterfaceIdiom == .pad, let corners = systemCorners(view) else { return nil }
         return ShellRules.controls(under: corners.under, beside: corners.beside)
@@ -628,11 +662,32 @@ final class ShellController: UIViewController, UITabBarDelegate {
     func takeEntries() {
         tabBar.items = NavEntry.all.enumerated().map { index, entry in
             let item = UITabBarItem(title: entry.title, image: UIImage(systemName: entry.icon.ios), tag: index)
+            item.accessibilityLabel = entry.title
             item.selectedImage = UIImage(systemName: entry.icon.ios + ".fill") ?? item.image
             return item
         }
         paintCounts()
+        titled = nil
+        titleEntries()
         showInStrip()
+    }
+
+    /// On a small iPhone on its side the titles stand beside the icons, and the system makes the bar as wide as they are.
+    private func titleEntries() {
+        guard #available(iOS 26, *) else { return }
+        let new = Titled(width: view.bounds.width, isLow: traitCollection.verticalSizeClass == .compact)
+        guard new != titled else { return }
+        titled = new
+        let names = NavEntry.all.map(\.title)
+        let titles = new.isLow ? names.map { ShellRules.Title(text: $0) } : ShellRules.evenTitles(names, in: new.width)
+        for (item, title) in zip(tabBar.items ?? [], titles) {
+            item.title = title.text
+            for state in [UIControl.State.normal, .selected] {
+                var look = item.titleTextAttributes(for: state) ?? [:]
+                look[.font] = title.size == 10 ? nil : UIFont.systemFont(ofSize: title.size, weight: .semibold)
+                item.setTitleTextAttributes(look, for: state)
+            }
+        }
     }
 
     // MARK: The web's word
@@ -730,6 +785,20 @@ final class ShellController: UIViewController, UITabBarDelegate {
         }
     }
 
+    /// Only the names change: the entries stay as they are, with their marks and the one that is selected.
+    func nameEntries() {
+        let names = NavEntry.all.map { $0.title }
+        guard isViewLoaded, tabBar.items?.map({ $0.accessibilityLabel ?? "" }) != names else { return }
+        for (item, name) in zip(tabBar.items ?? [], names) {
+            item.title = name
+            item.accessibilityLabel = name
+            if item.accessibilityValue != nil { item.accessibilityValue = String(localized: "Not available here", bundle: Words.bundle) }
+        }
+        titled = nil
+        titleEntries()
+        showInStrip()
+    }
+
     // MARK: The bar
 
     var insets: ShellInsets {
@@ -781,8 +850,10 @@ final class ShellController: UIViewController, UITabBarDelegate {
         let image = UIImage(systemName: symbol)
         item.image = dimmed ? image?.withTintColor(.tertiaryLabel, renderingMode: .alwaysOriginal) : image
         item.selectedImage = item.image
-        item.setTitleTextAttributes(dimmed ? [.foregroundColor: UIColor.tertiaryLabel] : nil, for: .normal)
-        item.accessibilityValue = dimmed ? String(localized: "Not available here") : nil
+        var look = item.titleTextAttributes(for: .normal) ?? [:]
+        look[.foregroundColor] = dimmed ? UIColor.tertiaryLabel : nil
+        item.setTitleTextAttributes(look, for: .normal)
+        item.accessibilityValue = dimmed ? String(localized: "Not available here", bundle: Words.bundle) : nil
     }
 
     private func selectActive() {
@@ -816,6 +887,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
             throw ChoiceMenu.Failure.notShown
         }
         choices.frame = ShellRules.menuEdge(at: place, strip: strip)
+        // The system takes the place that was last drawn: without this the menu opened in the corner of the screen.
+        CATransaction.flush()
         return try await choices.ask(all)
     }
 
@@ -1046,6 +1119,7 @@ struct ShellView: View {
                     }
                     .background(Color(Look.shared.color(\.ground)))
                     .animation(.easeOut(duration: Look.change), value: Look.shared.palette)
+                    .environment(\.locale, Words.locale)
                 }
             }
     }

@@ -20,7 +20,8 @@ final class ChoiceMenu: UIButton {
     private var answer: CheckedContinuation<String?, any Error>?
     /// Which question it is: a choice of a menu that another has replaced answers nothing.
     private var turn = 0
-    var limit = Duration.seconds(1)
+    /// In a busy moment the menu came after more than one second, and by then the page had drawn its own.
+    var limit = Duration.seconds(3)
     /// Of the opening that is under way: one of an earlier opening must not end a later one.
     private var timer: Task<Void, Never>?
     var isOpen: Bool { phase == .open }

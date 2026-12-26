@@ -53,11 +53,12 @@ final class SystemBar: UITabBarController, UITabBarControllerDelegate {
             viewControllers = items.map { item in
                 let nothing = UIViewController()
                 nothing.view.backgroundColor = .clear
-                nothing.tabBarItem = UITabBarItem(title: item.title, image: item.image, tag: item.tag)
+                nothing.tabBarItem = UITabBarItem(title: item.accessibilityLabel ?? item.title, image: item.image, tag: item.tag)
                 return nothing
             }
         }
         for (tab, item) in zip(viewControllers ?? [], items) {
+            tab.tabBarItem.title = item.accessibilityLabel ?? item.title
             tab.tabBarItem.image = item.image
             tab.tabBarItem.selectedImage = item.selectedImage
             tab.tabBarItem.badgeValue = item.badgeValue

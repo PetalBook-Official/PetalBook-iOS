@@ -62,6 +62,25 @@ import WebKit
         try await close()
     }
 
+    /// The system takes the place where the button was last drawn. While the app was busy that was still the old one, and the
+    /// menu opened in the corner of the screen.
+    @Test func theButtonIsDrawnAtItsEntryBeforeTheMenuOpens() async throws {
+        guard isNarrow else { return }
+        let button = shell.choices
+        #expect(button.frame == .zero)
+        // At the side the system lays its bar out a moment later.
+        try await Task.sleep(for: .milliseconds(500))
+        let new = try #require(shell.place(ofEntry: 2)), asked = ask()
+        while button.frame == .zero { await Task.yield() }
+        // Over the bar at the bottom, beside one at the side.
+        #expect(!button.frame.intersects(new) && (abs(button.frame.midX - new.midX) < 1 || abs(button.frame.midY - new.midY) < 1), "\(button.frame) \(new)")
+        #expect(button.layer.presentation()?.frame == button.frame)
+        try await opened()
+        press(0)
+        #expect(await asked.value == "page")
+        try await close()
+    }
+
     @Test func closedWithoutAChoice() async throws {
         guard isNarrow else { return }
         let asked = ask()
@@ -150,8 +169,8 @@ import WebKit
 
     @Test func theMenuHidesNothingOfTheBar() {
         let entry = CGRect(x: 396, y: 494, width: 44, height: 58)
-        #expect(ShellRules.menuEdge(at: entry, strip: CGRect(x: 382, y: 0, width: 84, height: 678)) == CGRect(x: 136, y: 494, width: 250, height: 58))
-        #expect(ShellRules.menuEdge(at: entry.offsetBy(dx: -368, dy: 0), strip: CGRect(x: 0, y: 0, width: 84, height: 466)) == CGRect(x: 82, y: 494, width: 250, height: 58))
+        #expect(ShellRules.menuEdge(at: entry, strip: CGRect(x: 382, y: 0, width: 84, height: 678)) == CGRect(x: 381, y: 494, width: 1, height: 58))
+        #expect(ShellRules.menuEdge(at: entry.offsetBy(dx: -368, dy: 0), strip: CGRect(x: 0, y: 0, width: 84, height: 466)) == CGRect(x: 84, y: 494, width: 1, height: 58))
         #expect(ShellRules.menuEdge(at: entry, strip: nil) == CGRect(x: 396, y: 481, width: 44, height: 1))
     }
 
