@@ -53,6 +53,8 @@ import WebKit
     let clearing: Clearing
     /// Of the spaces that are kept on this device. Nil where none are.
     var keeper: EngineKeeper?
+    /// The device's sign-in was ended by a sign-out. Also of one that was cut off, at the next start.
+    var signedOut: () -> Void = {}
     /// To the page: `account.changed`.
     var changed: (_ user: String?) -> Void = { _ in }
     /// Texts that are on this device alone, as the page last said. They stay through a sign-out.
@@ -116,6 +118,7 @@ import WebKit
         if isHalf {
             // The mark stays when the keychain cannot be read yet, and the next start tries again.
             guard (try? account.signOut()) != nil else { return }
+            signedOut()
             scheme.cookies.isToBeEmptied = true
         }
         Task {
@@ -494,6 +497,7 @@ import WebKit
             clearing.giveUp()
             throw error
         }
+        signedOut()
         wait?.cancel()
         drop()
         scheme.person += 1

@@ -11,17 +11,19 @@ import WebKit
     static func listed(in place: PlaceKind, hasPlaces: Bool) -> [String] {
         var all = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers"]
         if place == .account { all += account + copies }
-        if hasPlaces { all += ofPlaces }
+        if hasPlaces { all += ofPlaces + ofReminders }
         if !NavEntry.all.isEmpty { all += ["nav.bar", "nav.page", "menu.choose"] }
         return all
     }
-    nonisolated static func events(in place: PlaceKind) -> [String] {
+    nonisolated static func events(in place: PlaceKind, hasPlaces: Bool) -> [String] {
         var all = ["nav.select", "nav.back", "insets", "keyboard", "app.state"]
+        if hasPlaces { all.append("nav.open") }
         if place == .account { all.append("account.changed") }
         if place == .account, EngineKeeper.isOn { all.append("copies.changed") }
         return all
     }
     private static let ofPlaces = ["places.list", "places.open"]
+    private static let ofReminders = ["reminders.set", "reminders.settings"]
     /// Of the spaces kept on this device.
     private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
@@ -66,7 +68,7 @@ import WebKit
           Object.defineProperty(window, '\(Self.emit)', { value: emit })
           const shell = {
             bridge: 1, platform: 'ios', os: 'ios', place: '\(place.rawValue)',
-            calls: Object.freeze(\(Self.listed(in: place, hasPlaces: hasPlaces))), events: Object.freeze(\(Self.events(in: place))),
+            calls: Object.freeze(\(Self.listed(in: place, hasPlaces: hasPlaces))), events: Object.freeze(\(Self.events(in: place, hasPlaces: hasPlaces))),
             call: async (name, payload) => {
               const answer = await port.postMessage({ name: String(name), payload: payload ?? {} })
               if (answer.code) throw { code: answer.code, message: answer.code }
@@ -104,6 +106,7 @@ import WebKit
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
             if name == "menu.choose" { return (["result": try await choose(payload)], nil) }
             if Self.ofPlaces.contains(name) { return (["result": try await answerOfPlaces(name, payload)], nil) }
+            if Self.ofReminders.contains(name) { return (["result": try await answerOfReminders(name, payload)], nil) }
             if Self.copies.contains(name) { return (["result": try await answerOfCopies(name, payload)], nil) }
             return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
@@ -171,6 +174,7 @@ import WebKit
         case "app.ready":
             ready()
         case "app.shown":
+            shell?.pageIsShown = true
             shell?.opening?.shown()
             shell?.page.hasSomethingToShow()
         case Self.starts:
@@ -230,6 +234,19 @@ import WebKit
         }
         try await places.open(kind, at: start)
         return NSNull()
+    }
+
+    func answerOfReminders(_ name: String, _ payload: [String: Any]) async throws -> Any {
+        guard hasPlaces, let places else { throw Refusal.unsupported }
+        if name == "reminders.settings" {
+            // The other page, `exact`, is Android's: here they always come at the minute.
+            guard payload["of"] as? String == "notices", let url = URL(string: UIApplication.openNotificationSettingsURLString) else { throw Refusal.denied }
+            guard await UIApplication.shared.open(url) else { throw Refusal.failed }
+            return NSNull()
+        }
+        guard let list = Reminder.read(payload["items"]), payload["ask"] == nil || Self.bool(payload["ask"]) != nil else { throw Refusal.denied }
+        let notices = try await places.reminders.set(list, of: place, asks: Self.bool(payload["ask"]) == true)
+        return ["notices": notices.rawValue, "exact": true] as [String: Any]
     }
 
     func answerOfCopies(_ name: String, _ payload: [String: Any]) async throws -> Any {

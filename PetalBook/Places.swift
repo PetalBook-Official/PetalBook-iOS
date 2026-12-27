@@ -15,18 +15,23 @@ enum PlaceKind: String, Sendable { case local, account }
     private let account: AccountPlace
     private let local: LocalPlace
     private let defaults: UserDefaults
+    let reminders: Reminders
     /// Where each was left.
     @ObservationIgnored private var left: [PlaceKind: URL] = [:]
     @ObservationIgnored private var isMoving = false
 
     /// Begins in the place that was used last.
-    init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil) {
+    init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil,
+         reminders: Reminders = Reminders()) {
         let interface = StartInterface(server: server)
         let account = AccountPlace(server: server, interface: interface), local = LocalPlace(interface: interface, folder: folder, store: localStore)
         let isLocal = LocalKeeper.isOn && defaults.string(forKey: Self.key) == PlaceKind.local.rawValue && local.keeper.isUsed
         self.account = account
         self.local = local
         self.defaults = defaults
+        self.reminders = reminders
+        // Before the first page, for which a sign-out that was cut off goes on.
+        account.signIn.signedOut = { [weak reminders] in reminders?.clear(.account) }
         shown = isLocal ? .local : .account
         if isLocal { account.goesOnWithoutPage() }
         shell = isLocal ? local.page() : account.page(hasPlaces: LocalKeeper.isOn)
@@ -34,6 +39,14 @@ enum PlaceKind: String, Sendable { case local, account }
         account.scheme.localEngine = { [weak local] in LocalKeeper.isOn ? await local?.keeper.forAccount() : nil }
         account.window = { [weak self] in self?.shell.viewIfLoaded?.window }
         interface.watch([account.scheme, local.scheme]) { [weak self] in self?.shell }
+        if LocalKeeper.isOn {
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak reminders] _ in
+                MainActor.assumeIsolated {
+                    guard let reminders else { return }
+                    Task { await reminders.refresh() }
+                }
+            }
+        }
         guard isLocal else { return }
         Task { [weak self] in
             guard let self else { return }
@@ -70,6 +83,21 @@ enum PlaceKind: String, Sendable { case local, account }
         Task {
             isMoving = false
             await move(to: kind, at: start, isChosen: true)
+        }
+    }
+
+    /// A notice was tapped: the place of its to-do, at the to-do's page. A page that is up goes there by itself.
+    func follow(_ path: String, in kind: PlaceKind) async {
+        guard LocalKeeper.isOn, let url = Self.address(path) else { return }
+        // The other place may just be opened.
+        for _ in 0..<500 where isMoving { try? await Task.sleep(for: .milliseconds(20)) }
+        // A place that cannot be opened leaves the page as it is.
+        if kind != shown {
+            try? await open(kind, at: url)
+        } else if shell.pageIsShown {
+            shell.bridge.send("nav.open", ["path": path])
+        } else {
+            shell.page.load(url)
         }
     }
 

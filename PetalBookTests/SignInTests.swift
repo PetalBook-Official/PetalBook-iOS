@@ -131,7 +131,10 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.account.isSignedIn)
         try app.clearing.begin(.butUnsent)
         app.clearing.page = { nil }
+        var ended = 0
+        app.signIn.signedOut = { ended += 1 }
         app.signIn.goOn(nil)
+        #expect(ended == 1)
         for _ in 0..<200 where !app.clearing.isSignedOut { try await Task.sleep(for: .milliseconds(20)) }
         #expect(app.clearing.isSignedOut)
         #expect(!app.account.isSignedIn)

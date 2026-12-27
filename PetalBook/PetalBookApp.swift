@@ -1,11 +1,25 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct PetalBookApp: App {
     #if DEBUG
     @UIApplicationDelegateAdaptor(DebugActions.self) private var debugActions
     #endif
-    @State private var places = Places()
+    @State private var places: Places
+    /// The system does not hold it.
+    private let taps: NoticeTaps
+
+    init() {
+        let places = Places()
+        let taps = NoticeTaps { [weak places] kind, path in
+            guard let places else { return }
+            Task { await places.follow(path, in: kind) }
+        }
+        UNUserNotificationCenter.current().delegate = taps
+        self.taps = taps
+        _places = State(initialValue: places)
+    }
 
     var body: some Scene {
         WindowGroup {

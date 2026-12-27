@@ -17,13 +17,16 @@ import WebKit
     @Test func eachPlaceListsWhatItHas() {
         let local = ShellBridge.listed(in: .local, hasPlaces: true), account = ShellBridge.listed(in: .account, hasPlaces: true)
         for start in ["account.", "signin.", "passkey.", "copies.", "unsent."] { #expect(!local.contains { $0.hasPrefix(start) }, "\(start)") }
-        #expect(!ShellBridge.events(in: .local).contains { $0.hasPrefix("account.") || $0.hasPrefix("copies.") })
-        for name in ["places.list", "places.open", "shell.info", "app.ready", "app.shown", "language.set"] {
+        #expect(!ShellBridge.events(in: .local, hasPlaces: true).contains { $0.hasPrefix("account.") || $0.hasPrefix("copies.") })
+        for name in ["places.list", "places.open", "shell.info", "app.ready", "app.shown", "language.set", "reminders.set", "reminders.settings"] {
             #expect(local.contains(name) && account.contains(name), "\(name)")
         }
         #expect(account.contains("account.signIn"))
-        #expect(ShellBridge.events(in: .account).contains("account.changed"))
+        #expect(ShellBridge.events(in: .account, hasPlaces: true).contains("account.changed"))
+        for place in [PlaceKind.local, .account] { #expect(ShellBridge.events(in: place, hasPlaces: true).contains("nav.open")) }
         // A build without these pages says nothing of them.
+        #expect(!ShellBridge.events(in: .account, hasPlaces: false).contains("nav.open"))
+        #expect(!ShellBridge.listed(in: .account, hasPlaces: false).contains { $0.hasPrefix("reminders.") })
         #expect(!ShellBridge.listed(in: .account, hasPlaces: false).contains { $0.hasPrefix("places.") })
     }
 
@@ -45,6 +48,12 @@ import WebKit
             #expect(try place.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
             #expect(try state.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
         }
+        // Made anew while the app runs, as the engine might.
+        let state = folder.appending(path: "state")
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        _ = try LocalFolder.prepare(folder)
+        #expect(try URL(filePath: state.path(percentEncoded: false)).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
         // The folder alone has no pages.
         #expect(!LocalFolder.isUsed(folder))
         try Data().write(to: folder.appending(path: "local.db"))
@@ -81,12 +90,16 @@ extension EngineTests {
             let folder = URL.temporaryDirectory.appending(path: "places-\(UUID().uuidString)", directoryHint: .isDirectory)
             let name = "places-\(UUID().uuidString)"
             let store = WKWebsiteDataStore.nonPersistent()
+            let notices = FakeNotices()
+            let kept = URL.temporaryDirectory.appending(path: "reminders-\(UUID().uuidString)", directoryHint: .isDirectory)
+            var reminders: Reminders { Reminders(folder: kept, notices: notices) }
             var defaults: UserDefaults { UserDefaults(suiteName: name)! }
 
-            func start() -> Places { Places(server: URL(string: "http://127.0.0.1:1")!, defaults: defaults, folder: folder, localStore: store) }
+            func start() -> Places { Places(server: URL(string: "http://127.0.0.1:1")!, defaults: defaults, folder: folder, localStore: store, reminders: reminders) }
             func clear() {
                 UserDefaults.standard.removePersistentDomain(forName: name)
                 try? FileManager.default.removeItem(at: folder)
+                try? FileManager.default.removeItem(at: kept)
             }
         }
 
@@ -214,6 +227,58 @@ extension EngineTests {
             #expect(list?.count == 2)
         }
 
+        @Test(.enabled(if: LocalKeeper.isOn)) func aTappedNoticeLeadsToItsPlace() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let places = device.start(), first = places.shell
+            // Not an address of the interface: nothing.
+            await places.follow("/api/me", in: .account)
+            // The page that is up has not said that it shows something.
+            #expect(!first.pageIsShown)
+            await places.follow("/s/a", in: .account)
+            #expect(places.shell === first && first.page.addressToRetry.path() == "/s/a")
+            // It has: the page goes there by itself.
+            var web = try await page(places)
+            _ = try first.bridge.answer("app.shown", [:])
+            _ = try await run("window.led = ''; petalbookShell.on('nav.open', (to) => { window.led += to.path }); return ''", web)
+            await places.follow("/todos", in: .account)
+            var led: String?
+            for _ in 0..<200 where led != "/todos" {
+                try await Task.sleep(for: .milliseconds(20))
+                led = try await run("return window.led", web)
+            }
+            #expect(led == "/todos")
+            #expect(first.page.addressToRetry.path() == "/s/a")
+            // A page that is loaded anew hears nothing yet.
+            first.documentStarts()
+            #expect(!first.pageIsShown)
+            // The other place.
+            await places.follow("/todos", in: .local)
+            try await until("the pages of the device are shown") { places.shown == .local }
+            #expect(places.shell.page.addressToRetry.path() == "/todos")
+            web = try await page(places)
+            #expect(try await run("return petalbookShell.place", web) == "local")
+            await places.close()
+        }
+
+        @Test func theBridgeTakesAWholeListAndSaysHowNoticesStand() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let places = device.start(), bridge = ShellBridge(place: .local, hasPlaces: true)
+            bridge.places = places
+            let item: [String: Any] = ["id": "a", "at": "2099-01-01T00:00:00Z", "title": "A", "body": "", "path": "/todos"]
+            let answer = try await bridge.answerOfReminders("reminders.set", ["items": [item], "ask": true]) as? [String: Any]
+            #expect(answer?["notices"] as? String == "on")
+            #expect(answer?["exact"] as? Bool == true)
+            for wrong in [[:], ["items": [item, item]], ["items": [item], "ask": 1], ["items": "x"]] as [[String: Any]] {
+                await #expect(throws: ShellBridge.Refusal.denied) { _ = try await bridge.answerOfReminders("reminders.set", wrong) }
+            }
+            // The list stays as it was.
+            #expect(await device.notices.waiting.count == 1)
+            #expect(places.reminders.list(.local).count == 1 && places.reminders.list(.account).isEmpty)
+            await #expect(throws: ShellBridge.Refusal.denied) { _ = try await bridge.answerOfReminders("reminders.settings", ["of": "exact"]) }
+        }
+
         @Test(.enabled(if: LocalKeeper.isOn)) func theEngineIsOpenedOnceAndNotForTheAccountAlone() async throws {
             let device = Device()
             defer { device.clear() }
@@ -225,6 +290,8 @@ extension EngineTests {
             let (first, second) = try await (one, two)
             #expect(first === second)
             #expect(keeper.isUsed)
+            let state = URL(filePath: device.folder.path(percentEncoded: false)).appending(path: "state")
+            #expect(try state.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
             // What was typed is in the files before the account's page reads them, and the engine goes on.
             keeper.settle()
             #expect(await keeper.forAccount() === first)

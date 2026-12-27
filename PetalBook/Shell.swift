@@ -345,6 +345,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private let topTap = TopTap()
     /// Over everything at a cold start, until the page has something to show.
     private(set) var opening: Opening?
+    /// The page has said `app.shown`: from then on it hears `nav.open`.
+    var pageIsShown = false
     private var pan: NSKeyValueObservation?
     private var slide: UIViewPropertyAnimator?
     /// How the page that comes moves, until the bar has followed it.
@@ -726,6 +728,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// A new document: it says anew what the bar is to show.
     func documentStarts() {
+        pageIsShown = false
         opening?.waits()
         choices.dismiss()
         bar = NavBar()
