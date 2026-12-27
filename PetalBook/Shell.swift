@@ -745,6 +745,24 @@ final class ShellController: UIViewController, UITabBarDelegate {
         hasColors = false
     }
 
+    /// The other place is opened: the ground of the opening comes over the page and the bar. The next page begins under its own
+    /// `Opening`, which has the same ground, so nothing else is seen between the two.
+    func cover() async {
+        guard isViewLoaded, opening?.isLeaving != false else { return }
+        view.endEditing(true)
+        choices.dismiss()
+        let cover = UIView(frame: view.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = UIColor(named: "Opening")
+        cover.accessibilityElementsHidden = true
+        view.addSubview(cover)
+        guard view.window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        cover.alpha = 0
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) { cover.alpha = 1 } completion: { _ in done.resume() }
+        }
+    }
+
     func share(_ on: Bool) {
         shares = on
         view.setNeedsLayout()

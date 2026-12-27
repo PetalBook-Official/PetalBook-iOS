@@ -40,6 +40,11 @@ import Foundation
     var leftover: String? { try? kept.device()?.leftover }
     /// Also when the server has ended the sign-in since.
     var apple: Credentials.Apple? { try? kept.device()?.apple }
+    /// What whoever is signed in is called. Nil: nobody is.
+    var signedInName: String? {
+        guard let device = try? kept.device(), device.refresh != nil else { return nil }
+        return device.userName ?? ""
+    }
     var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
 
     // MARK: The access token

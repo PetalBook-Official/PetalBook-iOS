@@ -43,6 +43,11 @@ import WebKit
         ("petalbook://app/%64evice/api/spaces", .none),
         ("petalbook://app/device/api/%2e%2e/x", .none),
         ("petalbook://app/devices", .file("/devices")),
+        ("petalbook://app/device/local/api/spaces?x=1", .local),
+        ("petalbook://app/device/local/api", .none),
+        ("petalbook://app/device/local/x", .none),
+        ("petalbook://app/device/%6cocal/api/spaces", .none),
+        ("petalbook://app/device/local/api/%2e%2e/x", .none),
         ("https://app/device/api/spaces", .none),
         ("petalbook://other/api/me", .none),
         ("petalbook://app:1/api/me", .none),
@@ -50,6 +55,29 @@ import WebKit
     ])
     func routes(_ address: String, _ route: AppScheme.Route) {
         #expect(AppScheme.route(URL(string: address)!) == route)
+    }
+
+    /// Core's `docs/api.md`, "Which engine a request reaches".
+    @Test(arguments: [
+        ("GET", "/api/me", AppScheme.Carrier.server, AppScheme.Carrier.refused),
+        ("POST", "/api/me", .server, .refused),
+        ("PUT", "/device/api/spaces/a", .engine, .engine),
+        ("GET", "/device/local/api/spaces", .localEngine, .refused),
+        ("HEAD", "/device/local/api/spaces", .localEngine, .refused),
+        ("PUT", "/device/local/api/handover/a%2Fb", .localEngine, .refused),
+        ("PUT", "/device/local/api/handover", .refused, .refused),
+        ("PUT", "/device/local/api/handover/", .refused, .refused),
+        ("PUT", "/device/local/api/handover/a/b", .refused, .refused),
+        ("PUT", "/device/local/api/spaces/a", .refused, .refused),
+        ("DELETE", "/device/local/api/handover/a", .refused, .refused),
+        ("POST", "/device/local/api/spaces", .refused, .refused),
+        ("GET", "/s/a", .file("/s/a"), .file("/s/a")),
+        ("GET", "/api/app/session", .none, .none),
+    ])
+    func whoAnswersIsOfThePlace(_ method: String, _ path: String, _ account: AppScheme.Carrier, _ local: AppScheme.Carrier) throws {
+        let url = try #require(URL(string: "petalbook://app" + path))
+        #expect(AppScheme.carrier(url, method, in: .account) == account)
+        #expect(AppScheme.carrier(url, method, in: .local) == local)
     }
 
     @Test(arguments: [("/", true), ("/s/x/f/v1.2/notes.2024", true), ("/t/a.b", true), ("/settings/", true), ("/search", true),
@@ -98,6 +126,9 @@ import WebKit
         #expect(request.method == "PUT")
         #expect(request.path == "/device/api/spaces/a/pages?q=%E8%8A%B1%20b")
         #expect(request.header == ["PetalBook-Request": "x"])
+        // Each engine knows its own address alone.
+        original.url = URL(string: "petalbook://app/device/local/api/handover/a%2Fb?q=%20b")
+        #expect(AppScheme.engineRequest(for: original)?.path == "/device/api/handover/a%2Fb?q=%20b")
     }
 
     @Test func pageIsNotToldOfCookiesOrRedirects() throws {

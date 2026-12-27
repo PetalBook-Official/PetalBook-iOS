@@ -131,9 +131,15 @@ import WebKit
     private static let caches: Set = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache,
                                       WKWebsiteDataTypeOfflineWebApplicationCache]
 
+    /// The files there were as the account's page went. While the pages without an account are shown, what comes is theirs.
+    private var filesOfAccount: Set<String>?
+    func pageGoes() { filesOfAccount = Set((try? FileManager.default.contentsOfDirectory(atPath: temporary.path(percentEncoded: false))) ?? []) }
+    func pageComes() { filesOfAccount = nil }
+
     /// Files that were fetched, shown or sent.
     func clearFiles() {
-        for file in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? [] {
+        for file in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
+        where filesOfAccount?.contains(file.lastPathComponent) != false {
             try? FileManager.default.removeItem(at: file)
         }
     }

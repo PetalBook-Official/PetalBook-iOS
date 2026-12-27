@@ -17,6 +17,32 @@ enum EngineFolder {
     }
 }
 
+/// Where the pages of this device without an account are: beside the folder of the accounts and never in it, as those are
+/// deleted at a sign-out.
+enum LocalFolder {
+    static let standard = URL.applicationSupportDirectory.appending(path: "Pages", directoryHint: .isDirectory)
+
+    /// Makes the folder, and says at every start that it is in the device's own backup, as its pages are nowhere else. Only
+    /// `state` is not: the engine makes it again from the files. Both can be read from the first unlock on.
+    static func prepare(_ folder: URL = standard) throws -> URL {
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        let state = folder.appending(path: "state", directoryHint: .isDirectory)
+        for (place, isExcluded) in [(folder, false), (state, true)] {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: protection)
+            try FileManager.default.setAttributes(protection, ofItemAtPath: place.path(percentEncoded: false))
+            var marked = place, values = URLResourceValues()
+            values.isExcludedFromBackup = isExcluded
+            try marked.setResourceValues(values)
+        }
+        return folder
+    }
+
+    /// Whether they were opened before, on this device or on the one whose backup is here. Nothing is made for the answer.
+    static func isUsed(_ folder: URL = standard) -> Bool {
+        ["local.db", "spaces"].contains { FileManager.default.fileExists(atPath: folder.appending(path: $0).path(percentEncoded: false)) }
+    }
+}
+
 /// Time the system gives for what must not be cut off when the app is left.
 @MainActor final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
@@ -35,6 +61,8 @@ enum EngineFolder {
 @MainActor final class EngineLife: NSObject {
     private let engine: Engine
     private(set) var pausing: Task<Void, Never>?
+    /// The app is in the background, where the engine stays paused.
+    private(set) var isAway = false
     private var time = UIBackgroundTaskIdentifier.invalid
 
     init(_ engine: Engine) {
@@ -49,6 +77,7 @@ enum EngineFolder {
     }
 
     @objc private func left() {
+        isAway = true
         // One of an earlier time must not end the time of this one.
         pausing?.cancel()
         endTime()
@@ -72,6 +101,9 @@ enum EngineFolder {
         time = .invalid
     }
 
-    @objc private func came() { engine.event(.inFront) }
+    @objc private func came() {
+        isAway = false
+        engine.event(.inFront)
+    }
     @objc private func unlocked() { engine.event(.unlocked) }
 }

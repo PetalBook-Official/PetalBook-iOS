@@ -3,7 +3,8 @@ import PetalBookEngine
 import Synchronization
 
 /// Core's engine for one signed-in person of one server: spaces that are kept on this device, to be read without a
-/// network. What each call does is said where it is made, in Core's `client/phone`; `engine/` makes a C library of it.
+/// network. `openLocal` gives one without an account, for the pages that are on this device alone. What each call does is
+/// said where it is made, in Core's `client/phone`; `engine/` makes a C library of it.
 ///
 /// An engine that nobody holds any more closes itself. `close` is for who has to know when that is done.
 final class Engine: Sendable {
@@ -170,6 +171,23 @@ final class Engine: Sendable {
         return Engine(number)
     }
 
+    /// Opens the pages of this device without an account, or makes them, in a folder of `LocalFolder`. It knows of no server.
+    /// Requests, `event`, `pause`, `resume` and `close` are as with an account; it has no `state`, and all else fails.
+    ///
+    /// `language`: a tag, for the names of the first space and its inbox.
+    static func openLocal(in folder: URL, language: String) async throws -> Engine {
+        struct LocalOptions: Encodable { var dir, lang: String }
+        let options = LocalOptions(dir: folder.path(percentEncoded: false), lang: language)
+        let number = Library.host(.init(token: { _ in .none }, changed: {}))
+        do {
+            try await Library.call { PBOpenLocal($0, number, Library.text(options)) }
+        } catch {
+            Library.leave(number)
+            throw error
+        }
+        return Engine(number)
+    }
+
     /// Ends all work and closes the files. The next `open` goes on. A second one waits with the first.
     func close() async throws {
         isOver.store(true, ordering: .relaxed)
@@ -229,7 +247,7 @@ final class Engine: Sendable {
     /// Brings all copies in step now, and returns when that is done.
     func syncNow() async throws { try await Library.call { PBSyncNow($0, number) } }
 
-    /// How things are, from memory; nil once the engine is closed.
+    /// How things are, from memory; nil once the engine is closed, and without an account.
     var state: State? {
         guard let text = PBState(number) else { return nil }
         defer { PBFree(text) }

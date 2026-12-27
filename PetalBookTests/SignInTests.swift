@@ -124,6 +124,24 @@ private final class SignInServer: @unchecked Sendable {
 
     private func result(_ reply: SignIn.Reply) -> String { [reply["result"], reply["code"]].compactMap { $0 }.joined(separator: " ") }
 
+    /// The app starts with the pages of the device without an account.
+    @Test func aSignOutThatWasCutOffGoesOnWithoutAPageAndEndsWithOne() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        #expect(app.account.isSignedIn)
+        try app.clearing.begin(.butUnsent)
+        app.clearing.page = { nil }
+        app.signIn.goOn(nil)
+        for _ in 0..<200 where !app.clearing.isSignedOut { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(app.clearing.isSignedOut)
+        #expect(!app.account.isSignedIn)
+        // What the page stored only a page clears.
+        #expect(app.clearing.isUnderWay)
+        let next = try await App(server, after: app)
+        for _ in 0..<500 where next.clearing.isUnderWay { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!next.clearing.isUnderWay)
+    }
+
     // MARK: Beginning and finishing
 
     @Test func aSignInFromBeginToEnd() async throws {

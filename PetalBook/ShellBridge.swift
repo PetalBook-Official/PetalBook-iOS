@@ -6,8 +6,22 @@ import WebKit
     enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, diskFull = "disk_full" }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
-    static let calls = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers"] + account + copies + (NavEntry.all.isEmpty ? [] : ["nav.bar", "nav.page", "menu.choose"])
-    nonisolated static let events = ["nav.select", "nav.back", "insets", "keyboard", "account.changed", "app.state"] + (EngineKeeper.isOn ? ["copies.changed"] : [])
+    static var calls: [String] { listed(in: .account, hasPlaces: false) }
+    /// In the place without an account there is nothing of one. `hasPlaces`: the other place can be opened from here.
+    static func listed(in place: PlaceKind, hasPlaces: Bool) -> [String] {
+        var all = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers"]
+        if place == .account { all += account + copies }
+        if hasPlaces { all += ofPlaces }
+        if !NavEntry.all.isEmpty { all += ["nav.bar", "nav.page", "menu.choose"] }
+        return all
+    }
+    nonisolated static func events(in place: PlaceKind) -> [String] {
+        var all = ["nav.select", "nav.back", "insets", "keyboard", "app.state"]
+        if place == .account { all.append("account.changed") }
+        if place == .account, EngineKeeper.isOn { all.append("copies.changed") }
+        return all
+    }
+    private static let ofPlaces = ["places.list", "places.open"]
     /// Of the spaces kept on this device.
     private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
@@ -15,7 +29,12 @@ import WebKit
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
 
+    let place: PlaceKind
+    private let hasPlaces: Bool
     weak var shell: ShellController?
+    weak var places: Places?
+    /// What the page needs for as long as it is there, and that does not hold it.
+    var parts: AnyObject?
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
     var signIn: SignIn?
@@ -26,9 +45,15 @@ import WebKit
     /// A new document hears them in the answer to its start, not twice.
     private var starting = false
 
-    private static let script = """
+    init(place: PlaceKind = .account, hasPlaces: Bool = false) {
+        self.place = place
+        self.hasPlaces = hasPlaces
+        super.init()
+    }
+
+    private var script: String { """
         (() => {
-          const port = webkit.messageHandlers.\(handler)
+          const port = webkit.messageHandlers.\(Self.handler)
           const handlers = {}
           let insets = null
           let keyboard = null
@@ -38,10 +63,10 @@ import WebKit
             if (name === 'keyboard') keyboard = { height: payload.height, duration: 0, curve: payload.curve }
             for (const handler of [...(handlers[name] ?? [])]) handler(payload)
           }
-          Object.defineProperty(window, '\(emit)', { value: emit })
+          Object.defineProperty(window, '\(Self.emit)', { value: emit })
           const shell = {
-            bridge: 1, platform: 'ios', os: 'ios', place: 'account',
-            calls: Object.freeze(\(calls)), events: Object.freeze(\(events)),
+            bridge: 1, platform: 'ios', os: 'ios', place: '\(place.rawValue)',
+            calls: Object.freeze(\(Self.listed(in: place, hasPlaces: hasPlaces))), events: Object.freeze(\(Self.events(in: place))),
             call: async (name, payload) => {
               const answer = await port.postMessage({ name: String(name), payload: payload ?? {} })
               if (answer.code) throw { code: answer.code, message: answer.code }
@@ -57,16 +82,18 @@ import WebKit
           }
           Object.defineProperty(window, 'petalbookShell', { value: Object.freeze(shell) })
           // A new document: the bar goes until it is asked for, and the page hears what the shell covers.
-          port.postMessage({ name: '\(starts)', payload: {} }).then((a) => { if (a.result) emit('insets', a.result) })
+          port.postMessage({ name: '\(Self.starts)', payload: {} }).then((a) => { if (a.result) emit('insets', a.result) })
         })()
-        """
+        """ }
 
     func add(to configuration: WKWebViewConfiguration) {
         let content = configuration.userContentController
-        content.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addScriptMessageHandler(self, contentWorld: .page, name: Self.handler)
         content.addUserScript(WKUserScript(source: PageStill.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         content.add(PageStill(self), contentWorld: .defaultClient, name: PageStill.handler)
+        NotificationCenter.default.addObserver(self, selector: #selector(comesToTheFront), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(leavesTheFront), name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
@@ -76,6 +103,7 @@ import WebKit
             guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
             if name == "menu.choose" { return (["result": try await choose(payload)], nil) }
+            if Self.ofPlaces.contains(name) { return (["result": try await answerOfPlaces(name, payload)], nil) }
             if Self.copies.contains(name) { return (["result": try await answerOfCopies(name, payload)], nil) }
             return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
@@ -191,6 +219,19 @@ import WebKit
         }
     }
 
+    func answerOfPlaces(_ name: String, _ payload: [String: Any]) async throws -> Any {
+        guard hasPlaces, let places else { throw Refusal.unsupported }
+        if name == "places.list" { return places.list }
+        guard let kind = (payload["id"] as? String).flatMap({ PlaceKind(rawValue: $0) }) else { throw Refusal.denied }
+        var start: URL?
+        if let path = payload["path"], !(path is NSNull) {
+            guard let text = path as? String, let address = Places.address(text) else { throw Refusal.denied }
+            start = address
+        }
+        try await places.open(kind, at: start)
+        return NSNull()
+    }
+
     func answerOfCopies(_ name: String, _ payload: [String: Any]) async throws -> Any {
         guard let signIn, let keeper = signIn.keeper else { throw Refusal.unsupported }
         // In a sign-in that is not finished the page is not the account's.
@@ -246,6 +287,9 @@ import WebKit
         }
         return NSNull()
     }
+
+    @objc private func comesToTheFront() { setActive(true) }
+    @objc private func leavesTheFront() { setActive(false) }
 
     /// `app.state`: the app came to the front, or left it.
     func setActive(_ active: Bool) {

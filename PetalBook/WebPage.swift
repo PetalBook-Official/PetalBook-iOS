@@ -1,4 +1,3 @@
-import AuthenticationServices
 import SwiftUI
 import WebKit
 
@@ -7,82 +6,82 @@ final class EditorWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
 }
 
-/// Makes the one page of the window: the interface on the device, with its data from the server.
+/// Makes the page of a place: the interface on the device, with its data from who has them there.
 @MainActor enum Shell {
+    /// The account's alone, without the other place.
     static func make(server: URL = Origin.current.url) -> ShellController {
-        let kept = ServerData(server: server)
-        var start = AppScheme.start
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = kept.web
-        configuration.allowsInlineMediaPlayback = true
-        let bridge = ShellBridge()
-        #if DEBUG
-        let settings = UserDefaults.standard
-        if settings.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
-        if let path = settings.string(forKey: "PBPath") { start = URL(string: path, relativeTo: start)!.absoluteURL }
-        // For comparison: the same interface from an address, as in `docs/m0-editor.md`.
-        if settings.bool(forKey: "PBDirect") {
-            let here = URL(string: start.path(percentEncoded: true) + (start.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
-            return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
-        }
-        #endif
-        let source = UpdateSource.current
-        let interfaces = Interfaces.current(source, folder: kept.interfaces)
-        NavEntry.use(interfaces.files)
-        let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
-        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-        bridge.add(to: configuration)
-        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet(), apple = SystemAppleSheet()
-        let app = AppServer(server)
-        let signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
-        signIn.goOn(configuration.userContentController)
-        signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
-        bridge.signIn = signIn
-        let saver = SystemFolderSaver()
-        if EngineKeeper.isOn {
-            let keeper = EngineKeeper(account: signIn.account, origin: app.origin)
-            keeper.token = { [weak signIn] in await signIn?.tokenForEngine(of: $0, fresh: $1) ?? .none }
-            keeper.saver = saver
-            keeper.changed = { [weak bridge] in bridge?.send("copies.changed", ["space": $0, "state": $1]) }
-            scheme.engine = { [weak keeper, weak signIn] in signIn?.isBetween == false ? await keeper?.ready() : nil }
-            scheme.isEngineHeld = { [weak keeper] in keeper?.isLeaving == true }
-            keeper.isWriting = { [weak scheme] in (scheme?.writing ?? 0) > 0 }
-            signIn.keeper = keeper
-            keeper.follow()
-        }
-        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
-        let shell = ShellController(page: page, bridge: bridge)
-        clearing.page = { [weak page] in page?.webView }
-        saver.window = { [weak shell] in shell?.viewIfLoaded?.window }
-        sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
-        apple.window = sheet.window
-        NotificationCenter.default.addObserver(forName: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil, queue: .main) { [weak bridge] _ in
-            MainActor.assumeIsolated { bridge?.signIn?.appleTells() }
-        }
-        for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
-                MainActor.assumeIsolated {
-                    bridge?.setActive(isActive)
-                    if isActive { bridge?.signIn?.wake() }
-                }
-            }
-        }
-        if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
+        let interface = StartInterface(server: server), account = AccountPlace(server: server, interface: interface), shell = account.page()
+        interface.watch([account.scheme]) { [weak shell] in shell }
         return shell
     }
 
-    /// `docs/interface-updates.md`.
-    private static func keepUpToDate(_ shell: ShellController, _ bridge: ShellBridge, _ scheme: AppScheme, _ interfaces: Interfaces, _ updates: InterfaceUpdates) {
-        bridge.ready = {
-            interfaces.ready()
-            updates.begin()
-        }
+    /// `prepare`: what is to be in the page's configuration before it is loaded. `start`: nil for the first page of a start.
+    static func page(_ scheme: AppScheme, _ store: WKWebsiteDataStore, _ bridge: ShellBridge, at start: URL?,
+                     prepare: (WKWebViewConfiguration) -> Void = { _ in }) -> ShellController {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.allowsInlineMediaPlayback = true
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
+        #endif
+        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+        bridge.add(to: configuration)
+        prepare(configuration)
+        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start ?? first, configuration: configuration, scheme: scheme)
+        return ShellController(page: page, bridge: bridge)
+    }
+
+    static var first: URL {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "PBPath") { return URL(string: path, relativeTo: AppScheme.start)!.absoluteURL }
+        #endif
+        return AppScheme.start
+    }
+
+    #if DEBUG
+    /// For comparison: the same interface from an address, as in `docs/m0-editor.md`.
+    static func direct(_ server: URL, _ store: WKWebsiteDataStore, _ bridge: ShellBridge) -> ShellController {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.allowsInlineMediaPlayback = true
+        if UserDefaults.standard.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
+        let here = URL(string: first.path(percentEncoded: true) + (first.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
+        return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
+    }
+    #endif
+}
+
+/// The interface of a start of the app, `docs/interface-updates.md`: one version for both places.
+@MainActor final class StartInterface {
+    private let interfaces: Interfaces
+    private let updates: InterfaceUpdates?
+
+    init(server: URL) {
+        let source = UpdateSource.current
+        let interfaces = Interfaces.current(source, folder: ServerData(server: server).interfaces)
+        self.interfaces = interfaces
+        updates = source.map { InterfaceUpdates(source: $0, interfaces: interfaces) }
+        NavEntry.use(interfaces.files)
+    }
+
+    var files: URL { interfaces.files }
+
+    /// The first screen of a page is there.
+    func ready() {
+        guard let updates else { return }
+        interfaces.ready()
+        updates.begin()
+    }
+
+    /// Once: `shell` says which page is shown when a new interface does not start.
+    func watch(_ schemes: [AppScheme], shell: @escaping @MainActor () -> ShellController?) {
+        guard let updates else { return }
         let isActive = { UIApplication.shared.applicationState == .active }
-        Task { [weak shell] in
+        Task { [interfaces] in
             await interfaces.watch(isActive: isActive) { files in
-                scheme.files = files
+                for scheme in schemes { scheme.files = files }
                 NavEntry.use(files)
-                shell?.page.startOver(at: AppScheme.start)
+                shell()?.page.startOver(at: AppScheme.start)
             }
             // Only once there is no trial, or no more.
             await updates.begin(isActive: isActive)
@@ -166,6 +165,14 @@ final class WebPageModel: NSObject {
         prepare()
         replaced(old)
         go(to: url)
+    }
+
+    /// The other place takes the window: nothing of this page is heard any more.
+    func close() {
+        question?.cancel()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
     }
 
     func load(_ url: URL) {

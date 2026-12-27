@@ -93,11 +93,12 @@ import WebKit
         self.clearing = clearing
     }
 
-    /// Before the first page of a start: a sign-out that was cut off goes on. Whoever signed in since is not touched, and does
-    /// not get what somebody else has left.
-    func goOn(_ content: WKUserContentController) {
+    /// Before the account's page is made: a sign-out that was cut off goes on. Whoever signed in since is not touched, and does
+    /// not get what somebody else has left. Without a page, as the pages without an account are shown: all but what only a
+    /// page can clear, which waits for the next one.
+    func goOn(_ content: WKUserContentController?) {
         guard clearing.isUnderWay else {
-            guard let other = account.leftover else { return }
+            guard let content, let other = account.leftover else { return }
             let prepared = clearing.prepare(content)
             clearedTurn = account.turn
             Task {
@@ -110,7 +111,7 @@ import WebKit
         let isHalf = !clearing.isSignedOut, turn = clearing.turn
         // Whoever signed in since may have typed something.
         let stored = clearing.stored == .everything && !isHalf && account.isSignedIn ? .butUnsent : clearing.stored
-        let prepared = clearing.prepare(content, stored)
+        let prepared = content.flatMap { clearing.prepare($0, stored) }
         clearing.clearFiles()
         if isHalf {
             // The mark stays when the keychain cannot be read yet, and the next start tries again.
@@ -122,9 +123,12 @@ import WebKit
             await scheme.cookies.isKept()
             if isHalf { clearing.signedOut() }
             _ = await clearing.clearStored(stored, keepsTab: false)
-            if await clearing.isDone(prepared) { clearing.end(of: turn) }
+            if content != nil, await clearing.isDone(prepared) { clearing.end(of: turn) }
         }
     }
+
+    /// A sign-out that is under way is over, also one that failed.
+    func hasLeft() async { if let signingOut { _ = try? await signingOut.value } }
 
     /// At the start of the app, and whenever it comes to the front.
     func wake() {

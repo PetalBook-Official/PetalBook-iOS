@@ -1,0 +1,218 @@
+import AuthenticationServices
+import SwiftUI
+import WebKit
+
+/// Where the pages are that are shown: with an account, or on this device alone. Core's `docs/design/apps.md` §6.8.
+enum PlaceKind: String, Sendable { case local, account }
+
+/// The places of the app, and the one that is shown. There is one page at a time; the account's sign-in and engine go on
+/// without one, so that what waits to be sent does not wait for its page.
+@MainActor @Observable final class Places {
+    static let key = "place"
+
+    private(set) var shell: ShellController
+    @ObservationIgnored private(set) var shown: PlaceKind
+    private let account: AccountPlace
+    private let local: LocalPlace
+    private let defaults: UserDefaults
+    /// Where each was left.
+    @ObservationIgnored private var left: [PlaceKind: URL] = [:]
+    @ObservationIgnored private var isMoving = false
+
+    /// Begins in the place that was used last.
+    init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil) {
+        let interface = StartInterface(server: server)
+        let account = AccountPlace(server: server, interface: interface), local = LocalPlace(interface: interface, folder: folder, store: localStore)
+        let isLocal = LocalKeeper.isOn && defaults.string(forKey: Self.key) == PlaceKind.local.rawValue && local.keeper.isUsed
+        self.account = account
+        self.local = local
+        self.defaults = defaults
+        shown = isLocal ? .local : .account
+        if isLocal { account.goesOnWithoutPage() }
+        shell = isLocal ? local.page() : account.page(hasPlaces: LocalKeeper.isOn)
+        shell.bridge.places = self
+        account.scheme.localEngine = { [weak local] in LocalKeeper.isOn ? await local?.keeper.forAccount() : nil }
+        account.window = { [weak self] in self?.shell.viewIfLoaded?.window }
+        interface.watch([account.scheme, local.scheme]) { [weak self] in self?.shell }
+        guard isLocal else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            // Else the person would have a page that can neither show anything nor lead away.
+            do { _ = try await local.keeper.ready() } catch { await move(to: .account, at: nil, isChosen: false) }
+        }
+    }
+
+    /// `places.list`. Nothing of the server or of an engine is waited for.
+    var list: [[String: Any]] {
+        let name = account.signIn.account.signedInName
+        return [["id": PlaceKind.local.rawValue, "kind": PlaceKind.local.rawValue, "name": "", "used": local.keeper.isUsed],
+                ["id": PlaceKind.account.rawValue, "kind": PlaceKind.account.rawValue, "name": name ?? "", "used": name != nil]]
+    }
+
+    /// An address of the interface, from a path the page gave. Nil for anything else.
+    static func address(_ path: String) -> URL? {
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"), path.utf8.count <= 2048,
+              let url = URL(string: path, relativeTo: AppScheme.start)?.absoluteURL else { return nil }
+        guard case .file(let file) = AppScheme.route(url), AppScheme.isPage(file) else { return nil }
+        return url
+    }
+
+    /// `places.open`. It returns before the page goes, and fails while everything is still as it was.
+    func open(_ kind: PlaceKind, at start: URL? = nil) async throws {
+        guard kind != shown, !isMoving else { return }
+        isMoving = true
+        if kind == .local {
+            do { _ = try await local.keeper.ready() } catch {
+                isMoving = false
+                throw error
+            }
+        }
+        Task {
+            isMoving = false
+            await move(to: kind, at: start, isChosen: true)
+        }
+    }
+
+    /// `isChosen`: by the person, so that the next start begins there too.
+    private func move(to kind: PlaceKind, at start: URL?, isChosen: Bool) async {
+        guard kind != shown, !isMoving else { return }
+        isMoving = true
+        defer { isMoving = false }
+        let old = shell
+        if let url = old.page.webView.url, case .file(let file) = AppScheme.route(url), AppScheme.isPage(file) { left[shown] = url }
+        await old.cover()
+        old.page.close()
+        let next = start ?? left[kind] ?? AppScheme.start, new: ShellController
+        switch kind {
+        case .local:
+            account.pageGoes()
+            new = local.page(at: next)
+        case .account:
+            local.keeper.settle()
+            // What is left of it the new page clears before anything else.
+            await account.signIn.hasLeft()
+            new = account.page(at: next, hasPlaces: true)
+        }
+        new.bridge.places = self
+        shown = kind
+        shell = new
+        if isChosen { defaults.set(kind.rawValue, forKey: Self.key) }
+    }
+
+    /// The engine of the pages without an account is closed. For tests.
+    func close() async { await local.keeper.close() }
+}
+
+/// What there is of the account for as long as the app runs, whether its page is shown or not.
+@MainActor final class AccountPlace {
+    let signIn: SignIn
+    let scheme: AppScheme
+    let clearing: Clearing
+    private let server: URL
+    private let store: WKWebsiteDataStore
+    private let interface: StartInterface
+    private weak var shell: ShellController?
+    private var hasBegun = false
+    /// The app's window, for the system's sheets.
+    var window: () -> UIWindow? = { nil }
+
+    init(server: URL, interface: StartInterface) {
+        let kept = ServerData(server: server), store = kept.web, app = AppServer(server)
+        let scheme = AppScheme(server: server, files: interface.files, store: store)
+        let clearing = Clearing(mark: kept.signingOut, store: store), sheet = SystemSheet(), apple = SystemAppleSheet(), saver = SystemFolderSaver()
+        let signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
+        self.server = server
+        self.store = store
+        self.interface = interface
+        self.scheme = scheme
+        self.clearing = clearing
+        self.signIn = signIn
+        window = { [weak self] in self?.shell?.viewIfLoaded?.window }
+        clearing.page = { [weak self] in self?.shell?.page.webView }
+        saver.window = { [weak self] in self?.window() }
+        sheet.window = { [weak self] in self?.window() }
+        apple.window = { [weak self] in self?.window() }
+        signIn.changed = { [weak self] user in self?.shell?.bridge.send("account.changed", ["user": user ?? NSNull()]) }
+        if EngineKeeper.isOn {
+            let keeper = EngineKeeper(account: signIn.account, origin: app.origin)
+            keeper.token = { [weak signIn] in await signIn?.tokenForEngine(of: $0, fresh: $1) ?? .none }
+            keeper.saver = saver
+            keeper.changed = { [weak self] in self?.shell?.bridge.send("copies.changed", ["space": $0, "state": $1]) }
+            scheme.engine = { [weak keeper, weak signIn] in signIn?.isBetween == false ? await keeper?.ready() : nil }
+            scheme.isEngineHeld = { [weak keeper] in keeper?.isLeaving == true }
+            keeper.isWriting = { [weak scheme] in (scheme?.writing ?? 0) > 0 }
+            signIn.keeper = keeper
+        }
+        NotificationCenter.default.addObserver(forName: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil, queue: .main) { [weak signIn] _ in
+            MainActor.assumeIsolated { signIn?.appleTells() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak signIn] _ in
+            MainActor.assumeIsolated { signIn?.wake() }
+        }
+    }
+
+    /// The app starts with the other place.
+    func goesOnWithoutPage() {
+        begin(nil)
+        pageGoes()
+    }
+
+    /// Nothing more is said to the page there was, nor cleared in it: the next one does that before anything else.
+    func pageGoes() {
+        shell = nil
+        clearing.pageGoes()
+    }
+
+    /// Before each page: something of a sign-out may be left that only a page can clear.
+    private func begin(_ content: WKUserContentController?) {
+        signIn.goOn(content)
+        guard !hasBegun else { return }
+        hasBegun = true
+        signIn.keeper?.follow()
+    }
+
+    func page(at start: URL? = nil, hasPlaces: Bool = false) -> ShellController {
+        let bridge = ShellBridge(place: .account, hasPlaces: hasPlaces)
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "PBDirect") { return Shell.direct(server, store, bridge) }
+        #endif
+        bridge.signIn = signIn
+        bridge.ready = { [interface] in interface.ready() }
+        bridge.parts = self
+        let new = Shell.page(scheme, store, bridge, at: start) { begin($0.userContentController) }
+        shell = new
+        clearing.pageComes()
+        return new
+    }
+}
+
+/// The pages of this device without an account. They have a web storage of their own, so that nothing that is cleared for
+/// the account needs an exception for them, and no server.
+@MainActor final class LocalPlace {
+    /// Never another one: what is typed and not saved would be out of sight.
+    static let storage = UUID(uuidString: "3F6581F3-E2AD-4F7D-B3A3-C4DB07398230")!
+
+    let keeper: LocalKeeper
+    let scheme: AppScheme
+    private let store: WKWebsiteDataStore
+    private let interface: StartInterface
+
+    init(interface: StartInterface, folder: URL, store: WKWebsiteDataStore? = nil) {
+        let keeper = LocalKeeper(folder: folder), store = store ?? WKWebsiteDataStore(forIdentifier: Self.storage)
+        // Its own address in place of a server's: no request is ever sent there.
+        let scheme = AppScheme(server: AppScheme.start, files: interface.files, store: store, place: .local)
+        scheme.engine = { [weak keeper] in try? await keeper?.ready() }
+        keeper.isWriting = { [weak scheme] in (scheme?.writing ?? 0) > 0 }
+        self.keeper = keeper
+        self.scheme = scheme
+        self.store = store
+        self.interface = interface
+    }
+
+    func page(at start: URL? = nil) -> ShellController {
+        let bridge = ShellBridge(place: .local, hasPlaces: true)
+        bridge.ready = { [interface] in interface.ready() }
+        bridge.parts = self
+        return Shell.page(scheme, store, bridge, at: start)
+    }
+}

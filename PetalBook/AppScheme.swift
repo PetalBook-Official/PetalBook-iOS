@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import WebKit
 
 /// Serves `petalbook://app/`: the files of the interface, `/api/…` from the server, and `/device/api/…` from the engine on
-/// this device.
+/// this device. Which of them a page gets is of its place: `carrier`.
 @MainActor final class AppScheme: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "petalbook"
     nonisolated static let start = URL(string: "petalbook://app/")!
@@ -36,12 +36,15 @@ import WebKit
     /// The engine, and whether it takes nothing new just now. Nil: there is none for whoever the page is.
     var engine: () async -> Engine? = { nil }
     var isEngineHeld: () -> Bool = { false }
-    /// How many writes of the page's the engine is at.
+    /// For the account's page: the engine of the pages without an account, once there are some.
+    var localEngine: () async -> Engine? = { nil }
+    /// How many writes of the page's `engine` is at.
     private(set) var writing = 0
     private var asked: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// What was fetched for somebody who signed out is not kept.
     var person = 0
 
+    let place: PlaceKind
     private let server: URL
     let cookies: ServerCookies
     /// Asked for before the cookies were there.
@@ -59,16 +62,21 @@ import WebKit
     }()
 
     /// `store` keeps the cookies: the page's own, or they are gone with this object.
-    init(server: URL, files: URL, store: WKWebsiteDataStore = .nonPersistent()) {
+    init(server: URL, files: URL, store: WKWebsiteDataStore = .nonPersistent(), place: PlaceKind = .account) {
+        self.place = place
         self.server = server
         self.files = files
         cookies = ServerCookies(store)
     }
 
-    enum Route: Equatable { case server, device, file(String), none
+    enum Route: Equatable {
+        case server, device
+        /// The pages without an account, as the account's page asks for them.
+        case local
+        case file(String), none
 
-        /// An answer of the server or of the engine: never a page, nor a frame.
-        var isData: Bool { self == .server || self == .device }
+        /// An answer of the server or of an engine: never a page, nor a frame.
+        var isData: Bool { self == .server || self == .device || self == .local }
     }
 
     /// The server's part of the address, a file of the interface, or nothing of ours.
@@ -84,11 +92,42 @@ import WebKit
         if parts.first == "oauth" || parts.starts(with: ["api", "app"]) { return .none }
         if path.hasPrefix("/api/") { return .server }
         // Nothing else that looks like it: the engine reads the address as it is.
-        if parts.first == "device" { return path.hasPrefix("/device/api/") && url.path().hasPrefix("/device/api/") ? .device : .none }
+        if parts.first == "device" {
+            func begins(_ start: String) -> Bool { path.hasPrefix(start) && url.path().hasPrefix(start) }
+            return begins("/device/api/") ? .device : begins("/device/local/api/") ? .local : .none
+        }
         #if DEBUG
         if path.hasPrefix("/probe/") { return .server }
         #endif
         return .file(path)
+    }
+
+    /// Who answers a request.
+    enum Carrier: Equatable {
+        case server
+        /// The engine of the place.
+        case engine
+        case localEngine
+        case file(String)
+        /// Nobody, as the page is in this place: nothing is sent.
+        case refused
+        case none
+    }
+
+    /// Core's `docs/api.md`, "Which engine a request reaches".
+    static func carrier(_ url: URL, _ method: String, in place: PlaceKind) -> Carrier {
+        switch route(url) {
+        case .file(let path): return .file(path)
+        case .none: return .none
+        case .device: return .engine
+        case .server: return place == .account ? .server : .refused
+        case .local:
+            guard place == .account else { return .refused }
+            if ["GET", "HEAD"].contains(method) { return .localEngine }
+            // The record of what was copied to an account is all that the account's page writes there.
+            let parts = url.path().split(separator: "/", omittingEmptySubsequences: false)
+            return method == "PUT" && parts.count == 6 && parts[4] == "handover" && !parts[5].isEmpty ? .localEngine : .refused
+        }
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -96,10 +135,12 @@ import WebKit
         #if DEBUG
         if url.path() == "/probe-native/memory" { return answer(task, status: 200, type: "application/json", Data(MemoryMeter.shared.report().utf8)) }
         #endif
-        switch Self.route(url) {
+        switch Self.carrier(url, task.request.httpMethod ?? "GET", in: place) {
         case .server: forward(task)
-        case .device: ask(task)
+        case .engine: ask(task, isLocal: false)
+        case .localEngine: ask(task, isLocal: true)
         case .file(let path): serve(path, to: task)
+        case .refused: refuse(task)
         case .none: answer(task, status: 404, type: "text/plain", Data())
         }
     }
@@ -149,7 +190,15 @@ import WebKit
         task.didFinish()
     }
 
+    /// In the server's words, and below `/device/` with an engine's mark, so that the page takes it for an answer.
+    private func refuse(_ task: any WKURLSchemeTask) {
+        let isDevice = task.request.url.map { Self.route($0) != .server } ?? false
+        answer(task, status: 404, type: "application/json", Data(#"{"error":"not_found","message":"No such endpoint."}"#.utf8), more: isDevice ? ["PetalBook-API": "1"] : [:])
+    }
+
     // MARK: The device
+
+    private func find(isLocal: Bool) async -> Engine? { isLocal ? await localEngine() : await engine() }
 
     /// Of a page of ours alone, in the window itself. A frame with somebody else's content has another origin, or none.
     static func mayAskDevice(_ request: URLRequest) -> Bool {
@@ -160,15 +209,18 @@ import WebKit
         }
     }
 
-    /// The request as the engine gets it: the address as it was written, and no credential.
+    /// The request as the engine gets it: the address as it was written, and no credential. Each engine is asked below
+    /// `/device/api/`.
     static func engineRequest(for original: URLRequest) -> Engine.Request? {
         guard let url = original.url else { return nil }
         let query = url.query(percentEncoded: true).map { "?" + $0 } ?? ""
         let header = (original.allHTTPHeaderFields ?? [:]).filter { !own.contains($0.key.lowercased()) }
-        return .init(method: original.httpMethod ?? "GET", path: url.path(percentEncoded: true) + query, header: header)
+        var path = url.path(percentEncoded: true)
+        if route(url) == .local { path = "/device" + path.dropFirst("/device/local".count) }
+        return .init(method: original.httpMethod ?? "GET", path: path + query, header: header)
     }
 
-    private func ask(_ task: any WKURLSchemeTask) {
+    private func ask(_ task: any WKURLSchemeTask, isLocal: Bool) {
         guard Self.mayAskDevice(task.request), let request = Self.engineRequest(for: task.request) else {
             return answer(task, status: 404, type: "text/plain", Data())
         }
@@ -184,14 +236,17 @@ import WebKit
                 var content = body
                 if isWrite, content == nil { content = try await stream.read() }
                 try Task.checkCancellation()
-                guard let engine = await engine() else { return end { answer(task, status: 404, type: "text/plain", Data()) } }
-                if isWrite, isEngineHeld() {
+                guard let engine = await find(isLocal: isLocal) else {
+                    return end { if isLocal || place == .local { refuse(task) } else { answer(task, status: 404, type: "text/plain", Data()) } }
+                }
+                if isWrite, !isLocal, isEngineHeld() {
                     return end { answer(task, status: 503, type: "application/json", Data(#"{"error":"busy","message":"a sign-out is under way"}"#.utf8), more: ["PetalBook-API": "1"]) }
                 }
                 try Task.checkCancellation()
                 // Counted from here on, with nothing in between: a sign-out waits for these.
-                if isWrite { writing += 1 }
-                defer { if isWrite { writing -= 1 } }
+                let counts = isWrite && !isLocal
+                if counts { writing += 1 }
+                defer { if counts { writing -= 1 } }
                 let reply = isWrite ? try await Self.write(request, content ?? Data(), engine) : try await engine.handle(request)
                 guard asked[id] != nil, let url = task.request.url,
                       let head = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.header) else { return }
@@ -265,8 +320,9 @@ import WebKit
 
     /// An answer of the server as a file. WebKit's own download knows no scheme but http(s) and blob.
     func download(_ url: URL) async throws -> URL {
-        if Self.route(url) == .device { return try await downloadFromDevice(url) }
-        guard Self.route(url) == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
+        let from = Self.carrier(url, "GET", in: place)
+        if from == .engine || from == .localEngine { return try await downloadFromDevice(url, isLocal: from == .localEngine) }
+        guard from == .server, let request = Self.request(for: URLRequest(url: url), server: server) else { throw URLError(.badURL) }
         await cookies.ready()
         let whose = person
         let (temporary, response) = try await session.download(for: request)
@@ -284,9 +340,9 @@ import WebKit
         return file
     }
 
-    /// A file of a space that is kept on the device: the engine has it, with or without a network.
-    private func downloadFromDevice(_ url: URL) async throws -> URL {
-        guard let request = Self.engineRequest(for: URLRequest(url: url)), let engine = await engine() else { throw URLError(.badURL) }
+    /// A file of a space that is on the device: the engine has it, with or without a network.
+    private func downloadFromDevice(_ url: URL, isLocal: Bool) async throws -> URL {
+        guard let request = Self.engineRequest(for: URLRequest(url: url)), let engine = await find(isLocal: isLocal) else { throw URLError(.badURL) }
         let whose = person
         let reply = try await engine.handle(request)
         defer { reply.body.close() }
