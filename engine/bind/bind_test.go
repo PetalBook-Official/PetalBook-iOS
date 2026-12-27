@@ -407,8 +407,8 @@ func TestPausedFromTwoThreads(t *testing.T) {
 		both.Go(func() { s.b.Event(1, int(phone.InFront)) })
 		both.Go(func() { s.b.Event(1, int(phone.InBackground)) })
 		both.Wait()
-		if (e.paused != nil) != (e.State().Reason == phone.ReasonPaused) {
-			t.Fatalf("%v, but %q", e.paused != nil, e.State().Reason)
+		if (e.paused != nil) != (e.account.State().Reason == phone.ReasonPaused) {
+			t.Fatalf("%v, but %q", e.paused != nil, e.account.State().Reason)
 		}
 	}
 	s.do("", func(c int64) { s.b.Close(c, 1) })

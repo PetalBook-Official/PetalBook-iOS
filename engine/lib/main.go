@@ -99,6 +99,14 @@ func PBOpen(call, engine C.int64_t, options C.PBText) {
 	b.Open(int64(call), int64(engine), []byte(text(options)))
 }
 
+// PBOpenLocal opens the pages of the device without an account. options are
+// {"dir", "lang"}. PBHandle, PBEvent, PBQuiet, PBResume and PBClose take the engine.
+//
+//export PBOpenLocal
+func PBOpenLocal(call, engine C.int64_t, options C.PBText) {
+	b.OpenLocal(int64(call), int64(engine), []byte(text(options)))
+}
+
 //export PBClose
 func PBClose(call, engine C.int64_t) { b.Close(int64(call), int64(engine)) }
 

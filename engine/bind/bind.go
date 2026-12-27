@@ -21,6 +21,7 @@ import (
 
 	"petalbook.app/core/client/copies"
 	"petalbook.app/core/client/phone"
+	"petalbook.app/core/client/phone/wire"
 )
 
 // App is the app's side. Its methods are called from any thread, and return
@@ -58,10 +59,19 @@ type Bind struct {
 	exchanges map[int64]*exchange
 }
 
+// pages is what an engine does with an account and without one.
+type pages interface {
+	Handle(context.Context, phone.Request) (*phone.Response, error)
+	Pause(context.Context) error
+	Resume()
+	Close(context.Context) error
+}
+
 // engine is an open one. paused is there while it is paused, and closed by the
 // end of that. closing says that a Close or a SignOut has begun.
 type engine struct {
-	*phone.Engine
+	pages
+	account *phone.Engine // nil for the pages of the device without an account
 	mu      sync.Mutex
 	paused  chan struct{}
 	closing bool
@@ -169,6 +179,19 @@ func (b *Bind) with(call, n int64, work func(ctx context.Context, e *engine) ([]
 	})
 }
 
+// errNoAccount: only the engine of an account can do this.
+var errNoAccount = errors.New("these pages have no account")
+
+// ofAccount is with for what only the engine of an account does.
+func (b *Bind) ofAccount(call, n int64, work func(ctx context.Context, e *engine) ([]byte, error)) {
+	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
+		if e.account == nil {
+			return nil, errNoAccount
+		}
+		return work(ctx, e)
+	})
+}
+
 func (b *Bind) engine(n int64) *engine {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -212,11 +235,36 @@ func (b *Bind) Open(call, n int64, options []byte) {
 		if err != nil {
 			return nil, err
 		}
-		b.mu.Lock()
-		b.engines[n] = &engine{Engine: e}
-		b.mu.Unlock()
+		b.opened(n, &engine{pages: e, account: e})
 		return nil, nil
 	})
+}
+
+// OpenLocal opens the pages of the device without an account (phone.OpenLocal) as
+// the engine of this number. options are a wire.LocalOptions as JSON. Handle, Event,
+// Quiet, Resume and Close take it as they do an account's; what asks a server or
+// signs out fails, and its State is nil.
+func (b *Bind) OpenLocal(call, n int64, options []byte) {
+	b.run(call, func(ctx context.Context) ([]byte, error) {
+		var o wire.LocalOptions
+		if err := json.Unmarshal(options, &o); err != nil {
+			return nil, err
+		}
+		with := o.Phone()
+		with.Logger = slog.New(logger{app: b.app})
+		l, err := phone.OpenLocal(ctx, with)
+		if err != nil {
+			return nil, err
+		}
+		b.opened(n, &engine{pages: l})
+		return nil, nil
+	})
+}
+
+func (b *Bind) opened(n int64, e *engine) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.engines[n] = e
 }
 
 // version is Core's: the commit, for a Core that is no release.
@@ -330,13 +378,13 @@ var errLeft = errors.New("not all files of the account are deleted yet")
 // and its number is no engine's; after any other fault nothing was deleted, and
 // the engine goes on. It is not cut short by Cancel.
 func (b *Bind) SignOut(call, n int64, how, exportTo string) {
-	b.with(call, n, func(_ context.Context, e *engine) ([]byte, error) {
+	b.ofAccount(call, n, func(_ context.Context, e *engine) ([]byte, error) {
 		way, ok := ways[how]
 		if !ok {
 			return nil, errors.New("that says nothing about what is not sent")
 		}
 		e.close(true)
-		err := e.SignOut(context.Background(), way, exportTo)
+		err := e.account.SignOut(context.Background(), way, exportTo)
 		if err != nil && !e.over() {
 			e.close(false)
 			return nil, err
@@ -372,40 +420,41 @@ func (b *Bind) Forget(call int64, dir, origin, person, how, exportTo string) {
 
 // Export writes what is only on this device of a copy to a new folder.
 func (b *Bind) Export(call, n int64, id, dir string) {
-	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.Export(ctx, id, dir) })
+	b.ofAccount(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.account.Export(ctx, id, dir) })
 }
 
 // Spaces answers with a list of phone.Offer.
 func (b *Bind) Spaces(call, n int64) {
-	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
-		list, err := e.Spaces(ctx)
+	b.ofAccount(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
+		list, err := e.account.Spaces(ctx)
 		return encode(list), err
 	})
 }
 
 // Keep answers with the id of the copy.
 func (b *Bind) Keep(call, n int64, space string) {
-	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
-		id, err := e.Keep(ctx, space)
+	b.ofAccount(call, n, func(ctx context.Context, e *engine) ([]byte, error) {
+		id, err := e.account.Keep(ctx, space)
 		return []byte(id), err
 	})
 }
 
 func (b *Bind) Drop(call, n int64, id string, sure bool) {
-	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.Drop(ctx, id, sure) })
+	b.ofAccount(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.account.Drop(ctx, id, sure) })
 }
 
 func (b *Bind) SyncNow(call, n int64) {
-	b.with(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.SyncNow(ctx) })
+	b.ofAccount(call, n, func(ctx context.Context, e *engine) ([]byte, error) { return nil, e.account.SyncNow(ctx) })
 }
 
-// State is the phone.State as JSON, nil of an engine that is not open.
+// State is the phone.State as JSON, nil of an engine that is not open or has no
+// account.
 func (b *Bind) State(engine int64) []byte {
 	e := b.engine(engine)
-	if e == nil {
+	if e == nil || e.account == nil {
 		return nil
 	}
-	s := e.State()
+	s := e.account.State()
 	if s.Spaces == nil {
 		s.Spaces = []phone.SpaceState{}
 	}
@@ -415,22 +464,30 @@ func (b *Bind) State(engine int64) []byte {
 // Metered passes on what the app says of the network (phone.Engine.Metered). It
 // comes before the NetworkBack of the same change.
 func (b *Bind) Metered(n int64, on bool) {
-	if e := b.engine(n); e != nil {
-		e.Metered(on)
+	if e := b.engine(n); e != nil && e.account != nil {
+		e.account.Metered(on)
 	}
 }
 
-// Event passes on a phone.Event.
+// Event passes on a phone.Event. Without an account only the way to the background
+// and back says anything: a pause then holds nothing up, and Quiet writes all that
+// was typed to the files.
 func (b *Bind) Event(n int64, event int) {
 	e := b.engine(n)
 	switch {
 	case e == nil:
 	case phone.Event(event) == phone.InFront:
-		e.goOn(func() { e.Event(phone.InFront) }) // which resumes it
+		e.goOn(func() { // which resumes it
+			if e.account == nil {
+				e.Resume()
+			} else {
+				e.account.Event(phone.InFront)
+			}
+		})
 	case phone.Event(event) == phone.InBackground:
 		e.pause()
-	default:
-		e.Event(phone.Event(event))
+	case e.account != nil:
+		e.account.Event(phone.Event(event))
 	}
 }
 
@@ -475,7 +532,9 @@ func (e *engine) pause() {
 	if e.paused == nil {
 		e.paused = make(chan struct{})
 	}
-	e.Event(phone.InBackground)
+	if e.account != nil {
+		e.account.Event(phone.InBackground)
+	}
 }
 
 func (b *Bind) Resume(n int64) {
