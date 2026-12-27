@@ -174,6 +174,7 @@ import WebKit
         case "app.ready":
             ready()
         case "app.shown":
+            Opening.log.debug("the page says app.shown")
             shell?.pageIsShown = true
             shell?.opening?.shown()
             shell?.page.hasSomethingToShow()

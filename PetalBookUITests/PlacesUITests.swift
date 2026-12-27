@@ -24,6 +24,16 @@ import XCTest
         for step in 1...6 { keep("\(name) \(step)") }
     }
 
+    /// Pressed until it is gone: the mark of a start takes the presses while it stands, and cannot be seen from here.
+    private func skipIntroduction() {
+        let skip = web.buttons["Skip"].firstMatch
+        for _ in 0..<10 where skip.exists {
+            skip.tap()
+            if skip.waitForNonExistence(timeout: 3) { return }
+        }
+        XCTAssertFalse(skip.exists, "the introduction does not go")
+    }
+
     func testIntoThePagesOfTheDeviceAndBack() {
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
@@ -38,6 +48,10 @@ import XCTest
             go.tap()
         }
         keepWhileItChanges("into the device")
+        // It has no bar under it.
+        XCTAssertTrue(web.buttons["Skip"].firstMatch.waitForExistence(timeout: 40), "the first time has no introduction")
+        keep("introduction")
+        skipIntroduction()
         let me = app.buttons["Me"].firstMatch
         XCTAssertTrue(me.waitForExistence(timeout: 40), "the pages of the device are not shown")
         keep("on the device")
@@ -45,9 +59,14 @@ import XCTest
         app.terminate()
         app.launch()
         XCTAssertTrue(me.waitForExistence(timeout: 40), "the next start is not in the same place")
-        me.tap()
+        skipIntroduction()
         let signIn = named("Sign In")
-        XCTAssertTrue(signIn.waitForExistence(timeout: 20), "nothing leads to the sign-in")
+        // Again where the mark took it.
+        for _ in 0..<5 where !signIn.exists {
+            me.tap()
+            if signIn.waitForExistence(timeout: 4) { break }
+        }
+        XCTAssertTrue(signIn.exists, "nothing leads to the sign-in")
         keep("me on the device")
         signIn.tap()
         keepWhileItChanges("to the sign-in")

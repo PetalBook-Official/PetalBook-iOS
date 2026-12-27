@@ -66,6 +66,40 @@ import UIKit
         #expect(opening.superview == nil)
     }
 
+    /// Each document takes back what the one before said, but not the limit.
+    @Test func aPageThatIsLoadedAgainAndAgainIsNotWaitedForForever() async throws {
+        let opening = Opening(isStill: true, limit: .milliseconds(300))
+        show(opening)
+        try await wait {
+            opening.waits()
+            return opening.superview == nil
+        }
+        #expect(opening.isLeaving && opening.superview == nil)
+    }
+
+    /// Time stands still in its layer, so that neither the end of its motion nor that of its fade is ever told.
+    @Test func theLimitHoldsWithoutTheEndOfAnyMotion() async throws {
+        var times = 0
+        let opening = Opening(isStill: false, limit: .milliseconds(1500)) { times += 1 }
+        opening.layer.speed = 0
+        show(opening)
+        opening.shown()
+        try await Task.sleep(for: .milliseconds(1000))
+        #expect(!opening.isLeaving, "the motion ended, so this shows nothing")
+        try await wait { opening.superview == nil }
+        #expect(opening.isLeaving && opening.superview == nil && times == 1)
+    }
+
+    @Test func theLimitHoldsOutsideAWindow() async throws {
+        var times = 0
+        let opening = Opening(isStill: false, limit: .milliseconds(300)) { times += 1 }
+        show(opening)
+        opening.removeFromSuperview()
+        try await wait { times > 0 }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(opening.isLeaving && times == 1)
+    }
+
     @Test func withLessMotionItOnlyFades() throws {
         let opening = Opening(isStill: true)
         show(opening)

@@ -1,3 +1,4 @@
+import OSLog
 import UIKit
 
 /// What a cold start shows from the first frame on, over the page and the bar: the mark opens, and then stands until the
@@ -52,6 +53,9 @@ import UIKit
         }
     }
 
+    /// When it came, what it waited for and when it went. A line that comes late says that the main thread was busy.
+    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "opening")
+
     let mark = UIView(frame: CGRect(x: 0, y: 0, width: Mark.size, height: Mark.size))
     let bud = Mark.part(about: Mark.budsFoot, (Mark.bud, 0xFFFFFF), (Mark.half, 0xF7B9D8))
     let left = Mark.part(about: Mark.leavesFoot, (Mark.left, 0xFBCFE8))
@@ -60,7 +64,7 @@ import UIKit
     /// When a page that says nothing is waited for no longer.
     private let limit: Duration
     private let gone: () -> Void
-    private var hasStarted = false, isOpen = false, isShown = false
+    private var hasStarted = false, isOpen = false, isShown = false, isGone = false
     private(set) var isLeaving = false
 
     init(isStill: Bool = UIAccessibility.isReduceMotionEnabled, limit: Duration = .seconds(10), gone: @escaping () -> Void = {}) {
@@ -92,9 +96,13 @@ import UIKit
         }
         guard window != nil else { return }
         hasStarted = true
+        Self.log.debug("the mark comes")
         Task { [weak self, limit] in
             try? await Task.sleep(for: limit)
-            self?.shown()
+            self?.isOver()
+            // The fade takes a quarter of a second. Its end is not waited for either.
+            try? await Task.sleep(for: .seconds(1))
+            self?.goes()
         }
         guard !isStill else { return opened() }
         CATransaction.begin()
@@ -124,7 +132,17 @@ import UIKit
     }
 
     private func opened() {
+        Self.log.debug("the mark is open")
         isOpen = true
+        leave()
+    }
+
+    /// The limit: nothing is waited for any longer, neither the page nor the end of the mark's own motion.
+    private func isOver() {
+        guard !isLeaving else { return }
+        Self.log.debug("the limit is reached, mark open: \(self.isOpen, privacy: .public), page shown: \(self.isShown, privacy: .public)")
+        isOpen = true
+        isShown = true
         leave()
     }
 
@@ -140,14 +158,20 @@ import UIKit
     private func leave() {
         guard isOpen, isShown, !isLeaving else { return }
         isLeaving = true
+        Self.log.debug("the mark leaves")
         // A press now is meant for the page that is seen.
         isUserInteractionEnabled = false
         UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
             self.alpha = 0
             if !self.isStill { self.transform = CGAffineTransform(scaleX: 1.12, y: 1.12) }
-        } completion: { _ in
-            self.removeFromSuperview()
-            self.gone()
-        }
+        } completion: { _ in self.goes() }
+    }
+
+    private func goes() {
+        guard !isGone else { return }
+        isGone = true
+        Self.log.debug("the mark is gone")
+        removeFromSuperview()
+        gone()
     }
 }

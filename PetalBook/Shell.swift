@@ -728,6 +728,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// A new document: it says anew what the bar is to show.
     func documentStarts() {
+        Opening.log.debug("a document starts, under the mark: \(self.opening != nil, privacy: .public)")
         pageIsShown = false
         opening?.waits()
         choices.dismiss()

@@ -1,4 +1,5 @@
 import AuthenticationServices
+import OSLog
 import SwiftUI
 import WebKit
 
@@ -9,6 +10,8 @@ enum PlaceKind: String, Sendable { case local, account }
 /// without one, so that what waits to be sent does not wait for its page.
 @MainActor @Observable final class Places {
     static let key = "place"
+    /// The steps from one place to the other.
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "places")
 
     private(set) var shell: ShellController
     @ObservationIgnored private(set) var shown: PlaceKind
@@ -74,11 +77,13 @@ enum PlaceKind: String, Sendable { case local, account }
     func open(_ kind: PlaceKind, at start: URL? = nil) async throws {
         guard kind != shown, !isMoving else { return }
         isMoving = true
+        Self.log.debug("asked for: \(kind.rawValue, privacy: .public)")
         if kind == .local {
             do { _ = try await local.keeper.ready() } catch {
                 isMoving = false
                 throw error
             }
+            Self.log.debug("the engine is ready")
         }
         Task {
             isMoving = false
@@ -108,7 +113,9 @@ enum PlaceKind: String, Sendable { case local, account }
         defer { isMoving = false }
         let old = shell
         if let url = old.page.webView.url, case .file(let file) = AppScheme.route(url), AppScheme.isPage(file) { left[shown] = url }
+        Self.log.debug("the move starts: \(kind.rawValue, privacy: .public)")
         await old.cover()
+        Self.log.debug("the page is covered")
         old.page.close()
         let next = start ?? left[kind] ?? AppScheme.start, new: ShellController
         switch kind {
@@ -124,6 +131,7 @@ enum PlaceKind: String, Sendable { case local, account }
         new.bridge.places = self
         shown = kind
         shell = new
+        Self.log.debug("the move ends: \(kind.rawValue, privacy: .public)")
         if isChosen { defaults.set(kind.rawValue, forKey: Self.key) }
     }
 

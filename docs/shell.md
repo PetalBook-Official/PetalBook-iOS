@@ -110,7 +110,10 @@ At a cold start the mark opens on the brand's magenta and stands until the page 
 - The system's launch screen before it has the same ground and no mark.
 - It goes by itself ten seconds after the start, and when the app's own message
   "The page could not be loaded." comes. A page whose process ends is loaded again,
-  and the mark waits for that load.
+  and the mark waits for that load, within the same ten seconds. At the limit nothing
+  is waited for, not even the end of the mark's own motion.
+- The system's log has each step at debug level, in the categories `opening` and
+  `places`. Lines that all come late mean that the main thread was busy.
 - An interface that never says `app.shown` is covered for those ten seconds: the Core
   in `vendor-web` must have it.
 - The launch screen's color is a second entry in the assets, `Launch`. The system shows
