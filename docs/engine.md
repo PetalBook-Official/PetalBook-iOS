@@ -18,6 +18,7 @@ never opened, and the interface is not told of it. Nobody can change that in the
 | `PetalBook/EngineKeeper.swift` | Whose engine is open, and what the page asks for: `copies.set`, `copies.export`, and the sign-out |
 | `PetalBook/LocalKeeper.swift` | The engine of the pages without an account |
 | `PetalBook/Places.swift` | The two places, and which of them has the page |
+| `PetalBook/Reminders.swift` | The reminders of both places, given to the system |
 | `PetalBook/EngineNetwork.swift` | The engine's requests, with the system's network |
 | `PetalBook/FolderSaver.swift` | The system's window that asks where files are to go |
 | `PetalBook/AppScheme.swift` | Hands `/device/api/…` and `/device/local/api/…` of the page to an engine |
@@ -43,7 +44,7 @@ and `go mod tidy` in `engine/`, then the tests below.
   signs in, the copies of the person before go; what of them was not sent stays on the device until that person is back.
 - **The pages without an account have an engine and a folder of their own:** `Library/Application Support/Pages`, never inside
   `Engine`, so that no sign-out reaches it. It is in the device's own backup, as the pages are nowhere else; only `state` is
-  not, which the engine makes again. Both are marked at every start. Nothing is made before the person opens these pages.
+  not, which the engine makes again. Both are marked at every start, once the engine is open, and as the app is left. Nothing is made before the person opens these pages.
 - **When the page goes from them to the account, their engine is paused once** and goes on: what was typed is then in the
   files, which the account's page can read at `/device/local/api/…`. It may write nothing there but the record of what was
   copied.

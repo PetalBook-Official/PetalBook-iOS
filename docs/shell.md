@@ -145,6 +145,21 @@ engine.
 - **The next start begins in the place that was used last.** If its pages cannot be opened
   then, the account's page comes.
 
+## Reminders
+
+The page hands over the whole list of its place (`reminders.set`, Core's
+`docs/design/apps.md` §7.2; `PetalBook/Reminders.swift`), and the system shows the
+notices, also when the app does not run.
+
+- **The 60 soonest of both places** are given to the system, which keeps 64. The rest
+  follows with the next list, or when the app comes to the front.
+- **The lists** are in `Library/Application Support/Reminders`, in no backup. A sign-out
+  deletes the account's.
+- **A notice** has the to-do's title and the name of its space, as the page sends them.
+  A locked screen shows them as the person's setting for previews says.
+- **Permission** is asked only after a time was set, and once.
+- **A tap** opens the to-do's place at its page, also when it starts the app.
+
 ## Without a connection
 
 Until the phone has an engine:

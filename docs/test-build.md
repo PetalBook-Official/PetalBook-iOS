@@ -46,7 +46,8 @@ Apple's pages were read on 2026-12-24.
 | Encryption | `ITSAppUsesNonExemptEncryption` is `NO`: the app uses only what iOS has, for `https` and to check signatures. **The owner confirms this**: it is a statement to Apple ([rules](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)) |
 | Camera | There |
 | Microphone | Added: "Take Video" in a file field needs it |
-| Location, contacts, notifications | Not used |
+| Notifications | On the device only, for reminders. iOS needs no text for its question, and the app no push entitlement |
+| Location, contacts | Not used |
 | Photo library | Choosing a picture needs no text. Whether iOS offers to save a picture of a page to Photos, which would need one, is open |
 | Privacy policy, answers on data collected, review | Not looked into: for outside testers and the App Store |
 

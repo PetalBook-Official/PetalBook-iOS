@@ -40,7 +40,8 @@ scripts/test-build.sh https://test.example.com:8443
 | 加密 | `ITSAppUsesNonExemptEncryption` 为 `NO`：只使用 iOS 自带的加密，用于 `https` 和检查签名。**需要负责人确认**，因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
 | 相机 | 已有 |
 | 麦克风 | 已补上：文件选择里的“录像”需要它 |
-| 位置、通讯录、通知 | 没有使用 |
+| 通知 | 只有设备自己发出的提醒。iOS 的询问不需要说明文字，App 也不需要推送权限 |
+| 位置、通讯录 | 没有使用 |
 | 照片图库 | 选择图片不需要说明。iOS 是否会提供“把页面里的图片存到照片”还不确定；如果会，就需要一条说明 |
 | 隐私政策、收集哪些数据、审核 | 没有查：外部测试和 App Store 才涉及 |
 

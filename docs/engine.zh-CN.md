@@ -17,6 +17,7 @@ Core 的手机引擎（`client/phone`）把选定的空间保留在设备上，�
 | `PetalBook/EngineKeeper.swift` | 当前打开的是谁的引擎，以及页面要求的事：`copies.set`、`copies.export` 和退出登录 |
 | `PetalBook/LocalKeeper.swift` | 不用账户时那些页面的引擎 |
 | `PetalBook/Places.swift` | 两个位置，以及页面当前属于哪一个 |
+| `PetalBook/Reminders.swift` | 两个位置的提醒，交给系统显示 |
 | `PetalBook/EngineNetwork.swift` | 引擎的请求，走系统的网络 |
 | `PetalBook/FolderSaver.swift` | 询问文件存到哪里的系统窗口 |
 | `PetalBook/AppScheme.swift` | 把页面的 `/device/api/…` 和 `/device/local/api/…` 交给对应的引擎 |
@@ -41,7 +42,7 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
 - **只有一个引擎，属于当前登录的人。** App 启动时就打开，不等网络。换人登录时，前一个人的副本会删除；其中没有发送的
   内容留在设备上，等那个人回来。
 - **不用账户的页面有自己的引擎和目录：**`Library/Application Support/Pages`，绝不放在 `Engine` 里，因此退出登录碰不到它。
-  这些页面别处没有，所以目录进入设备自己的备份；只有 `state` 不进，引擎可以重新生成它。每次启动都会标记这两处。
+  这些页面别处没有，所以目录进入设备自己的备份；只有 `state` 不进，引擎可以重新生成它。每次启动、引擎打开后以及离开 App 时都会标记这两处。
   本人打开这些页面之前，不会创建任何内容。
 - **页面从那里转到账户时，那个引擎会暂停一次再继续：**输入的内容这时都已写进文件，账户的页面可以通过
   `/device/local/api/…` 读取。除了“已复制哪些内容”的记录，账户的页面不能在那里写入任何东西。
