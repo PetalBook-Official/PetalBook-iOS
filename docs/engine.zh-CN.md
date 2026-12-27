@@ -15,9 +15,11 @@ Core 的手机引擎（`client/phone`）把选定的空间保留在设备上，�
 | `PetalBook/Engine.swift` | Swift 这一侧：`Engine`、`Engine.Body` |
 | `PetalBook/EngineLife.swift` | 数据目录，以及进后台时的暂停 |
 | `PetalBook/EngineKeeper.swift` | 当前打开的是谁的引擎，以及页面要求的事：`copies.set`、`copies.export` 和退出登录 |
+| `PetalBook/LocalKeeper.swift` | 不用账户时那些页面的引擎 |
+| `PetalBook/Places.swift` | 两个位置，以及页面当前属于哪一个 |
 | `PetalBook/EngineNetwork.swift` | 引擎的请求，走系统的网络 |
 | `PetalBook/FolderSaver.swift` | 询问文件存到哪里的系统窗口 |
-| `PetalBook/AppScheme.swift` | 把页面的 `/device/api/…` 交给引擎 |
+| `PetalBook/AppScheme.swift` | 把页面的 `/device/api/…` 和 `/device/local/api/…` 交给对应的引擎 |
 
 ## 构建
 
@@ -38,6 +40,11 @@ go.dev 下载，并核对校验值；Core 用 `engine/go.mod` 里的版本。源
   在里面新建的文件受到同样的保护。
 - **只有一个引擎，属于当前登录的人。** App 启动时就打开，不等网络。换人登录时，前一个人的副本会删除；其中没有发送的
   内容留在设备上，等那个人回来。
+- **不用账户的页面有自己的引擎和目录：**`Library/Application Support/Pages`，绝不放在 `Engine` 里，因此退出登录碰不到它。
+  这些页面别处没有，所以目录进入设备自己的备份；只有 `state` 不进，引擎可以重新生成它。每次启动都会标记这两处。
+  本人打开这些页面之前，不会创建任何内容。
+- **页面从那里转到账户时，那个引擎会暂停一次再继续：**输入的内容这时都已写进文件，账户的页面可以通过
+  `/device/local/api/…` 读取。除了“已复制哪些内容”的记录，账户的页面不能在那里写入任何东西。
 - **页面的请求原样交给它：**地址保持原来的写法，正文是原始字节，不带 Cookie 和凭据。只回答窗口里我们自己的页面。
   正文完整读完后才交给引擎；交出去的写入会执行到底，页面放弃请求或离开 App 时也一样。
 - **退出登录从引擎开始。** 有内容没发送而又没有问过本人时，它会拒绝，这时什么都没有发生。选择导出时，先等页面交给引擎的写入都完成，再把文件写到 App 的
@@ -97,6 +104,13 @@ node tools/engine/accept.mjs <模拟器> [read a b c d e f]
 
 ```bash
 TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<模拟器>' -only-testing:PetalBookUITests/EngineUITests DEV_ORIGIN=http://127.0.0.1:8097
+```
+
+进入不用账户的页面再返回，以及中间看到的画面，由 `PlacesUITests` 检查并截图。需要一台没有安装过 App 的模拟器，不需要服务器：
+
+```bash
+xcrun simctl uninstall <模拟器> <App 的标识符>
+xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<模拟器>' -only-testing:PetalBookUITests/PlacesUITests
 ```
 
 ## 测量结果

@@ -14,11 +14,13 @@ never opened, and the interface is not told of it. Nobody can change that in the
 | `engine/lib` | The same as C functions |
 | `scripts/engine.sh` | Builds the library into `vendor-engine/`, which is not committed |
 | `PetalBook/Engine.swift` | The Swift side: `Engine`, `Engine.Body` |
-| `PetalBook/EngineLife.swift` | The folder, and the pause in the background |
+| `PetalBook/EngineLife.swift` | The folders, and the pause in the background |
 | `PetalBook/EngineKeeper.swift` | Whose engine is open, and what the page asks for: `copies.set`, `copies.export`, and the sign-out |
+| `PetalBook/LocalKeeper.swift` | The engine of the pages without an account |
+| `PetalBook/Places.swift` | The two places, and which of them has the page |
 | `PetalBook/EngineNetwork.swift` | The engine's requests, with the system's network |
 | `PetalBook/FolderSaver.swift` | The system's window that asks where files are to go |
-| `PetalBook/AppScheme.swift` | Hands `/device/api/…` of the page to the engine |
+| `PetalBook/AppScheme.swift` | Hands `/device/api/…` and `/device/local/api/…` of the page to an engine |
 
 ## Building
 
@@ -39,6 +41,12 @@ and `go mod tidy` in `engine/`, then the tests below.
   backups, and as readable from the first unlock on. What is made in it is protected like it.
 - **One engine, for whoever is signed in.** It is opened as the app starts, and no network is waited for. When somebody else
   signs in, the copies of the person before go; what of them was not sent stays on the device until that person is back.
+- **The pages without an account have an engine and a folder of their own:** `Library/Application Support/Pages`, never inside
+  `Engine`, so that no sign-out reaches it. It is in the device's own backup, as the pages are nowhere else; only `state` is
+  not, which the engine makes again. Both are marked at every start. Nothing is made before the person opens these pages.
+- **When the page goes from them to the account, their engine is paused once** and goes on: what was typed is then in the
+  files, which the account's page can read at `/device/local/api/…`. It may write nothing there but the record of what was
+  copied.
 - **The page's requests go to it as they are:** the address as it was written, the body as bytes, no cookie and no credential.
   Only our page in the window itself is answered. A body is read whole before the engine sees any of it, and a write that was
   handed over runs to its end, also when the page gives it up or the app is left.
@@ -106,6 +114,14 @@ window for the files, which is given up once, is `EngineUITests`, with the same 
 
 ```bash
 TEST_RUNNER_ENGINE_SERVER=http://127.0.0.1:8097 xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<simulator>' -only-testing:PetalBookUITests/EngineUITests DEV_ORIGIN=http://127.0.0.1:8097
+```
+
+The way into the pages without an account and back, with pictures of what is seen between them, is `PlacesUITests`. It
+needs a simulator without the app, and no server:
+
+```bash
+xcrun simctl uninstall <simulator> <the app's identifier>
+xcodebuild test -project PetalBook.xcodeproj -scheme PetalBookUITests -destination 'id=<simulator>' -only-testing:PetalBookUITests/PlacesUITests
 ```
 
 ## Measured

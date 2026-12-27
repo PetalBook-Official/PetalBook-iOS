@@ -29,7 +29,8 @@ The app contains Core's complete web interface and opens it at
 carries the requests, because iOS allows no handler for `https`:
 
 - `/api/…` goes to the official server.
-- `/device/api/…` goes to the engine, once the phone has one.
+- `/device/api/…` goes to the engine of the place that is shown, where the build has one
+  ([`engine.md`](engine.md)).
 - Everything else is a file of the interface.
 
 For safety:
@@ -126,6 +127,23 @@ Welcome and sign-in are one view, from Core ([request 22](core-requests.md)).
 There is nothing to choose or type about the server. A small link, "Use on this
 device without an account", comes only once the phone has an engine, and so does
 the question whether to keep the personal space on the device.
+
+## Two places
+
+The pages with an account and those on this device alone are two places
+(Core's `docs/design/apps.md` §6.8; `PetalBook/Places.swift`), where the build has the
+engine.
+
+- **One page at a time.** Each place has a web storage of its own, so a sign-out clears
+  nothing of the other. In the place without an account nothing is sent to a server, and
+  the interface is told of no call that has to do with an account.
+- **From one to the other** the opening's ground comes over the page, and the next page
+  begins under the opening as at a cold start. A place that cannot be opened leaves the
+  page as it is.
+- **The account goes on** while the other place is shown: its sign-in is renewed, and its
+  engine sends what waits.
+- **The next start begins in the place that was used last.** If its pages cannot be opened
+  then, the account's page comes.
 
 ## Without a connection
 
