@@ -77,7 +77,7 @@ import WebKit
           const isUnsent = (key, value) => {
             if (key === 'app.cleared') return true
             \(stored == .everything ? "return false" : "")
-            if (/^pb\\.(source|capture|template-draft|todo-out)\\./.test(key)) return true
+            if (/^pb\\.(source|capture|template-draft|todo-out|note-sent)\\./.test(key)) return true
             if (!/^pb\\.draft\\d*\\./.test(key)) return false
             try { return typeof JSON.parse(value).confirmed !== 'string' } catch { return true }
           }
