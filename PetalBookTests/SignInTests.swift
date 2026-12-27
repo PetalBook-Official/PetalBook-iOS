@@ -244,13 +244,14 @@ private final class SignInServer: @unchecked Sendable {
         localStorage.setItem('pb.space', 'x')
         localStorage.setItem('pb.capture.u1', 'typed')
         localStorage.setItem('pb.source.a', 'typed')
+        localStorage.setItem('pb.todo-out.u1', '[{}]')
         localStorage.setItem('pb.draft2.a', JSON.stringify({ text: 'typed' }))
         localStorage.setItem('pb.draft2.b', JSON.stringify({ text: 'sent', confirmed: 'v1' }))
         sessionStorage.setItem('t', '1')
         """
     private static let left = "return Object.keys(localStorage).sort().join() + '|' + sessionStorage.length"
-    private static let all = "pb.capture.u1,pb.draft2.a,pb.draft2.b,pb.source.a,pb.space|1"
-    private static let unsent = "pb.capture.u1,pb.draft2.a,pb.source.a|0"
+    private static let all = "pb.capture.u1,pb.draft2.a,pb.draft2.b,pb.source.a,pb.space,pb.todo-out.u1|1"
+    private static let unsent = "pb.capture.u1,pb.draft2.a,pb.source.a,pb.todo-out.u1|0"
 
     @Test func signingOut() async throws {
         let server = try await SignInServer(), app = try await App(server)
@@ -396,7 +397,7 @@ private final class SignInServer: @unchecked Sendable {
         for _ in 0..<100 where server.heads("/oauth/revoke").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(server.heads("/oauth/revoke").first?.contains("token=\(first!)&") == true)
         #expect(try app.kept.device()?.user == "u2")
-        #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.source.a|1")
+        #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.source.a,pb.todo-out.u1|1")
         #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
     }
 

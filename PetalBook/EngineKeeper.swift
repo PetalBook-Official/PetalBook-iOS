@@ -5,7 +5,7 @@ import UIKit
 /// Has the engine of whoever is signed in: one at a time, from the start of the app on, without waiting for a network. It is
 /// told of every sign-in, and of the end of one.
 @MainActor final class EngineKeeper {
-    enum Refusal: Error { case unsent, canceled, failed }
+    enum Refusal: Error { case unsent, canceled, failed, diskFull }
 
     /// What a sign-out does with changes that the server does not have.
     enum Changes: String { case send, export, discard }
@@ -173,6 +173,8 @@ import UIKit
             }
         } catch let failure as Engine.Failure where failure.code == .unsent {
             throw Refusal.unsent
+        } catch let failure as Engine.Failure where failure.code == .diskFull {
+            throw Refusal.diskFull
         } catch let failure as Engine.Failure where failure.code == .noCopy && !keep {
         } catch {
             Self.report("a copy was not set", error)

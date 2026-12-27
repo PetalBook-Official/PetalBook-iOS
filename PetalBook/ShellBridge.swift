@@ -3,7 +3,7 @@ import WebKit
 
 /// `window.petalbookShell`, the contract with the web: Core's `docs/design/apps.md` §7. Only what is made is listed.
 @MainActor final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
-    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled }
+    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, diskFull = "disk_full" }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
     static let calls = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers"] + account + copies + (NavEntry.all.isEmpty ? [] : ["nav.bar", "nav.page", "menu.choose"])
@@ -184,6 +184,7 @@ import WebKit
     private static func refusal(_ error: any Error) -> Refusal {
         switch error as? EngineKeeper.Refusal {
         case .unsent: .unsent
+        case .diskFull: .diskFull
         case .canceled: .canceled
         case .failed: .failed
         case nil: error as? Refusal ?? .failed
