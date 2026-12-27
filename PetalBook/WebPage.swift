@@ -164,6 +164,7 @@ final class WebPageModel: NSObject {
         webView = EditorWebView(frame: old.frame, configuration: configuration)
         prepare()
         replaced(old)
+        scheme?.leave(old)
         go(to: url)
     }
 
@@ -173,6 +174,7 @@ final class WebPageModel: NSObject {
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
+        scheme?.leave(webView)
     }
 
     func load(_ url: URL) {

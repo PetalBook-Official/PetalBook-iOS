@@ -18,6 +18,8 @@ import WebKit
     private struct Forwarded {
         let task: any WKURLSchemeTask
         let transfer: URLSessionDataTask
+        /// The web view that asked.
+        let page: ObjectIdentifier
         /// That it was sent with.
         let secret: String?
         /// An answer that may say that the server no longer knows the sign-in: the page is told once it is read.
@@ -40,7 +42,9 @@ import WebKit
     var localEngine: () async -> Engine? = { nil }
     /// How many writes of the page's `engine` is at.
     private(set) var writing = 0
-    private var asked: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var asked: [ObjectIdentifier: (work: Task<Void, Never>, page: ObjectIdentifier)] = [:]
+    /// Web views that were given up. What they still ask is not answered.
+    private let left = NSHashTable<WKWebView>.weakObjects()
     /// What was fetched for somebody who signed out is not kept.
     var person = 0
 
@@ -48,7 +52,9 @@ import WebKit
     private let server: URL
     let cookies: ServerCookies
     /// Asked for before the cookies were there.
-    private var early: [any WKURLSchemeTask] = []
+    private var early: [(task: any WKURLSchemeTask, page: ObjectIdentifier)] = []
+    /// How many of the pages' requests still wait for an answer.
+    var waiting: Int { asked.count + early.count + byTask.count }
     /// Of the interface that is shown; another folder only when a new interface does not start.
     var files: URL
     private var byTransfer: [Int: Forwarded] = [:]
@@ -131,14 +137,16 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        guard !left.contains(webView) else { return }
         guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        let page = ObjectIdentifier(webView)
         #if DEBUG
         if url.path() == "/probe-native/memory" { return answer(task, status: 200, type: "application/json", Data(MemoryMeter.shared.report().utf8)) }
         #endif
         switch Self.carrier(url, task.request.httpMethod ?? "GET", in: place) {
-        case .server: forward(task)
-        case .engine: ask(task, isLocal: false)
-        case .localEngine: ask(task, isLocal: true)
+        case .server: forward(task, page)
+        case .engine: ask(task, page, isLocal: false)
+        case .localEngine: ask(task, page, isLocal: true)
         case .file(let path): serve(path, to: task)
         case .refused: refuse(task)
         case .none: answer(task, status: 404, type: "text/plain", Data())
@@ -147,10 +155,24 @@ import WebKit
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         // A task that was stopped must not be told anything more: WebKit raises an exception.
-        early.removeAll { $0 === task }
-        if let asked = asked.removeValue(forKey: ObjectIdentifier(task)) { return asked.cancel() }
+        early.removeAll { $0.task === task }
+        if let asked = asked.removeValue(forKey: ObjectIdentifier(task)) { return asked.work.cancel() }
         guard let id = byTask.removeValue(forKey: ObjectIdentifier(task)) else { return }
         byTransfer.removeValue(forKey: id)?.transfer.cancel()
+    }
+
+    /// The web view goes, and WebKit need not say so for each of its tasks: from here on none of them is told anything, which
+    /// would end the app. What was being written goes on, as the page may have said it on its way out.
+    func leave(_ webView: WKWebView) {
+        left.add(webView)
+        let page = ObjectIdentifier(webView)
+        early.removeAll { $0.page == page }
+        asked = asked.filter { $0.value.page != page }
+        for (id, forwarded) in byTransfer where forwarded.page == page {
+            byTransfer[id] = nil
+            byTask[ObjectIdentifier(forwarded.task)] = nil
+            if ["GET", "HEAD"].contains(forwarded.task.request.httpMethod ?? "GET") { forwarded.transfer.cancel() }
+        }
     }
 
     // MARK: Files
@@ -220,13 +242,13 @@ import WebKit
         return .init(method: original.httpMethod ?? "GET", path: path + query, header: header)
     }
 
-    private func ask(_ task: any WKURLSchemeTask, isLocal: Bool) {
+    private func ask(_ task: any WKURLSchemeTask, _ page: ObjectIdentifier, isLocal: Bool) {
         guard Self.mayAskDevice(task.request), let request = Self.engineRequest(for: task.request) else {
             return answer(task, status: 404, type: "text/plain", Data())
         }
         let id = ObjectIdentifier(task), body = task.request.httpBody, stream = Handed(task.request.httpBodyStream)
         let isWrite = !["GET", "HEAD"].contains(request.method)
-        asked[id] = Task {
+        let work = Task {
             /// WebKit raises an exception when a task is told something after it was stopped.
             @MainActor func end(_ tell: () -> Void) {
                 if asked[id] != nil, !Task.isCancelled { asked[id] = nil; tell() }
@@ -260,6 +282,8 @@ import WebKit
                 end { task.didFailWithError(URLError(.cannotLoadFromNetwork)) }
             }
         }
+        // Before it begins: that is only once this has returned.
+        asked[id] = (work, page)
     }
 
     /// What was handed over is written to the end, also when the page no longer waits or the app is left.
@@ -363,26 +387,26 @@ import WebKit
         return file
     }
 
-    private func forward(_ task: any WKURLSchemeTask) {
+    private func forward(_ task: any WKURLSchemeTask, _ page: ObjectIdentifier) {
         guard cookies.isReady else {
-            early.append(task)
+            early.append((task, page))
             if early.count == 1 {
                 Task {
                     await cookies.ready()
                     let all = early
                     early = []
-                    all.forEach(forward)
+                    for one in all { forward(one.task, one.page) }
                 }
             }
             return
         }
-        send(task, secret: attempt?.secret)
+        send(task, page, secret: attempt?.secret)
     }
 
-    private func send(_ task: any WKURLSchemeTask, secret: String?) {
+    private func send(_ task: any WKURLSchemeTask, _ page: ObjectIdentifier, secret: String?) {
         guard let request = Self.request(for: task.request, server: server, secret: secret) else { return task.didFailWithError(URLError(.badURL)) }
         let transfer = session.dataTask(with: request)
-        byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer, secret: secret)
+        byTransfer[transfer.taskIdentifier] = Forwarded(task: task, transfer: transfer, page: page, secret: secret)
         byTask[ObjectIdentifier(task)] = transfer.taskIdentifier
         transfer.resume()
     }
@@ -419,7 +443,7 @@ import WebKit
         if attempt?.secret == forwarded.secret { attempt = nil }
         guard forwarded.task.request.httpMethod ?? "GET" == "GET" else { return false }
         byTransfer[id] = nil
-        send(forwarded.task, secret: nil)
+        send(forwarded.task, forwarded.page, secret: nil)
         return true
     }
 

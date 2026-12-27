@@ -39,7 +39,10 @@ import OSLog
                 let place = try LocalFolder.prepare(folder)
                 let new = try await Engine.openLocal(in: place, language: language())
                 engine = new
-                life = EngineLife(new)
+                // The engine may have made `state` anew, now or later. The system backs up while the app is not in front.
+                let mark = { [folder] in _ = try? LocalFolder.prepare(folder) }
+                mark()
+                life = EngineLife(new, leaves: mark)
                 return new
             } catch {
                 // The code alone: what an error says may name files.

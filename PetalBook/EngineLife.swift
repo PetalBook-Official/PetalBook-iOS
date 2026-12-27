@@ -22,8 +22,9 @@ enum EngineFolder {
 enum LocalFolder {
     static let standard = URL.applicationSupportDirectory.appending(path: "Pages", directoryHint: .isDirectory)
 
-    /// Makes the folder, and says at every start that it is in the device's own backup, as its pages are nowhere else. Only
-    /// `state` is not: the engine makes it again from the files. Both can be read from the first unlock on.
+    /// Makes the folder, and says each time that it is in the device's own backup, as its pages are nowhere else. Only
+    /// `state` is not: the engine makes it again from the files. A folder that is made anew does not know that
+    /// any more. Both can be read from the first unlock on.
     static func prepare(_ folder: URL = standard) throws -> URL {
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         let state = folder.appending(path: "state", directoryHint: .isDirectory)
@@ -60,13 +61,16 @@ enum LocalFolder {
 /// front.
 @MainActor final class EngineLife: NSObject {
     private let engine: Engine
+    private let leaves: () -> Void
     private(set) var pausing: Task<Void, Never>?
     /// The app is in the background, where the engine stays paused.
     private(set) var isAway = false
     private var time = UIBackgroundTaskIdentifier.invalid
 
-    init(_ engine: Engine) {
+    /// `leaves`: what else is to be done as the app is left.
+    init(_ engine: Engine, leaves: @escaping () -> Void = {}) {
         self.engine = engine
+        self.leaves = leaves
         super.init()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(left), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -83,6 +87,7 @@ enum LocalFolder {
         endTime()
         // At once: a task may begin only when the app is in front again.
         engine.event(.inBackground)
+        leaves()
         let pausing = Task { [engine] in
             try? await engine.quiet()
             if !Task.isCancelled { endTime() }
