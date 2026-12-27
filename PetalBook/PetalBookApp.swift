@@ -6,24 +6,29 @@ struct PetalBookApp: App {
     #if DEBUG
     @UIApplicationDelegateAdaptor(DebugActions.self) private var debugActions
     #endif
-    @State private var places: Places
+    /// Made here and not in `init`: that runs before there is a `UIApplication`, and SwiftUI makes this one only once there
+    /// is. What has gestures, as the web view, must not be older than the application.
+    @State private var places = Places()
     /// The system does not hold it.
     private let taps: NoticeTaps
+    private let tapped: TappedNotice
 
     init() {
-        let places = Places()
-        let taps = NoticeTaps { [weak places] kind, path in
-            guard let places else { return }
-            Task { await places.follow(path, in: kind) }
-        }
+        let tapped = TappedNotice(), taps = NoticeTaps { place, path in tapped.take(place, path) }
         UNUserNotificationCenter.current().delegate = taps
+        self.tapped = tapped
         self.taps = taps
-        _places = State(initialValue: places)
     }
 
     var body: some Scene {
         WindowGroup {
             PlaceView(places: places)
+                .onAppear {
+                    tapped.lead { [weak places = places] kind, path in
+                        guard let places else { return }
+                        Task { await places.follow(path, in: kind) }
+                    }
+                }
         }
         .commands {
             CommandGroup(before: .sidebar) {

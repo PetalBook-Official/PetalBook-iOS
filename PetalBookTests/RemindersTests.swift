@@ -213,6 +213,19 @@ actor FakeNotices: Notices {
         #expect(await notices.added == 0)
     }
 
+    @Test func aTapThatStartsTheAppWaitsForThePage() {
+        let tapped = TappedNotice()
+        var led: [String] = []
+        tapped.take(.local, "/a")
+        tapped.take(.account, "/b")
+        tapped.lead { led.append("\($0.rawValue) \($1)") }
+        // The last one, and once.
+        #expect(led == ["account /b"])
+        tapped.lead { led.append("\($0.rawValue) \($1)") }
+        tapped.take(.local, "/c")
+        #expect(led == ["account /b", "local /c"])
+    }
+
     // MARK: What WebKit is told
 
     @Test func aWebViewThatWasLeftIsToldNothingMore() async throws {

@@ -247,6 +247,24 @@ struct SystemNotices: Notices {
     }
 }
 
+/// Where a tapped notice leads. The tap that starts the app may come before there is a page, and waits for it.
+@MainActor final class TappedNotice {
+    private var go: ((PlaceKind, String) -> Void)?
+    private var waiting: (PlaceKind, String)?
+
+    nonisolated init() {}
+
+    func take(_ place: PlaceKind, _ path: String) {
+        if let go { go(place, path) } else { waiting = (place, path) }
+    }
+
+    func lead(_ go: @escaping (PlaceKind, String) -> Void) {
+        self.go = go
+        if let (place, path) = waiting { go(place, path) }
+        waiting = nil
+    }
+}
+
 /// Hears of a notice that was tapped, and has them shown with the app in front too. It has to be there before the app has
 /// started, or the tap that started it is lost. The system calls it on any thread.
 final class NoticeTaps: NSObject, UNUserNotificationCenterDelegate {
