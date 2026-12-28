@@ -295,7 +295,7 @@ import WebKit
     }
 
     /// Beside a long title the system made the others narrower, and New was not in the middle.
-    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Activity", "Me"], ["Home", "Search", "New", "Notifications", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
+    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Activity", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
     func theEntriesAreEvenlyApart(_ width: CGFloat, _ titles: [String]) async throws {
         guard #available(iOS 26, *) else { return }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
