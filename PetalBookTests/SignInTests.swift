@@ -264,6 +264,7 @@ private final class SignInServer: @unchecked Sendable {
     private static let fill = """
         localStorage.setItem('pb.space', 'x')
         localStorage.setItem('pb.capture.u1', 'typed')
+        localStorage.setItem('pb.keep-asked.u1', '1')
         localStorage.setItem('pb.source.a', 'typed')
         localStorage.setItem('pb.note-sent.u1', '{}')
         localStorage.setItem('pb.todo-out.u1', '[{}]')
@@ -272,8 +273,8 @@ private final class SignInServer: @unchecked Sendable {
         sessionStorage.setItem('t', '1')
         """
     private static let left = "return Object.keys(localStorage).sort().join() + '|' + sessionStorage.length"
-    private static let all = "pb.capture.u1,pb.draft2.a,pb.draft2.b,pb.note-sent.u1,pb.source.a,pb.space,pb.todo-out.u1|1"
-    private static let unsent = "pb.capture.u1,pb.draft2.a,pb.note-sent.u1,pb.source.a,pb.todo-out.u1|0"
+    private static let all = "pb.capture.u1,pb.draft2.a,pb.draft2.b,pb.keep-asked.u1,pb.note-sent.u1,pb.source.a,pb.space,pb.todo-out.u1|1"
+    private static let unsent = "pb.capture.u1,pb.draft2.a,pb.keep-asked.u1,pb.note-sent.u1,pb.source.a,pb.todo-out.u1|0"
 
     @Test func signingOut() async throws {
         let server = try await SignInServer(), app = try await App(server)
@@ -306,7 +307,7 @@ private final class SignInServer: @unchecked Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("x".utf8).write(to: file)
         _ = try await bridge.answerOfAccount("account.signOut", ["keep": keep])
-        #expect(try await app.run(Self.left) == (keep ? Self.all : "|0"))
+        #expect(try await app.run(Self.left) == (keep ? Self.all : "pb.keep-asked.u1|0"))
         #expect(await app.store.httpCookieStore.allCookies().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: file.path()))
         #expect(await app.signIn.renew() == .ended)
@@ -419,7 +420,7 @@ private final class SignInServer: @unchecked Sendable {
         for _ in 0..<100 where server.heads("/oauth/revoke").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(server.heads("/oauth/revoke").first?.contains("token=\(first!)&") == true)
         #expect(try app.kept.device()?.user == "u2")
-        #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.note-sent.u1,pb.source.a,pb.todo-out.u1|1")
+        #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.keep-asked.u1,pb.note-sent.u1,pb.source.a,pb.todo-out.u1|1")
         #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
     }
 
@@ -907,7 +908,7 @@ private final class SignInServer: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(300))
         #expect(app.clearing.isUnderWay && app.clearing.isSignedOut)
         let next = try await App(server, after: app, written: .milliseconds(10))
-        #expect(try await next.run(Self.left) == "app.cleared|0")
+        #expect(try await next.run(Self.left) == "app.cleared,pb.keep-asked.u1|0")
         try await until { !next.clearing.isUnderWay }
     }
 
