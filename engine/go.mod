@@ -2,7 +2,7 @@ module petalbook.app/ios/engine
 
 go 1.27
 
-replace petalbook.app/core => github.com/PetalBook-Official/PetalBook-Core v0.3.1-0.20261227151553-1fb3f5d6dae2
+replace petalbook.app/core => github.com/PetalBook-Official/PetalBook-Core v0.3.1-0.20261228004754-56760066265e
 
 require petalbook.app/core v0.0.0-00010101000000-000000000000
 
