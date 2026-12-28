@@ -295,7 +295,7 @@ import WebKit
     }
 
     /// Beside a long title the system made the others narrower, and New was not in the middle.
-    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Notifications", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
+    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Activity", "Me"], ["Home", "Search", "New", "Notifications", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
     func theEntriesAreEvenlyApart(_ width: CGFloat, _ titles: [String]) async throws {
         guard #available(iOS 26, *) else { return }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -323,6 +323,15 @@ import WebKit
         let gaps = zip(middles.dropFirst(), middles).map { $0 - $1 }
         #expect(gaps.max()! - gaps.min()! < 1, "\(gaps)")
         func labels(_ view: UIView) -> [UILabel] { [view as? UILabel].compactMap(\.self) + view.subviews.flatMap(labels) }
+        // The capsule of an entry (its frame) stays clear of the words beside it.
+        let frames = try #require(bar.items).map { $0.frame(in: bar)! }
+        let words = zip(titles, ShellRules.evenTitles(titles, in: width)).map { name, title in
+            (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: title.size, weight: .semibold)]).width
+        }
+        for index in frames.indices.dropLast() {
+            #expect(frames[index + 1].minX > frames[index].midX + words[index] / 2, "\(titles[index + 1]) over \(titles[index]): \(frames) \(words)")
+            #expect(frames[index].maxX < frames[index + 1].midX - words[index + 1] / 2, "\(titles[index]) over \(titles[index + 1]): \(frames) \(words)")
+        }
         for label in labels(bar) { #expect(label.bounds.width > label.intrinsicContentSize.width - 1.5, "cut: \(label.text ?? "") \(label.bounds.width)") }
     }
 
@@ -330,8 +339,8 @@ import WebKit
         let shell = Shell.make()
         shell.loadViewIfNeeded()
         #expect(try #require(shell.tabBar.items).map(\.accessibilityLabel) == NavEntry.all.map(\.title))
-        let even = ShellRules.evenTitles(["Me", "Notifications"], in: 440)
-        #expect(even[1] == .init(text: "Notifications") && even[0].text.trimmingCharacters(in: .whitespaces) == "Me" && even[0].text.count > 10)
+        let even = ShellRules.evenTitles(["Me", "Activity"], in: 440)
+        #expect(even[1] == .init(text: "Activity") && even[0].text.trimmingCharacters(in: .whitespaces) == "Me" && even[0].text.count > 10)
         #expect(ShellRules.evenTitles(["Home", "Search", "New", "Notifications", "Me"], in: 320)[3].size < 8)
     }
 

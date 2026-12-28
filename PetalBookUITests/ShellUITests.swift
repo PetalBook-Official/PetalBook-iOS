@@ -57,9 +57,9 @@ import XCTest
         waitForBar(true, "no bar after the document")
         XCTAssertTrue(entry("Home").isSelected)
 
-        entry("Notifications").tap()
-        XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
-        XCTAssertTrue(entry("Notifications").isSelected)
+        entry("Activity").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Activity"].waitForExistence(timeout: 30))
+        XCTAssertTrue(entry("Activity").isSelected)
         shot("notifications")
 
         entry("Me").tap()
@@ -94,7 +94,7 @@ import XCTest
         waitForBar(true, "no bar at home")
         let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quick note'")).firstMatch
         // Asked first: the bar at the side is hidden from the test while the menu is open.
-        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
+        let frames = ["Home", "Search", "New", "Activity", "Me"].map { entry($0).frame }
         entry("New").tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5), "no menu")
         for frame in frames { XCTAssertFalse(frame.intersects(note.frame), "the menu is over the bar: \(frame)") }
@@ -121,7 +121,7 @@ import XCTest
         app.useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         waitForBar(true, "no entries on a page")
-        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
+        let frames = ["Home", "Search", "New", "Activity", "Me"].map { entry($0).frame }
         for frame in frames {
             XCTAssertTrue(frame.width >= 44 && frame.height >= 44, "too small to press: \(frame)")
             XCTAssertTrue(frame.minX >= body.frame.maxX, "over the text: \(frame)")
@@ -132,9 +132,9 @@ import XCTest
         XCTAssertEqual(frames.map(\.minY), frames.map(\.minY).sorted())
         XCTAssertEqual(Set(frames.map { $0.minX.rounded() }).count, 1, "not one above the other")
         shot("duo-bar")
-        entry("Notifications").tap()
-        XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
-        XCTAssertTrue(entry("Notifications").isSelected)
+        entry("Activity").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Activity"].waitForExistence(timeout: 30))
+        XCTAssertTrue(entry("Activity").isSelected)
     }
 
     func testTheBarGivesWayToTheKeyboard() throws {

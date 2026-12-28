@@ -186,7 +186,7 @@ without Git.
 
 ## Navigation
 
-- **Bottom bar (iPhone):** Home, Search, New (quick capture), Notifications, Me.
+- **Bottom bar (iPhone):** Home, Search, New (quick capture), Activity, Me.
   Calendar and to-dos open from Home, so a new feature does not change the bar.
 - **Closed iPhone Duo:** the same entries in the system's own bar at the side, under the
   clock. When the web hides it, it goes at once; it fades in when it returns.
