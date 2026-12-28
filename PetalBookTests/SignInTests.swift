@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import UIKit
 import WebKit
 @testable import PetalBook
 
@@ -82,6 +83,8 @@ private final class SignInServer: @unchecked Sendable {
         let folder: URL
         let store: WKWebsiteDataStore
         let sheet = FakeSheet(), apple = FakeApple(), scheme: AppScheme, account: Account, signIn: SignIn, clearing: Clearing, web: WKWebView
+        /// As in the app: the system puts the process of a page that is in no window to sleep, and then it answers nothing.
+        private let window: UIWindow
         var told: [String?] = []
         var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")) }
 
@@ -102,12 +105,18 @@ private final class SignInServer: @unchecked Sendable {
             clearing.written = written
             signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
             signIn.goOn(configuration.userContentController)
-            web = WKWebView(frame: .zero, configuration: configuration)
+            web = WKWebView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), configuration: configuration)
+            window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+            window.rootViewController = UIViewController()
+            window.rootViewController?.view.addSubview(web)
+            window.isHidden = false
             clearing.page = { [weak web] in web }
             signIn.changed = { [weak self] in self?.told.append($0) }
             web.load(URLRequest(url: AppScheme.start))
             for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
         }
+
+        isolated deinit { window.isHidden = true }
 
         func run(_ script: String) async throws -> String? { try await web.callAsyncJavaScript(script, contentWorld: .page) as? String }
 
@@ -142,7 +151,7 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.clearing.isUnderWay)
         let next = try await App(server, after: app, written: .milliseconds(10))
         for _ in 0..<1500 where next.clearing.isUnderWay { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(!next.clearing.isUnderWay)
+        #expect(!next.clearing.isUnderWay, "loading: \(next.web.isLoading), at \(next.web.url?.absoluteString ?? "nothing")")
     }
 
     // MARK: Beginning and finishing
