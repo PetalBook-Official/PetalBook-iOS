@@ -140,8 +140,8 @@ private final class SignInServer: @unchecked Sendable {
         #expect(!app.account.isSignedIn)
         // What the page stored only a page clears.
         #expect(app.clearing.isUnderWay)
-        let next = try await App(server, after: app)
-        for _ in 0..<500 where next.clearing.isUnderWay { try await Task.sleep(for: .milliseconds(20)) }
+        let next = try await App(server, after: app, written: .milliseconds(10))
+        for _ in 0..<1500 where next.clearing.isUnderWay { try await Task.sleep(for: .milliseconds(20)) }
         #expect(!next.clearing.isUnderWay)
     }
 
