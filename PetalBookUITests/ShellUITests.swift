@@ -149,6 +149,44 @@ import XCTest
         waitForBar(true, "no bar after the keyboard")
     }
 
+    /// A sheet goes above the keyboard, and what is behind it stays where it is: at the top of Home, and with Home scrolled.
+    func testThePageBehindASheetStaysAsTheKeyboardComes() throws {
+        try onlyInANarrowWindow()
+        _ = app.signIn()
+        waitForBar(true, "no bar at home")
+        let web = app.webViews
+        let capsule = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Switch'")).firstMatch
+        let field = web.textFields["Space name"]
+        for place in ["top", "scrolled"] {
+            if place == "scrolled" { app.swipeUp(velocity: .slow) }
+            sleep(1)
+            XCTAssertTrue(capsule.waitForExistence(timeout: 5), "no capsule")
+            capsule.tap()
+            web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'New space'")).firstMatch.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "no sheet")
+            sleep(1)
+            shot("sheet-\(place)")
+            // A page behind a dialog is hidden from the test: the pictures are compared, above the sheet.
+            let before = strip()
+            field.tap()
+            app.waitForKeyboard()
+            sleep(1)
+            shot("sheet-\(place)-keyboard")
+            XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY, "the field is under the keyboard")
+            XCTAssertEqual(strip(), before, "\(place): the page behind moved")
+            web.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            sleep(1)
+        }
+    }
+
+    /// The pixels of the page's first row, below the clock.
+    private func strip() -> Data? {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let row = CGRect(x: 0, y: image.height * 8 / 100, width: image.width, height: image.height * 6 / 100)
+        return image.cropping(to: row).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
     /// The window turned, then made narrow by its corner, while a page is open.
     func testAWindowOfAnotherWidthKeepsThePage() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
