@@ -143,7 +143,7 @@ enum ShellRules {
         }
         // An entry has this much of the bar, measured at 320 to 440 pt (iOS 27.2). The capsule of the selected one is about
         // 32 pt wider than its title: it may reach over the end of its share, but never to the title beside it.
-        let room = (bar - 70) / CGFloat(max(titles.count, 1)) - 18
+        let room = (bar - 70) / CGFloat(max(titles.count, 1)) - 21
         let wide = min(titles.map { width($0) }.max() ?? 0, room), space = "\u{200A}", pair = width(space + space)
         return titles.map { title in
             let own = width(title)
