@@ -99,7 +99,8 @@ import WebKit
     }
 
     @Test(arguments: [("a.txt", "a.txt"), ("x/a.txt", "a.txt"), ("..", "file"), ("/", "file"), ("a\u{0}b\n.txt", "ab.txt"),
-                      ("..\u{202E}txt.exe", "..txt.exe")])
+                      ("..\u{202E}txt.exe", "..txt.exe"),
+                      ("a.exe\u{2028}b\u{2029}.txt", "a.exeb.txt")])
     func aNameStaysAFileName(_ name: String, _ kept: String) {
         #expect(SendOut.fileName(name) == kept)
     }
@@ -336,6 +337,55 @@ import WebKit
         let asked = Task { await share(["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]) }
         for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         shell.bridge.documentEnds()
+        #expect(await asked.value == "failed")
+        #expect(sheet == nil)
+    }
+
+    /// What is asked while something else is still going: the sheet waits for it, and this can happen meanwhile.
+    private func sharedBehindADialog(_ payload: [String: Any], then happens: () async -> Void) async throws -> String {
+        shell.present(UIViewController(), animated: false)
+        let asked = Task { await share(payload) }
+        if payload["files"] != nil {
+            for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        await happens()
+        await close()
+        return await asked.value
+    }
+
+    private static let sent: [[String: Any]] = [["text": "a"], ["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]]
+
+    /// The window goes to the other place: the sheet of this one's page must not come over it.
+    @Test(arguments: [0, 1]) func switchingThePlaceEndsWhatIsBeingSent(_ which: Int) async throws {
+        SendFolder.sweep(.temporaryDirectory, now: nil)
+        server.set("/api/spaces/s/files/a", .data(Data("a".utf8)))
+        #expect(try await sharedBehindADialog(Self.sent[which]) { await shell.cover() } == "failed")
+        #expect(sheet == nil && folders().isEmpty)
+    }
+
+    /// Whoever asked has signed out: nothing of theirs is shown.
+    @Test(arguments: [0, 1]) func signingOutEndsWhatIsBeingSent(_ which: Int) async throws {
+        SendFolder.sweep(.temporaryDirectory, now: nil)
+        server.set("/api/spaces/s/files/a", .data(Data("a".utf8)))
+        #expect(try await sharedBehindADialog(Self.sent[which]) { shell.page.scheme?.person += 1 } == "failed")
+        #expect(sheet == nil && folders().isEmpty)
+    }
+
+    /// The old page goes on running while the other place comes: what it asks for then is refused.
+    @Test func nothingIsSentOnceTheOtherPlaceComes() async {
+        await shell.cover()
+        #expect(await share(["text": "a"]) == "denied")
+        #expect(await share(["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]) == "denied")
+        #expect(sheet == nil && server.asked.isEmpty)
+    }
+
+    /// Signing out does not wait for a download: it is given up there and then.
+    @Test func signingOutEndsWhatIsBeingFetched() async throws {
+        server.set("/api/spaces/s/files/a", .never)
+        let asked = Task { await share(["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]) }
+        for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        shell.page.scheme?.person += 1
         #expect(await asked.value == "failed")
         #expect(sheet == nil)
     }

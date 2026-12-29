@@ -38,6 +38,8 @@ import WebKit
     /// What the page needs for as long as it is there, and that does not hold it.
     var parts: AnyObject?
     /// What is being fetched to be sent. The page asks for one at a time: a new one ends the one before.
+    /// The other place is coming over this page: nothing more is sent from it.
+    private var isLeft = false
     private var sending: Task<Void, any Error>?
     var shareLimit = SendOut.mostBytes
     /// The first screen of the interface is there.
@@ -224,9 +226,13 @@ import WebKit
     /// `share.open`: the files are fetched first, and it returns once the system's sheet is open. What becomes of the sheet
     /// the page is not told, and closing it is no error.
     func share(_ payload: [String: Any]) async throws {
-        guard let sent = SendOut.read(payload), let shell, shell.isInFront else { throw Refusal.denied }
+        guard let sent = SendOut.read(payload), let shell, shell.isInFront, !isLeft else { throw Refusal.denied }
         sending?.cancel()
         let limit = shareLimit
+        // Who asks: the sheet is not opened once they have signed out.
+        let whose = shell.page.scheme?.person
+        // A download under way is given up as they do.
+        shell.page.scheme?.personGoes = { [weak self] in self?.documentEnds() }
         let task = Task {
             var folder: URL?
             do {
@@ -251,6 +257,7 @@ import WebKit
                 // Without a title the system makes a better preview of the thing itself.
                 if let title = sent.title { items[0] = SentItem(items[0], title: title) }
                 try await shell.offer(items, at: sent.at) {
+                    guard shell.page.scheme?.person == whose else { throw CancellationError() }
                     // From here the sheet may hold them, also one that comes late: they stay as after any sheet.
                     if let folder { SendFolder.removeLater(folder) }
                     folder = nil
@@ -268,6 +275,12 @@ import WebKit
     func documentEnds() {
         sending?.cancel()
         sending = nil
+    }
+
+    /// The page is left for the other place. A page that is covered is not shown again.
+    func placeGoes() {
+        isLeft = true
+        documentEnds()
     }
 
     private static func refusal(_ error: any Error) -> Refusal {

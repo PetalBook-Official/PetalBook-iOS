@@ -178,6 +178,8 @@ shows the sheet, and the page never learns what was chosen.
   shared on its own, or the export of one page. Anything else is refused.
 - **What was fetched stays** after the sheet closes, as the other app may still read
   it. It goes a day later, at the next start, or at a sign-out.
+- **It ends with its page:** another document, the other place or a sign-out before
+  the sheet is up, and no sheet comes.
 - **Not made:** `share.open.pdf`, so the page offers no PDF here, and receiving from
   other apps.
 

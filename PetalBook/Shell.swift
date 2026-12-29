@@ -754,6 +754,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     /// The other place is opened: the ground of the opening comes over the page and the bar. The next page begins under its own
     /// `Opening`, which has the same ground, so nothing else is seen between the two.
     func cover() async {
+        // What the page of this place asked for must not open over the other one.
+        bridge.placeGoes()
         guard isViewLoaded, opening?.isLeaving != false else { return }
         view.endEditing(true)
         choices.dismiss()
@@ -1074,7 +1076,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     var isInFront: Bool { viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive }
 
     /// The system's sheet, at what was pressed where the window shows it at a place. Returns once it is open.
-    func offer(_ items: [Any], at: CGRect, handingOver: () -> Void) async throws {
+    func offer(_ items: [Any], at: CGRect, handingOver: () throws -> Void) async throws {
         // Where the part of the page in view begins, before the sheet takes the keyboard away and moves it.
         let view = try? await page.webView.callAsyncJavaScript("const v = window.visualViewport; return [v.offsetLeft, v.offsetTop, v.scale]",
                                                                contentWorld: .defaultClient) as? [Double]
@@ -1092,7 +1094,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             popover.sourceRect = SendOut.anchor(at, offset: CGPoint(x: view?[0] ?? 0, y: view?[1] ?? 0), scale: view?[2] ?? 1,
                                                 in: web.bounds.inset(by: inset)).offsetBy(dx: inset.left, dy: inset.top)
         }
-        handingOver()
+        try handingOver()
         root.present(sheet, animated: true)
         // The first sheet of a start can take seconds to come. One that the system refuses never does.
         let limit = ContinuousClock.now + .seconds(5)

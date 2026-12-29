@@ -46,7 +46,9 @@ import WebKit
     /// Web views that were given up. What they still ask is not answered.
     private let left = NSHashTable<WKWebView>.weakObjects()
     /// What was fetched for somebody who signed out is not kept.
-    var person = 0
+    var person = 0 { didSet { personGoes() } }
+    /// Told of it, to give up what is under way.
+    var personGoes: () -> Void = {}
 
     let place: PlaceKind
     private let server: URL

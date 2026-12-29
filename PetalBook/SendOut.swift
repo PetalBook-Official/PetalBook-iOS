@@ -100,7 +100,7 @@ struct SendOut: Equatable {
     static func fileName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
         let clean = String(String.UnicodeScalarView(last.unicodeScalars.filter {
-            ![.control, .format].contains($0.properties.generalCategory)
+            ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
         }))
         if ["", ".", "..", "/"].contains(clean) { return "file" }
         guard clean.utf8.count > 255 else { return clean }
