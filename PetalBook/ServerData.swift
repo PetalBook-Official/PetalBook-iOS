@@ -20,6 +20,19 @@ import WebKit
     }
 
     var web: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: id) }
+
+    /// Says that what the web keeps of this server is in no backup. WebKit does not say where it keeps a store, so both ways
+    /// it lays one out are looked at: below `WebKit`, with the app's name in the path in a process that the system does not
+    /// confine, as in the simulator, and without it. A store that is not there yet is left for the next start.
+    func keepWebOutOfBackups(library: URL = .libraryDirectory) {
+        let name = id.uuidString.lowercased()
+        for place in ["WebKit/WebsiteDataStore", "WebKit/\(Bundle.main.bundleIdentifier ?? "")/WebsiteDataStore"] {
+            var folder = library.appending(path: "\(place)/\(name)", directoryHint: .isDirectory), values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            // It fails for a folder that is not there.
+            try? folder.setResourceValues(values)
+        }
+    }
     var interfaces: URL { URL.applicationSupportDirectory.appending(path: "Interfaces/\(id.uuidString)") }
     /// See `Clearing`.
     var signingOut: URL { URL.applicationSupportDirectory.appending(path: "SignIn/\(id.uuidString).out") }

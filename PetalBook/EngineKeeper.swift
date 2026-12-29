@@ -28,6 +28,8 @@ import UIKit
     var isWriting: () -> Bool = { false }
     var token: @MainActor (_ person: String, _ fresh: Bool) async -> Engine.Token = { _, _ in .none }
     var saver: (any FolderSaver)?
+    /// How a folder is made for what a sign-out or an export writes. A test has it fail.
+    var prepare: (URL) throws -> URL = { try EngineFolder.prepare($0) }
     /// To the page: `copies.changed`.
     var changed: (_ space: String, _ state: String) -> Void = { _, _ in }
 
@@ -40,6 +42,9 @@ import UIKit
     private var isEnded = false
     /// One after the other.
     private var last: Task<Void, Never>?
+    /// The folder under `EngineLeft` that a sign-out is writing into: what is offered from there, or cleared away as empty,
+    /// is never it.
+    private var filling: String?
     /// A sign-out is under way: nothing is written any more, as it might be in no file.
     private(set) var isLeaving = false
     private var told: [Engine.State.Space]?
@@ -53,8 +58,10 @@ import UIKit
         self.out = out
         self.left = left
         try? FileManager.default.removeItem(at: out)
+        // What a sign-out writes is in no backup, as the engine's folder is: said at every start.
+        for place in [out, left] { _ = try? prepare(place) }
         // The app ended before the person had said where it goes.
-        if !Self.waiting(in: left).isEmpty { offerLeft() }
+        if !Self.waiting(in: left, but: nil).isEmpty { offerLeft() }
         EngineNetwork.shared.whenChanged { [weak self] isMetered, isBack in
             Task { @MainActor in
                 guard let engine = self?.engine else { return }
@@ -186,7 +193,11 @@ import UIKit
     /// `copies.export`.
     func export(_ space: String) async throws {
         guard !isLeaving, let engine = await ready(), let copy = engine.state?.spaces.first(where: { $0.space == space }) else { throw Refusal.failed }
-        let place = out.appending(path: UUID().uuidString)
+        let place: URL
+        do { place = try newFolder(in: out) } catch {
+            Self.report("a copy was not exported", error)
+            throw Refusal.failed
+        }
         defer { try? FileManager.default.removeItem(at: place) }
         do { try await write([copy], of: engine, to: place) } catch {
             Self.report("a copy was not exported", error)
@@ -195,9 +206,21 @@ import UIKit
         try await save(place)
     }
 
-    /// One folder for each space, with a name that can be read.
+    /// The one way a folder is made for what a sign-out or an export writes, under `EngineOut` or `EngineLeft`: both are
+    /// in no backup and protected before anything is in them, whether or not that could be done at the start. Else it
+    /// throws, and nothing is written.
+    private func newFolder(in place: URL) throws -> URL {
+        _ = try prepare(place)
+        let new = place.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        do { return try prepare(new) } catch {
+            // It may be there without its marks.
+            try? FileManager.default.removeItem(at: new)
+            throw error
+        }
+    }
+
+    /// One folder for each space, with a name that can be read, in a folder of `newFolder`.
     private func write(_ copies: [Engine.State.Space], of engine: Engine, to place: URL) async throws {
-        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         var names: Set<String> = []
         let stamp = Self.stamp(.now)
         for copy in copies {
@@ -271,10 +294,16 @@ import UIKit
             gone()
         } catch {
             Self.report("the engine did not sign out", error)
-            // Without a connection it cannot send: the person is asked what to do with it.
-            let isUnsent = (error as? Engine.Failure)?.code == .unsent || engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true
-            throw isUnsent && changes != .discard && changes != .export ? Refusal.unsent : .failed
+            throw Self.refusal(leaving: changes, after: error, holdsUnsent: engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true)
         }
+    }
+
+    /// What the page hears where the engine did not sign out. The engine's `unsent` as it is, also where the person had said
+    /// to delete: more may have come since they saw the list. Without it, a failure is taken for unsent only where they have
+    /// not said yet what becomes of that: without a connection it cannot be sent, and they are asked.
+    static func refusal(leaving changes: Changes?, after error: any Error, holdsUnsent: Bool) -> Refusal {
+        if (error as? Engine.Failure)?.code == .unsent { return .unsent }
+        return holdsUnsent && (changes == nil || changes == .send) ? .unsent : .failed
     }
 
     /// Whether an account may have something in the folder. One that cannot be looked into may.
@@ -290,8 +319,14 @@ import UIKit
     private func exportAll(_ engine: Engine) async throws {
         // What the page had the engine write is all in it first, so that it is in the files.
         for _ in 0..<1500 where isWriting() { try? await Task.sleep(for: .milliseconds(20)) }
-        let first = out.appending(path: UUID().uuidString), second = left.appending(path: UUID().uuidString)
+        // Both before anything is written: where one cannot be had, nobody is offered a file.
+        let first = try newFolder(in: out)
         defer { try? FileManager.default.removeItem(at: first) }
+        let second = try newFolder(in: left)
+        filling = second.lastPathComponent
+        defer { filling = nil }
+        // Nothing stays of one that nothing came to be in.
+        defer { if Saved.files(in: second).isEmpty { try? FileManager.default.removeItem(at: second) } }
         try await write(engine.state?.spaces ?? [], of: engine, to: first)
         try await save(first)
         // The engine writes by itself what it deletes: also what came since, or what is of a space on no list.
@@ -309,6 +344,7 @@ import UIKit
         for folder in Self.folders(in: second) {
             try? FileManager.default.moveItem(at: folder, to: second.appending(path: "\(folder.lastPathComponent) \(stamp)", directoryHint: .isDirectory))
         }
+        filling = nil
         await offerLeft().value
         if isGone { throw Engine.Failure(.left) }
     }
@@ -339,8 +375,8 @@ import UIKit
     }
 
     /// The folders that wait to be saved, of every sign-out.
-    private static func waiting(in left: URL) -> [URL] {
-        folders(in: left).flatMap { batch in
+    private static func waiting(in left: URL, but filling: String?) -> [URL] {
+        folders(in: left).filter { $0.lastPathComponent != filling }.flatMap { batch in
             let full = folders(in: batch).filter { !Saved.files(in: $0).isEmpty }
             if full.isEmpty { try? FileManager.default.removeItem(at: batch) }
             return full
@@ -354,7 +390,7 @@ import UIKit
         let task = Task { [weak self] in
             while true {
                 guard let self else { return }
-                let folders = Self.waiting(in: left)
+                let folders = Self.waiting(in: left, but: filling)
                 if folders.isEmpty {
                     offering = nil
                     return

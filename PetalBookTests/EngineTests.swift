@@ -514,6 +514,127 @@ import WebKit
         try await app.keeper.leave(.discard)
     }
 
+    /// The engine refuses the delete also where more came after the person saw the list: the page is to hear that. Of the
+    /// sign-out with an engine open.
+    @Test func anOpenEnginesUnsentIsHandedOnWhateverWasChosen() {
+        for changes in [nil, .send, .export, .discard] as [EngineKeeper.Changes?] {
+            for holds in [false, true] {
+                #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.unsent), holdsUnsent: holds) == .unsent)
+            }
+            // Another failure is taken for it only where the person was not yet asked.
+            let asks = changes == nil || changes == .send
+            #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.failed), holdsUnsent: true) == (asks ? .unsent : .failed))
+            #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.failed), holdsUnsent: false) == .failed)
+        }
+    }
+
+    /// A keeper with an engine open, a sign-in and no server: a sign-out with export goes through, as nothing is kept.
+    private func signedIn(_ place: Place, _ root: URL, before: () throws -> Void = {}) async throws -> EngineKeeper {
+        let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: root.appending(path: "marker"))
+        _ = try kept.device()
+        try kept.save(.init(id: "d", name: "A test", user: place.account.person, refresh: "r"))
+        try before()
+        let keeper = EngineKeeper(account: Account(server: AppServer(URL(string: place.account.origin)!), kept: kept), origin: place.account.origin,
+                                  folder: place.folder, out: root.appending(path: "out"), left: root.appending(path: "left"))
+        keeper.follow()
+        #expect(await keeper.ready() != nil)
+        return keeper
+    }
+
+    private func marks(_ folder: URL) throws -> (out: Bool, protection: String?) {
+        let fresh = URL(filePath: folder.path(percentEncoded: false))
+        return (try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true,
+                (try FileManager.default.attributesOfItem(atPath: fresh.path(percentEncoded: false))[.protectionKey] as? FileProtectionType)?.rawValue)
+    }
+
+    /// The disk was full as the app started: the folders are made only at the sign-out, and are marked then.
+    @Test func aFolderMadeOnlyAtAnExportIsMarkedThen() async throws {
+        let place = try Place(), root = URL.temporaryDirectory.appending(path: "late-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "out"), left = root.appending(path: "left")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // A file in their way.
+        let keeper = try await signedIn(place, root) {
+            for folder in [out, left] { try Data().write(to: folder) }
+        }
+        for folder in [out, left] { try FileManager.default.removeItem(at: folder) }
+        var made: [URL] = []
+        keeper.prepare = { folder in
+            made.append(folder)
+            return try EngineFolder.prepare(folder)
+        }
+        try await keeper.leave(.export)
+        let wanted = try marks(EngineFolder.prepare(root.appending(path: "as-the-engines")))
+        for folder in [out, left] {
+            #expect(try marks(folder) == wanted, "\(folder.lastPathComponent)")
+            // Also each folder in it, as it is made.
+            #expect(made.contains { $0.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent }, "\(folder.lastPathComponent)")
+        }
+    }
+
+    /// What an earlier sign-out left is offered again and again, and an empty folder found there is cleared away: not the
+    /// one that the engine is about to write into, which it would make anew without its marks.
+    @Test func theFolderBeingFilledStaysWhileLeftoversAreOffered() async throws {
+        let place = try Place(), root = URL.temporaryDirectory.appending(path: "beside-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        /// A folder with a file, as one that waits to be saved.
+        func fill(_ folder: URL) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("text".utf8).write(to: folder.appending(path: "a.md"))
+        }
+        let keeper = try await signedIn(place, root) { try fill(root.appending(path: "left/old/Old")) }
+        let saver = FakeSaver()
+        keeper.saver = saver
+        var batch: URL?, isStillThere: Bool?
+        keeper.prepare = { folder in
+            let made = try EngineFolder.prepare(folder)
+            let parent = folder.deletingLastPathComponent().lastPathComponent
+            // So that the person is asked where to save before the engine writes: they take their time.
+            if parent == "out" { try fill(made.appending(path: "Now")) }
+            if parent == "left" { batch = made }
+            return made
+        }
+        saver.during = { [unowned saver] in
+            guard saver.seen.last?.keys.contains("Now/a.md") == true else {
+                saver.answer = isStillThere == nil ? .failed : .saved
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(2500))
+            isStillThere = batch.map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+            saver.answer = .saved
+        }
+        try await keeper.leave(.export)
+        #expect(isStillThere == true)
+    }
+
+    @Test(arguments: ["out", "left"]) func anExportWritesNothingIntoAFolderThatCannotBeMarked(_ name: String) async throws {
+        struct Full: Error {}
+        let place = try Place(), root = URL.temporaryDirectory.appending(path: "full-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keeper = try await signedIn(place, root), saver = FakeSaver()
+        keeper.saver = saver
+        let held = try place.content
+        keeper.prepare = { folder in
+            let made = try EngineFolder.prepare(folder)
+            let parent = folder.deletingLastPathComponent().lastPathComponent
+            // What would be offered, were anything written before both folders are there.
+            if parent == "out" { try Data("text".utf8).write(to: made.appending(path: "a.md")) }
+            // It fails once the folder is there: nothing of it is to stay.
+            guard parent != name else { throw Full() }
+            return made
+        }
+        await refused(.failed) { try await keeper.leave(.export) }
+        #expect(saver.seen.isEmpty)
+        for folder in ["out", "left"] {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: folder).path(percentEncoded: false)) == [], "\(folder)")
+        }
+        // Nothing was deleted, and the engine is still there.
+        #expect(try place.content == held && !held.isEmpty)
+        #expect(await keeper.ready() != nil)
+        keeper.prepare = { try EngineFolder.prepare($0) }
+        try await keeper.leave(.discard)
+    }
+
     /// The keychain does not answer. It was taken for "nobody is signed in": when it answered again a moment later, the person
     /// was signed out, and what was not sent stayed behind without a word.
     @Test func nobodyIsSignedOutWhileItCannotBeSaidWhoIsThere() async throws {
