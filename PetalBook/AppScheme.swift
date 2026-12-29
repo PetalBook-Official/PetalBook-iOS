@@ -387,6 +387,50 @@ import WebKit
         return file
     }
 
+    // MARK: Files to send
+
+    /// A file that is to be sent to another app, written to `file` as it comes, with the page's session and from whoever
+    /// answers the page. Returns its size. No redirect is followed, and no more than `limit` bytes are taken.
+    func fetch(_ url: URL, to file: URL, limit: Int) async throws -> Int {
+        do { return try await fetched(url, to: file, limit: limit) } catch { throw SendOut.refusal(error) }
+    }
+
+    private func fetched(_ url: URL, to file: URL, limit: Int) async throws -> Int {
+        let from = Self.carrier(url, "GET", in: place), whose = person
+        let size: Int
+        switch from {
+        case .server:
+            guard let request = Self.request(for: URLRequest(url: url), server: server) else { throw ShellBridge.Refusal.denied }
+            await cookies.ready()
+            defer { cookies.keep() }
+            size = try await FileFetch(file: file, limit: limit).run(request, cookies: cookies.storage)
+        case .engine, .localEngine:
+            guard let request = Self.engineRequest(for: URLRequest(url: url)),
+                  let engine = await find(isLocal: from == .localEngine) else { throw ShellBridge.Refusal.failed }
+            let reply = try await engine.handle(request)
+            defer { reply.body.close() }
+            if reply.status != 200 {
+                let body = (try? await reply.body.read()) ?? nil
+                throw SendOut.refusal(status: reply.status, body: body ?? Data()) ?? .failed
+            }
+            let to = try FileFetch.create(file)
+            defer { try? to.close() }
+            var count = 0
+            while let part = try await reply.body.read() {
+                try Task.checkCancellation()
+                count += part.count
+                guard count <= limit else { throw ShellBridge.Refusal.tooLarge }
+                try to.write(contentsOf: part)
+            }
+            size = count
+        default:
+            throw ShellBridge.Refusal.denied
+        }
+        // Somebody else signed in meanwhile: it is not theirs to send.
+        guard whose == person else { throw ShellBridge.Refusal.failed }
+        return size
+    }
+
     private func forward(_ task: any WKURLSchemeTask, _ page: ObjectIdentifier) {
         guard cookies.isReady else {
             early.append((task, page))
@@ -499,6 +543,90 @@ extension AppScheme: URLSessionDataDelegate {
                 byTransfer[id]?.task.didReceive(held.body)
             }
             finish(id, error)
+        }
+    }
+}
+
+/// One download of `AppScheme.fetch`, in a session of its own: it is stopped as soon as it is over the limit.
+private final class FileFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let file: URL
+    private let limit: Int
+    /// The end can come before anybody waits for it, when the fetch is given up as it begins. Both are told under the lock.
+    private let lock = NSLock()
+    private var done: CheckedContinuation<Int, any Error>?
+    private var result: Result<Int, any Error>?
+    /// All of the following is of the session's queue, which is serial.
+    private var to: FileHandle?
+    private var count = 0
+    private var refused: (any Error)?
+
+    init(file: URL, limit: Int) {
+        self.file = file
+        self.limit = limit
+    }
+
+    static func create(_ file: URL) throws -> FileHandle {
+        try Data().write(to: file)
+        return try FileHandle(forWritingTo: file)
+    }
+
+    func run(_ request: URLRequest, cookies: HTTPCookieStorage) async throws -> Int {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieStorage = cookies
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        try Task.checkCancellation()
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting in
+                lock.withLock {
+                    if let result { waiting.resume(with: result) } else { done = waiting }
+                }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        do {
+            guard let http = response as? HTTPURLResponse else { throw ShellBridge.Refusal.failed }
+            if let refusal = SendOut.refusal(status: http.statusCode) { throw refusal }
+            guard response.expectedContentLength <= Int64(limit) else { throw ShellBridge.Refusal.tooLarge }
+            to = try Self.create(file)
+            completionHandler(.allow)
+        } catch {
+            refused = error
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard refused == nil else { return }
+        do {
+            count += data.count
+            guard count <= limit else { throw ShellBridge.Refusal.tooLarge }
+            try to?.write(contentsOf: data)
+        } catch {
+            refused = error
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        try? to?.close()
+        let end: Result<Int, any Error> = (refused ?? error).map { .failure($0) } ?? .success(count)
+        lock.withLock {
+            if let done { done.resume(with: end) } else { result = end }
+            done = nil
         }
     }
 }

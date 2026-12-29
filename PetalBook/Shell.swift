@@ -733,6 +733,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         pageIsShown = false
         opening?.waits()
         choices.dismiss()
+        bridge.documentEnds()
         bar = NavBar()
         barWasShown = false
         layersOpen = false
@@ -1063,6 +1064,48 @@ final class ShellController: UIViewController, UITabBarDelegate {
         // A docked keyboard can leave the strip, or come to cover it.
         guard keyboard != was || keyboardHides != hid else { return }
         update(animated: duration > 0, with: UIViewPropertyAnimator(duration: duration, curve: curve.flatMap(UIView.AnimationCurve.init) ?? .easeOut))
+    }
+
+    // MARK: Sending
+
+    /// A test sees here what is given to the system.
+    var makeSheet: ([Any]) -> UIActivityViewController = { UIActivityViewController(activityItems: $0, applicationActivities: nil) }
+
+    var isInFront: Bool { viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive }
+
+    /// The system's sheet, at what was pressed where the window shows it at a place. Returns once it is open.
+    func offer(_ items: [Any], at: CGRect, handingOver: () -> Void) async throws {
+        // Where the part of the page in view begins, before the sheet takes the keyboard away and moves it.
+        let view = try? await page.webView.callAsyncJavaScript("const v = window.visualViewport; return [v.offsetLeft, v.offsetTop, v.scale]",
+                                                               contentWorld: .defaultClient) as? [Double]
+        guard isInFront, let root = self.view.window?.rootViewController else { throw ShellBridge.Refusal.denied }
+        // Something may just be going.
+        for _ in 0..<40 where root.presentedViewController != nil { try await Task.sleep(for: .milliseconds(50)) }
+        try Task.checkCancellation()
+        guard isInFront else { throw ShellBridge.Refusal.denied }
+        guard root.presentedViewController == nil else { throw ShellBridge.Refusal.failed }
+        choices.dismiss()
+        let sheet = makeSheet(items)
+        if let popover = sheet.popoverPresentationController {
+            let web = page.webView, inset = web.scrollView.adjustedContentInset
+            popover.sourceView = web
+            popover.sourceRect = SendOut.anchor(at, offset: CGPoint(x: view?[0] ?? 0, y: view?[1] ?? 0), scale: view?[2] ?? 1,
+                                                in: web.bounds.inset(by: inset)).offsetBy(dx: inset.left, dy: inset.top)
+        }
+        handingOver()
+        root.present(sheet, animated: true)
+        // The first sheet of a start can take seconds to come. One that the system refuses never does.
+        let limit = ContinuousClock.now + .seconds(5)
+        while sheet.presentingViewController == nil || sheet.isBeingPresented {
+            guard sheet.presentingViewController != nil || ContinuousClock.now < limit else { throw ShellBridge.Refusal.failed }
+            // Not `Task.sleep`, which does not wait once the task is given up.
+            await withCheckedContinuation { done in DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { done.resume() } }
+        }
+        // Given up while it was on its way: the page that asked is gone.
+        if Task.isCancelled {
+            sheet.dismiss(animated: false)
+            throw CancellationError()
+        }
     }
 
     // MARK: Back

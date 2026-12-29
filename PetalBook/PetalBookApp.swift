@@ -14,6 +14,8 @@ struct PetalBookApp: App {
     private let tapped: TappedNotice
 
     init() {
+        // What was fetched to be sent in an earlier run is not needed any more.
+        SendFolder.sweep(.temporaryDirectory, now: nil)
         let tapped = TappedNotice(), taps = NoticeTaps { place, path in tapped.take(place, path) }
         UNUserNotificationCenter.current().delegate = taps
         self.tapped = tapped
