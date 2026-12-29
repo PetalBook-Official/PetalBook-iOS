@@ -154,6 +154,7 @@ enum PlaceKind: String, Sendable { case local, account }
 
     init(server: URL, interface: StartInterface) {
         let kept = ServerData(server: server), store = kept.web, app = AppServer(server)
+        kept.keepWebOutOfBackups()
         let scheme = AppScheme(server: server, files: interface.files, store: store)
         let clearing = Clearing(mark: kept.signingOut, store: store), sheet = SystemSheet(), apple = SystemAppleSheet(), saver = SystemFolderSaver()
         let signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)

@@ -8,7 +8,8 @@ protocol Secrets {
     func delete(_ name: String) throws
 }
 
-/// Readable once the device was unlocked after its start. Never in a backup, never on another device.
+/// Readable once the device was unlocked after its start. Never on another device: a backup may hold an item, and only
+/// this device can take it back from there.
 struct Keychain: Secrets {
     struct Failure: Error, Equatable { let status: OSStatus }
     var service = "app.petalbook.sign-in"
