@@ -70,7 +70,8 @@ import XCTest
         keep("me on the device")
         signIn.tap()
         keepWhileItChanges("to the sign-in")
-        XCTAssertTrue(entry.waitForExistence(timeout: 40), "the sign-in is not shown")
+        // Once the pages of the device were used, the sign-in names its way into them otherwise.
+        XCTAssertTrue(named("Open Pages on This Device").waitForExistence(timeout: 40), "the sign-in is not shown")
         keep("back at the sign-in")
     }
 }
