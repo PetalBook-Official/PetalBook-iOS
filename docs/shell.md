@@ -232,6 +232,9 @@ without Git.
   app. A page's text keeps a readable width. Narrower: the iPhone layout.
 - Changing the size keeps the page, the place in it and unsaved text.
 - Hardware keyboard shortcuts, the pointer, and drag and drop of files work.
+- The page is told whether a keyboard is connected (`keyboard.hardware`, Core's
+  `docs/design/apps.md` §7.8; `PetalBook/DeskKeyboard.swift`, by `GCKeyboard`), so that its
+  bar with the tools comes at once, on an iPhone too.
 - Checked at full screen, half and one third, in both orientations, on the
   smallest and the largest iPad.
 

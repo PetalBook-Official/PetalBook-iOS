@@ -155,6 +155,8 @@ iOS 不能启动 `git` 程序，因此先在真机上测量一个纯 Go 的 Git 
 - 768 pt 起：使用网页自己的侧边栏（空间、文件夹、标签），App 不加任何导航；正文保持适合阅读的宽度。更窄时：使用 iPhone 布局。
 - 改变窗口大小时，保留当前页面、阅读位置和未保存的文字。
 - 支持外接键盘快捷键、触控板指针，以及文件拖放。
+- 告诉页面是否连接了外接键盘（`keyboard.hardware`，见 Core 的 `docs/design/apps.md` §7.8；`PetalBook/DeskKeyboard.swift`，
+  使用 `GCKeyboard`），让页面的工具栏立即出现，iPhone 上也是如此。
 - 在最小和最大的 iPad 上，分别以全屏、二分之一、三分之一宽度，在横屏和竖屏下检查。
 
 ## App Store 审核

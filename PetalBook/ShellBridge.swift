@@ -1,3 +1,4 @@
+import GameController
 import UIKit
 import WebKit
 
@@ -16,7 +17,7 @@ import WebKit
         return all
     }
     nonisolated static func events(in place: PlaceKind, hasPlaces: Bool) -> [String] {
-        var all = ["nav.select", "nav.back", "insets", "keyboard", "app.state"]
+        var all = ["nav.select", "nav.back", "insets", "keyboard", "keyboard.hardware", "app.state"]
         if hasPlaces { all.append("nav.open") }
         if place == .account { all.append("account.changed") }
         if place == .account, EngineKeeper.isOn { all.append("copies.changed") }
@@ -42,6 +43,7 @@ import WebKit
     /// What is being fetched to be sent. The page asks for one at a time: a new one ends the one before.
     private var sending: Task<Void, any Error>?
     var shareLimit = SendOut.mostBytes
+    var desk: any DeskKeyboard = SystemDeskKeyboard()
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
     var signIn: SignIn?
@@ -49,6 +51,8 @@ import WebKit
     private var sent: ShellInsets?
     private var sentKeyboard: CGFloat = 0
     private var keyboardGoes: Task<Void, Never>?
+    /// What the document has last heard of a keyboard on the desk. Nil: nothing yet.
+    private var sentDesk: Bool?
     /// A new document hears them in the answer to its start, not twice.
     private var starting = false
 
@@ -64,10 +68,16 @@ import WebKit
           const handlers = {}
           let insets = null
           let keyboard = null
+          let hardware = null
           const emit = (name, payload) => {
             if (name === 'insets') insets = payload
             // Who starts to listen later has nothing to move along with.
             if (name === 'keyboard') keyboard = { height: payload.height, duration: 0, curve: payload.curve }
+            if (name === 'keyboard.hardware') {
+              // Once for each change, also where the document's start and a change cross.
+              if (hardware?.present === payload.present) return
+              hardware = payload
+            }
             for (const handler of [...(handlers[name] ?? [])]) handler(payload)
           }
           Object.defineProperty(window, '\(Self.emit)', { value: emit })
@@ -84,6 +94,7 @@ import WebKit
               all.add(handler)
               if (name === 'insets' && insets) handler(insets)
               if (name === 'keyboard' && keyboard) handler(keyboard)
+              if (name === 'keyboard.hardware' && hardware) handler(hardware)
               return () => void all.delete(handler)
             },
           }
@@ -101,6 +112,9 @@ import WebKit
         content.add(PageStill(self), contentWorld: .defaultClient, name: PageStill.handler)
         NotificationCenter.default.addObserver(self, selector: #selector(comesToTheFront), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(leavesTheFront), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect] {
+            NotificationCenter.default.addObserver(self, selector: #selector(deskChanges), name: name, object: nil)
+        }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
@@ -193,6 +207,8 @@ import WebKit
             keyboardGoes?.cancel()
             shell?.documentStarts()
             starting = false
+            sentDesk = nil
+            tellDesk(desk.isConnected)
             sent = shell?.insets
             return (sent ?? ShellInsets()).payload
         default:
@@ -375,7 +391,26 @@ import WebKit
         return NSNull()
     }
 
-    @objc private func comesToTheFront() { setActive(true) }
+    /// The notification says which way it went: the last keyboard is gone, or the first has come. `GCKeyboard` itself may
+    /// not say so yet. The system does not say on which thread it posts this.
+    @objc private nonisolated func deskChanges(_ note: Notification) {
+        let present = note.name == .GCKeyboardDidConnect
+        guard !Thread.isMainThread else { return MainActor.assumeIsolated { tellDesk(present) } }
+        Task { @MainActor [weak self] in self?.tellDesk(present) }
+    }
+
+    /// `keyboard.hardware`: to a new document, and then only what has changed.
+    private func tellDesk(_ present: Bool) {
+        guard present != sentDesk else { return }
+        sentDesk = present
+        send("keyboard.hardware", ["present": present])
+    }
+
+    @objc func comesToTheFront() {
+        setActive(true)
+        // One may have come or gone with no word of it, also while the app was only covered.
+        tellDesk(desk.isConnected)
+    }
     @objc private func leavesTheFront() { setActive(false) }
 
     /// `app.state`: the app came to the front, or left it.
