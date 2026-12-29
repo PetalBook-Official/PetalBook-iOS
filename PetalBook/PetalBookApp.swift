@@ -8,7 +8,7 @@ struct PetalBookApp: App {
     #endif
     /// Made here and not in `init`: that runs before there is a `UIApplication`, and SwiftUI makes this one only once there
     /// is. What has gestures, as the web view, must not be older than the application.
-    @State private var places = Places()
+    @State private var places = PetalBookApp.placesAtLaunch()
     /// The system does not hold it.
     private let taps: NoticeTaps
     private let tapped: TappedNotice
@@ -22,15 +22,27 @@ struct PetalBookApp: App {
         self.taps = taps
     }
 
+    /// The places of the app as it starts. None where it only hosts the unit tests: the place used last would be open beside
+    /// them, with what is left on the device. Only a Debug build looks.
+    static func placesAtLaunch() -> Places? {
+        #if DEBUG
+        // Set by XCTest in the process that it puts the tests into, not in an app that a UI test drives.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        #endif
+        return Places()
+    }
+
     var body: some Scene {
         WindowGroup {
-            PlaceView(places: places)
-                .onAppear {
-                    tapped.lead { [weak places = places] kind, path in
-                        guard let places else { return }
-                        Task { await places.follow(path, in: kind) }
+            if let places {
+                PlaceView(places: places)
+                    .onAppear {
+                        tapped.lead { [weak places = places] kind, path in
+                            guard let places else { return }
+                            Task { await places.follow(path, in: kind) }
+                        }
                     }
-                }
+            }
         }
         .commands {
             CommandGroup(before: .sidebar) {
@@ -51,12 +63,12 @@ private struct PlaceView: View {
 
 /// A view of its own, so that its name changes with the language.
 private struct BackCommand: View {
-    let places: Places
+    let places: Places?
     @AppStorage(Words.key) private var language: String?
 
     var body: some View {
         let _ = language
-        Button(String(localized: "Back", bundle: Words.bundle)) { places.shell.goBack() }
+        Button(String(localized: "Back", bundle: Words.bundle)) { places?.shell.goBack() }
             .keyboardShortcut("[")
     }
 }

@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -8,7 +9,11 @@ import WebKit
     /// the page asks for the whole window.
     @Test func webViewStartsBelowTheStatusBar() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = try #require(scene.windows.first)
+        // A window of its own, with what the app shows in one: as the host of the tests the app opens no place.
+        let window = UIWindow(windowScene: scene), shell = Shell.make()
+        window.rootViewController = UIHostingController(rootView: ShellView(page: shell.page, controller: shell))
+        window.isHidden = false
+        defer { window.isHidden = true }
         func find(_ view: UIView) -> EditorWebView? {
             (view as? EditorWebView) ?? view.subviews.lazy.compactMap(find).first
         }

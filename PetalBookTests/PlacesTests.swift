@@ -85,6 +85,15 @@ import WebKit
 /// The places with the engine of the pages without an account. In the suite of the engine, which counts what is held.
 extension EngineTests {
     @MainActor @Suite struct PlacesTests {
+        /// What is left on the device that runs the tests must not be open beside them.
+        @Test func theHostOfTheTestsOpensNoPlace() throws {
+            let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            // The app's own window, there before any of a test's.
+            let window = try #require(scene.windows.first)
+            func hasPage(_ view: UIView) -> Bool { view is WKWebView || view.subviews.contains(where: hasPage) }
+            #expect(!hasPage(window))
+        }
+
         /// The app's places with a folder and settings of their own. No server listens on port 1.
         @MainActor private final class Device {
             let folder = URL.temporaryDirectory.appending(path: "places-\(UUID().uuidString)", directoryHint: .isDirectory)
