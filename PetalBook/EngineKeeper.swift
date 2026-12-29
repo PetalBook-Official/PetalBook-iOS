@@ -53,6 +53,8 @@ import UIKit
         self.out = out
         self.left = left
         try? FileManager.default.removeItem(at: out)
+        // What a sign-out writes is in no backup, as the engine's folder is: said at every start.
+        for place in [out, left] { _ = try? EngineFolder.prepare(place) }
         // The app ended before the person had said where it goes.
         if !Self.waiting(in: left).isEmpty { offerLeft() }
         EngineNetwork.shared.whenChanged { [weak self] isMetered, isBack in
@@ -271,10 +273,16 @@ import UIKit
             gone()
         } catch {
             Self.report("the engine did not sign out", error)
-            // Without a connection it cannot send: the person is asked what to do with it.
-            let isUnsent = (error as? Engine.Failure)?.code == .unsent || engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true
-            throw isUnsent && changes != .discard && changes != .export ? Refusal.unsent : .failed
+            throw Self.refusal(leaving: changes, after: error, holdsUnsent: engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true)
         }
+    }
+
+    /// What the page hears where the engine did not sign out. The engine's `unsent` as it is, also where the person had said
+    /// to delete: more may have come since they saw the list. Without it, a failure is taken for unsent only where they have
+    /// not said yet what becomes of that: without a connection it cannot be sent, and they are asked.
+    static func refusal(leaving changes: Changes?, after error: any Error, holdsUnsent: Bool) -> Refusal {
+        if (error as? Engine.Failure)?.code == .unsent { return .unsent }
+        return holdsUnsent && (changes == nil || changes == .send) ? .unsent : .failed
     }
 
     /// Whether an account may have something in the folder. One that cannot be looked into may.

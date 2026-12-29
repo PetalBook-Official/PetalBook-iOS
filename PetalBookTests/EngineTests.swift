@@ -514,6 +514,20 @@ import WebKit
         try await app.keeper.leave(.discard)
     }
 
+    /// The engine refuses the delete also where more came after the person saw the list: the page is to hear that. Of the
+    /// sign-out with an engine open.
+    @Test func anOpenEnginesUnsentIsHandedOnWhateverWasChosen() {
+        for changes in [nil, .send, .export, .discard] as [EngineKeeper.Changes?] {
+            for holds in [false, true] {
+                #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.unsent), holdsUnsent: holds) == .unsent)
+            }
+            // Another failure is taken for it only where the person was not yet asked.
+            let asks = changes == nil || changes == .send
+            #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.failed), holdsUnsent: true) == (asks ? .unsent : .failed))
+            #expect(EngineKeeper.refusal(leaving: changes, after: Engine.Failure(.failed), holdsUnsent: false) == .failed)
+        }
+    }
+
     /// The keychain does not answer. It was taken for "nobody is signed in": when it answered again a moment later, the person
     /// was signed out, and what was not sent stayed behind without a word.
     @Test func nobodyIsSignedOutWhileItCannotBeSaidWhoIsThere() async throws {
