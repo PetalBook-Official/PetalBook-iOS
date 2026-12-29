@@ -187,14 +187,15 @@ import WebKit
         }
         // Of a run that failed.
         for old in there() { try FileManager.default.removeItem(at: old) }
-        try await page.webView.evaluateJavaScript("""
+        // One after the other: of two links followed in one turn of the script, WebKit follows the last alone.
+        _ = try await page.webView.callAsyncJavaScript("""
             for (const name of ['both-a.txt', 'both-b.txt']) {
               const link = document.createElement('a')
               link.href = URL.createObjectURL(new Blob([name])); link.download = name
               document.body.append(link); link.click()
+              await new Promise((done) => setTimeout(done, 200))
             }
-            1
-            """)
+            """, contentWorld: .page)
         try await until("both have arrived") { Set(there().map(\.lastPathComponent)) == ["both-a.txt", "both-b.txt"] }
         for left in [1, 0] {
             await cancel(try await offered())
