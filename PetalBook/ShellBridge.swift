@@ -37,9 +37,9 @@ import WebKit
     weak var places: Places?
     /// What the page needs for as long as it is there, and that does not hold it.
     var parts: AnyObject?
-    /// What is being fetched to be sent. The page asks for one at a time: a new one ends the one before.
     /// The other place is coming over this page: nothing more is sent from it.
     private var isLeft = false
+    /// What is being fetched to be sent. The page asks for one at a time: a new one ends the one before.
     private var sending: Task<Void, any Error>?
     var shareLimit = SendOut.mostBytes
     /// The first screen of the interface is there.
