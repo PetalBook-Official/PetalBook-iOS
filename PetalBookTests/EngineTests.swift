@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 import UIKit
+import WebKit
 @testable import PetalBook
 
 /// The engine in the app. What needs a server runs with `tools/engine/server.mjs` and its address in `ENGINE_SERVER`.
@@ -17,8 +18,8 @@ import UIKit
         deinit { try? FileManager.default.removeItem(at: folder) }
         var content: [String] { get throws { try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) } }
 
-        func open(metered: Bool = false, changed: @escaping @Sendable () -> Void = {}, token: @escaping @Sendable (Bool) async -> Engine.Token = { _ in .none }) async throws -> Engine {
-            try await Engine.open(account, in: folder, device: "A test", metered: metered, token: token, changed: changed)
+        func open(writes: Bool = false, metered: Bool = false, changed: @escaping @Sendable () -> Void = {}, token: @escaping @Sendable (Bool) async -> Engine.Token = { _ in .none }) async throws -> Engine {
+            try await Engine.open(account, in: folder, device: "A test", writes: writes, metered: metered, token: token, changed: changed)
         }
     }
 
@@ -99,6 +100,52 @@ import UIKit
         #expect(try await engine.handle(.init(method: "POST", path: "/device/api/spaces")).status == 403)
         try await engine.close()
         try await nothingHeld()
+    }
+
+    /// Settings, Storage: what other accounts left on the device is listed, and can be deleted from there.
+    @Test func thePageSeesAndDeletesWhatOtherAccountsLeft() async throws {
+        let place = try Place()
+        place.account.person = "ada"
+        try await place.open(writes: true).close()
+        place.account.person = "bo"
+        let engine = try await place.open(writes: true)
+
+        let files = place.folder.appending(path: "page")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try Data("<!doctype html><title>x</title>".utf8).write(to: files.appending(path: "index.html"))
+        let scheme = AppScheme(server: URL(string: place.account.origin)!, files: files)
+        scheme.engine = { engine }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.load(URLRequest(url: AppScheme.start))
+        for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        func ask(_ path: String, _ method: String = "GET") async throws -> (status: Int, body: String) {
+            let script = "const r = await fetch(path, { method }); return [r.status, await r.text()]"
+            let answer = try #require(try await web.callAsyncJavaScript(script, arguments: ["path": path, "method": method], contentWorld: .page) as? [Any])
+            return (try #require(answer.first as? Int), try #require(answer.last as? String))
+        }
+        struct Storage: Decodable {
+            struct Other: Decodable { var id: String }
+            var others: [Other]?
+        }
+        func others() async throws -> [String]? {
+            let answer = try await ask("/device/api/storage")
+            #expect(answer.status == 200)
+            return try JSONDecoder().decode(Storage.self, from: Data(answer.body.utf8)).others?.map(\.id)
+        }
+
+        let listed = try #require(try await others())
+        let id = try #require(listed.first)
+        #expect(listed.count == 1 && id.wholeMatch(of: /[0-9a-f]{16}/) != nil)
+        // The page has to say that what was not sent goes too: the engine reads it in the address.
+        #expect(try await ask("/device/api/storage/others/\(id)", "DELETE").status == 400)
+        #expect(try await others() == listed)
+        let deleted = try await ask("/device/api/storage/others/\(id)?unsent=delete", "DELETE")
+        #expect(deleted.status == 200 && deleted.body.contains("freed"), "\(deleted)")
+        #expect(try await others() == [])
+        try await engine.close()
     }
 
     @Test func whoIsLetGoHoldsNothing() async throws {
