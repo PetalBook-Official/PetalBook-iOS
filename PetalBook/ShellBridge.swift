@@ -3,13 +3,13 @@ import WebKit
 
 /// `window.petalbookShell`, the contract with the web: Core's `docs/design/apps.md` §7. Only what is made is listed.
 @MainActor final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
-    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, diskFull = "disk_full" }
+    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, offline, gone, tooLarge = "too_large", diskFull = "disk_full" }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
     static var calls: [String] { listed(in: .account, hasPlaces: false) }
     /// In the place without an account there is nothing of one. `hasPlaces`: the other place can be opened from here.
     static func listed(in place: PlaceKind, hasPlaces: Bool) -> [String] {
-        var all = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers"]
+        var all = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers", "share.open"]
         if place == .account { all += account + copies }
         if hasPlaces { all += ofPlaces + ofReminders }
         if !NavEntry.all.isEmpty { all += ["nav.bar", "nav.page", "menu.choose"] }
@@ -37,6 +37,11 @@ import WebKit
     weak var places: Places?
     /// What the page needs for as long as it is there, and that does not hold it.
     var parts: AnyObject?
+    /// What is being fetched to be sent. The page asks for one at a time: a new one ends the one before.
+    /// The other place is coming over this page: nothing more is sent from it.
+    private var isLeft = false
+    private var sending: Task<Void, any Error>?
+    var shareLimit = SendOut.mostBytes
     /// The first screen of the interface is there.
     var ready: () -> Void = {}
     var signIn: SignIn?
@@ -105,6 +110,10 @@ import WebKit
             guard message.webView === shell?.page.webView, Self.mayCall(isMainFrame: frame.isMainFrame, scheme: frame.securityOrigin.protocol, host: frame.securityOrigin.host), let body = message.body as? [String: Any], let name = body["name"] as? String,
                   let payload = body["payload"] as? [String: Any] else { throw Refusal.denied }
             if name == "menu.choose" { return (["result": try await choose(payload)], nil) }
+            if name == "share.open" {
+                try await share(payload)
+                return (["result": NSNull()], nil)
+            }
             if Self.ofPlaces.contains(name) { return (["result": try await answerOfPlaces(name, payload)], nil) }
             if Self.ofReminders.contains(name) { return (["result": try await answerOfReminders(name, payload)], nil) }
             if Self.copies.contains(name) { return (["result": try await answerOfCopies(name, payload)], nil) }
@@ -212,6 +221,66 @@ import WebKit
         } catch {
             throw Refusal.failed
         }
+    }
+
+    /// `share.open`: the files are fetched first, and it returns once the system's sheet is open. What becomes of the sheet
+    /// the page is not told, and closing it is no error.
+    func share(_ payload: [String: Any]) async throws {
+        guard let sent = SendOut.read(payload), let shell, shell.isInFront, !isLeft else { throw Refusal.denied }
+        sending?.cancel()
+        let limit = shareLimit
+        // Who asks: the sheet is not opened once they have signed out.
+        let whose = shell.page.scheme?.person
+        // A download under way is given up as they do.
+        shell.page.scheme?.personGoes = { [weak self] in self?.documentEnds() }
+        let task = Task {
+            var folder: URL?
+            do {
+                var items: [Any] = []
+                switch sent.content {
+                case .words(let text, let url):
+                    items = [text, url as Any?].compactMap { $0 }
+                case .files(let files):
+                    guard let scheme = shell.page.scheme else { throw Refusal.failed }
+                    let all = try SendFolder.make()
+                    folder = all
+                    var total = 0
+                    for (index, file) in files.enumerated() {
+                        // Each in a folder of its own: two may have one name.
+                        let own = all.appending(path: String(index))
+                        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+                        let to = own.appending(path: SendOut.fileName(file.name))
+                        total += try await scheme.fetch(file.url, to: to, limit: limit - total)
+                        items.append(to)
+                    }
+                }
+                // Without a title the system makes a better preview of the thing itself.
+                if let title = sent.title { items[0] = SentItem(items[0], title: title) }
+                try await shell.offer(items, at: sent.at) {
+                    guard shell.page.scheme?.person == whose else { throw CancellationError() }
+                    // From here the sheet may hold them, also one that comes late: they stay as after any sheet.
+                    if let folder { SendFolder.removeLater(folder) }
+                    folder = nil
+                }
+            } catch {
+                if let folder { try? FileManager.default.removeItem(at: folder) }
+                throw error
+            }
+        }
+        sending = task
+        do { try await task.value } catch { throw SendOut.refusal(error) }
+    }
+
+    /// The page that asked is gone: nothing of it comes over the next one.
+    func documentEnds() {
+        sending?.cancel()
+        sending = nil
+    }
+
+    /// The page is left for the other place. A page that is covered is not shown again.
+    func placeGoes() {
+        isLeft = true
+        documentEnds()
     }
 
     private static func refusal(_ error: any Error) -> Refusal {

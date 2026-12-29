@@ -163,6 +163,26 @@ notices, also when the app does not run.
 - **Permission** is asked only after a time was set, and once.
 - **A tap** opens the to-do's place at its page, also when it starts the app.
 
+## Sending to another app
+
+A link, a text or files go through the system's share sheet (`share.open`, Core's
+`docs/design/apps.md` §7.11; `PetalBook/SendOut.swift`). The page says what, the app
+shows the sheet, and the page never learns what was chosen.
+
+- **Where the window shows a sheet at a place**, as a wide one of an iPad does, it
+  points at what was pressed. A narrow window has it from the bottom.
+- **Files are fetched by the app**, with the page's session, from the server or from
+  the engine of the place. Their content does not pass through the page. At most 20
+  files and 100 MB together, and all of them or none.
+- **Only addresses of the place** are fetched: a file of a space, a file of a page
+  shared on its own, or the export of one page. Anything else is refused.
+- **What was fetched stays** after the sheet closes, as the other app may still read
+  it. It goes a day later, at the next start, or at a sign-out.
+- **It ends with its page:** another document, the other place or a sign-out before
+  the sheet is up, and no sheet comes.
+- **Not made:** `share.open.pdf`, so the page offers no PDF here, and receiving from
+  other apps.
+
 ## Without a connection
 
 Until the phone has an engine:

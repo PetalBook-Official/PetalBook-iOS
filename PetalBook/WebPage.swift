@@ -114,7 +114,8 @@ final class WebPageModel: NSObject {
     @ObservationIgnored private var destinations: [ObjectIdentifier: URL] = [:]
     /// What the page asks now. It lives as long as its dialog.
     @ObservationIgnored private(set) weak var question: WebQuestion?
-    @ObservationIgnored private let scheme: AppScheme?
+    /// Who answers the page. Nil for one from an address.
+    @ObservationIgnored let scheme: AppScheme?
     init(origin: Origin, start: URL? = nil, configuration: WKWebViewConfiguration = WKWebViewConfiguration(),
          scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {

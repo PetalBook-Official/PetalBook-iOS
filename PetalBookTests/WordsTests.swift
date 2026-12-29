@@ -43,7 +43,7 @@ import UIKit
         shell.view.layoutIfNeeded()
         shell.set(NavBar(active: "me", visible: true, unread: 3, canCreate: false))
         let items = try #require(shell.tabBar.items)
-        #expect(items.map(\.accessibilityLabel) == ["Home", "Search", "New", "Notifications", "Me"])
+        #expect(items.map(\.accessibilityLabel) == ["Home", "Search", "New", "Activity", "Me"])
         let selected = shell.tabBar.selectedItem, badges = items.map(\.badgeValue)
         #expect(selected != nil)
         #expect(items[2].accessibilityValue == "Not available here")
