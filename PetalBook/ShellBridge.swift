@@ -26,7 +26,7 @@ import WebKit
     private static let ofPlaces = ["places.list", "places.open"]
     private static let ofReminders = ["reminders.set", "reminders.settings"]
     /// Of the spaces kept on this device.
-    private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export"] : []
+    private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export", "account.signOut.everything"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
@@ -370,8 +370,15 @@ import WebKit
         case "account.signOut":
             let keep = Self.bool(payload["keep"])
             guard keep != nil || payload["keep"] == nil else { throw Refusal.denied }
-            let changes = (payload["changes"] as? String).flatMap(EngineKeeper.Changes.init)
-            guard changes != nil || payload["changes"] == nil else { throw Refusal.denied }
+            var changes = (payload["changes"] as? String).flatMap(EngineKeeper.Changes.init)
+            guard changes != nil || payload["changes"] == nil, changes != .everything else { throw Refusal.denied }
+            // Beside `discard` alone, and it has no word of its own.
+            let everything = Self.bool(payload["everything"])
+            guard everything != nil || payload["everything"] == nil else { throw Refusal.denied }
+            if everything == true {
+                guard changes == .discard else { throw Refusal.denied }
+                changes = .everything
+            }
             try await signIn.signOut(keep: keep, changes: changes)
         case "unsent.changed":
             guard Self.bool(payload["count"]) == nil, let count = payload["count"] as? Int, count >= 0 else { throw Refusal.denied }

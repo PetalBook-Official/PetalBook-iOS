@@ -367,7 +367,7 @@ func (b *Bind) forget(engine int64) {
 }
 
 // ways are what the person chose for what is not sent.
-var ways = map[string]copies.Leaving{"": copies.NotAsked, "send": copies.SendFirst, "export": copies.ExportFirst, "discard": copies.DiscardThem}
+var ways = map[string]copies.Leaving{"": copies.NotAsked, "send": copies.SendFirst, "export": copies.ExportFirst, "discard": copies.DiscardThem, "everything": copies.Everything}
 
 // errLeft: the account is signed out, and the last of its files go with the next
 // Open of any account, or with Forget.

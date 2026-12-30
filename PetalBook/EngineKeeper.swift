@@ -8,7 +8,14 @@ import UIKit
     enum Refusal: Error { case unsent, canceled, failed, diskFull }
 
     /// What a sign-out does with changes that the server does not have.
-    enum Changes: String { case send, export, discard }
+    enum Changes: String {
+        case send, export, discard
+        /// From a person who was told that nothing can be shown, and only for that one call: never noted.
+        case everything
+
+        /// The person has said "delete".
+        var isGivenUp: Bool { self == .discard || self == .everything }
+    }
 
     /// Whether this build keeps spaces: `ENGINE_WRITES` in `Config`.
     nonisolated static let isOn = Bundle.main.object(forInfoDictionaryKey: "PBEngineWrites") as? String == "YES"
@@ -23,6 +30,8 @@ import UIKit
     /// Where what the engine wrote as it deleted an account waits until it was saved. It is nowhere else, so it outlives
     /// the app.
     private let left: URL
+    /// The ids of who chose to delete what is here, were signed out, and whose data could not be deleted yet.
+    private let givenUp: URL
     private var offering: Task<Void, Never>?
     /// Whether the engine is still at something that the page had it write.
     var isWriting: () -> Bool = { false }
@@ -30,6 +39,9 @@ import UIKit
     var saver: (any FolderSaver)?
     /// How a folder is made for what a sign-out or an export writes. A test has it fail.
     var prepare: (URL) throws -> URL = { try EngineFolder.prepare($0) }
+    /// How an account is deleted with and without its open engine. A test has them fail.
+    var signOutEngine: (Engine, Engine.Leaving, URL?) async throws -> Void = { try await $0.signOut($1, to: $2) }
+    var forgetAccount: (Engine.Account, URL, Engine.Leaving) async throws -> Void = { try await Engine.forget($0, in: $1, $2) }
     /// To the page: `copies.changed`.
     var changed: (_ space: String, _ state: String) -> Void = { _, _ in }
 
@@ -51,12 +63,14 @@ import UIKit
     private var isToTell = false
 
     init(account: Account, origin: String, folder: URL = EngineFolder.standard, out: URL = .applicationSupportDirectory.appending(path: "EngineOut"),
-         left: URL = .applicationSupportDirectory.appending(path: "EngineLeft")) {
+         left: URL = .applicationSupportDirectory.appending(path: "EngineLeft"),
+         givenUp: URL = .applicationSupportDirectory.appending(path: "EngineGivenUp.json")) {
         self.account = account
         self.origin = origin
         self.folder = folder
         self.out = out
         self.left = left
+        self.givenUp = givenUp
         try? FileManager.default.removeItem(at: out)
         // What a sign-out writes is in no backup, as the engine's folder is: said at every start.
         for place in [out, left] { _ = try? prepare(place) }
@@ -113,16 +127,19 @@ import UIKit
                 try? await engine.close()
             }
         }
+        await forgetGivenUp()
         guard let wanted else { return }
         do {
             let folder = try EngineFolder.prepare(folder)
-            if let other = device.leftover, other != wanted { try? await Engine.forget(.init(origin: origin, person: other, name: ""), in: folder) }
+            if let other = device.leftover, other != wanted { try? await forgetAccount(.init(origin: origin, person: other, name: ""), folder, .notAsked) }
             let new = try await Engine.open(
                 .init(origin: origin, person: wanted, name: device.userName ?? ""), in: folder, device: device.name, writes: Self.isOn, metered: EngineNetwork.shared.isMetered,
                 token: { [weak self] fresh in await self?.answer(wanted, fresh) ?? .none },
                 changed: { [weak self] in Task { @MainActor in self?.tell() } })
             (engine, person, turn, isEnded, told) = (new, wanted, account.turn, false, nil)
             life = EngineLife(new)
+            // They are back, and what they write from now on was not given up.
+            keep(givenUp: false, wanted)
             // It may have changed while the engine opened.
             new.metered(EngineNetwork.shared.isMetered)
             tell()
@@ -275,15 +292,16 @@ import UIKit
             // It cannot be said now who is signed in: not "nobody". Whose the copies are is not known without an engine, and the
             // sign-in could not be ended after they were deleted. So nothing is, whatever was chosen.
             guard engine != nil || holdsAnything else { return }
-            throw changes != .discard && changes != .export && mayHoldUnsent ? Refusal.unsent : .failed
+            throw changes?.isGivenUp != true && changes != .export && mayHoldUnsent ? Refusal.unsent : .failed
         }
         guard let user else { return }
         guard let engine, person == user else { return try await forget(user, changes) }
         do {
             switch changes {
-            case nil: try await engine.signOut()
-            case .send: try await engine.signOut(.send)
-            case .discard: try await engine.signOut(.discard)
+            case nil: try await signOutEngine(engine, .notAsked, nil)
+            case .send: try await signOutEngine(engine, .send, nil)
+            case .discard: try await signOutEngine(engine, .discard, nil)
+            case .everything: try await signOutEngine(engine, .everything, nil)
             case .export: try await exportAll(engine)
             }
             gone()
@@ -294,7 +312,13 @@ import UIKit
             gone()
         } catch {
             Self.report("the engine did not sign out", error)
-            throw Self.refusal(leaving: changes, after: error, holdsUnsent: engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true)
+            let refusal = Self.refusal(leaving: changes, after: error, holdsUnsent: engine.state?.spaces.contains { $0.unsent > 0 || $0.aside > 0 } == true)
+            guard changes?.isGivenUp == true, Self.mayStillGo(after: error) else { throw refusal }
+            // Whatever is wrong with the engine does not hold a person who has chosen to delete: perhaps it goes without that
+            // engine. This the app tries by itself, so never as `everything`.
+            try? await engine.close()
+            gone()
+            try await forget(user, .discard)
         }
     }
 
@@ -304,6 +328,12 @@ import UIKit
     static func refusal(leaving changes: Changes?, after error: any Error, holdsUnsent: Bool) -> Refusal {
         if (error as? Engine.Failure)?.code == .unsent { return .unsent }
         return holdsUnsent && (changes == nil || changes == .send) ? .unsent : .failed
+    }
+
+    /// Not where there is something they were not shown, which asks them again, nor where they closed a window.
+    private static func mayStillGo(after error: any Error) -> Bool {
+        let code = (error as? Engine.Failure)?.code
+        return code != .unsent && code != .cancelled
     }
 
     /// Whether an account may have something in the folder. One that cannot be looked into may.
@@ -411,15 +441,52 @@ import UIKit
         guard let content = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)), !content.isEmpty else { return }
         let account = Engine.Account(origin: origin, person: user, name: ""), place = out.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: place) }
-        do {
-            // What cannot be read cannot be offered before it is deleted: it stays, and the person can choose otherwise.
-            if changes == .export { try await Engine.forget(account, in: folder) }
-            else { try await Engine.forget(account, in: folder, changes == .discard ? .discard : .notAsked) }
-        } catch let failure as Engine.Failure where failure.code == .unsent && changes != .export {
+        // What cannot be read cannot be offered before it is deleted: it stays, and the person can choose otherwise.
+        let how: Engine.Leaving = switch changes {
+        case .discard: .discard
+        case .everything: .everything
+        case .send, .export, nil: .notAsked
+        }
+        do { try await forgetAccount(account, folder, how) } catch let failure as Engine.Failure where failure.code == .unsent && changes != .export {
             throw Refusal.unsent
         } catch {
             Self.report("an account was not deleted", error)
-            throw Refusal.failed
+            guard changes?.isGivenUp == true, Self.mayStillGo(after: error) else { throw Refusal.failed }
+            // They are let out, and the app goes on trying. Where that cannot be noted, as on a full disk, nothing ever would.
+            guard keep(givenUp: true, user) else { throw Refusal.failed }
+        }
+    }
+
+    // MARK: What is still to be deleted
+
+    private var toForget: [String] { (try? JSONDecoder().decode([String].self, from: Data(contentsOf: givenUp))) ?? [] }
+
+    /// False: it was not noted.
+    @discardableResult private func keep(givenUp isSo: Bool, _ user: String) -> Bool {
+        var all = toForget
+        guard all.contains(user) != isSo else { return true }
+        if isSo { all.append(user) } else { all.removeAll { $0 == user } }
+        do {
+            try FileManager.default.createDirectory(at: givenUp.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(all).write(to: givenUp, options: [.atomic, .noFileProtection])
+            return true
+        } catch {
+            Self.report("what is still to be deleted was not noted", error)
+            return false
+        }
+    }
+
+    /// As what the person was shown, never as everything: that was said once. Something they were not shown stays, and they
+    /// are asked about it when they are here again. Anything else is tried the next time.
+    private func forgetGivenUp() async {
+        for user in toForget {
+            do {
+                try await forgetAccount(.init(origin: origin, person: user, name: ""), EngineFolder.prepare(folder), .discard)
+            } catch let failure as Engine.Failure where failure.code == .unsent {} catch {
+                Self.report("an account was still not deleted", error)
+                continue
+            }
+            keep(givenUp: false, user)
         }
     }
 }

@@ -404,6 +404,181 @@ import WebKit
             let answer = try await #require(await keeper.ready()).handle(.init(method: "POST", path: "/device/api/spaces/\(sample.space)/pages", header: ["Content-Type": "application/json"]), body)
             #expect(answer.status == 201)
         }
+        /// As the page does before it has something deleted: reads the list of what is not sent, and says that it was shown.
+        func shown() async throws {
+            let engine = try #require(await keeper.ready())
+            let path = "/device/api/copies/\(sample.space)/unsent"
+            struct List: Decodable { var seen: String? }
+            let list = try JSONDecoder().decode(List.self, from: await engine.handle(.init(path: path)).body.all())
+            guard let seen = list.seen else { return }
+            let body = try JSONSerialization.data(withJSONObject: ["seen": seen])
+            let answer = try await engine.handle(.init(method: "POST", path: "\(path)/seen", header: ["Content-Type": "application/json"]), body)
+            #expect(answer.status == 200)
+        }
+    }
+
+    /// The sign-in of a person, and a keeper without a server whose engine calls a test has its way with.
+    @MainActor private final class Given {
+        let place: Place, secrets = FakeSecrets(), root = URL.temporaryDirectory.appending(path: "given-\(UUID().uuidString)")
+        let account: Account
+        /// How each deletion was asked for, and what it fails with.
+        var asked: [Engine.Leaving] = [], fails: [Engine.Leaving: Engine.Failure.Code] = [:]
+
+        init() throws {
+            place = try Place()
+            let kept = Credentials(secrets: secrets, name: "one", marker: root.appending(path: "marker"))
+            _ = try kept.device()
+            try kept.save(.init(id: "d", name: "A test", user: place.account.person, refresh: "r"))
+            account = Account(server: AppServer(URL(string: place.account.origin)!), kept: kept)
+        }
+
+        private func ask(_ how: Engine.Leaving) throws {
+            asked.append(how)
+            if let code = fails[how] { throw Engine.Failure(code) }
+        }
+
+        /// A start of the app.
+        func start() -> EngineKeeper {
+            let keeper = EngineKeeper(account: account, origin: place.account.origin, folder: place.folder, out: root.appending(path: "out"),
+                                      left: root.appending(path: "left"), givenUp: root.appending(path: "given"))
+            keeper.forgetAccount = { [unowned self] _, _, how in try ask(how) }
+            keeper.signOutEngine = { [unowned self] engine, how, place in
+                try ask(how)
+                try await engine.signOut(how, to: place)
+            }
+            return keeper
+        }
+
+        /// Something that an engine which does not open would have.
+        func put() throws { try Data("Only here".utf8).write(to: place.folder.appending(path: "rest")) }
+    }
+
+    @Test(arguments: [EngineKeeper.Changes.discard, .everything]) func whatIsNotShownHoldsTheSignOut(_ changes: EngineKeeper.Changes) async throws {
+        let how = try #require(Engine.Leaving(rawValue: changes.rawValue))
+        // With an engine that does not open, and with one that is open.
+        for isOpen in [false, true] {
+            let given = try Given(), keeper = given.start()
+            if isOpen {
+                keeper.follow()
+                #expect(await keeper.ready() != nil)
+            } else { try given.put() }
+            given.fails[how] = .unsent
+            await refused(.unsent) { try await keeper.leave(changes) }
+            #expect(given.asked == [how])
+            #expect(!keeper.isLeaving && given.account.isSignedIn)
+            // Closed by the person: that is no engine that fails.
+            given.fails[how] = .cancelled
+            await refused(.failed) { try await keeper.leave(changes) }
+            #expect(given.asked == [how, how])
+            try given.account.signOut()
+            #expect(await keeper.ready() == nil)
+        }
+        try await nothingHeld()
+    }
+
+    /// The engine fails for another reason: who has chosen to delete gets out all the same, and the app tries again by itself,
+    /// as for what they were shown and never for everything.
+    @Test(arguments: [EngineKeeper.Changes.discard, .everything], [false, true]) func whoHasChosenToDeleteCanAlwaysSignOut(_ changes: EngineKeeper.Changes, _ isOpen: Bool) async throws {
+        let how = try #require(Engine.Leaving(rawValue: changes.rawValue))
+        let given = try Given(), keeper = given.start()
+        if isOpen {
+            keeper.follow()
+            #expect(await keeper.ready() != nil)
+        } else { try given.put() }
+        given.fails[how] = .failed
+        given.fails[.discard] = .failed
+        try await keeper.leave(changes)
+        // Only the one call of the person says everything.
+        #expect(given.asked == (isOpen ? [how, .discard] : [how]))
+        try given.account.signOut()
+        // The next start tries again.
+        given.fails = [:]
+        given.asked = []
+        let next = given.start()
+        next.follow()
+        #expect(await next.ready() == nil)
+        #expect(given.asked == [.discard])
+        // Once it is done nothing is left to try.
+        given.asked = []
+        next.follow()
+        #expect(await next.ready() == nil)
+        #expect(given.asked.isEmpty)
+        try await nothingHeld()
+    }
+
+    /// Something was there that they were not shown: it stays until they are here again.
+    @Test func whatTurnsOutNotToBeShownIsNotTriedForAgain() async throws {
+        let given = try Given(), keeper = given.start()
+        try given.put()
+        given.fails = [.discard: .failed]
+        try await keeper.leave(.discard)
+        try given.account.signOut()
+        given.fails = [.discard: .unsent]
+        given.asked = []
+        for _ in 0..<2 {
+            keeper.follow()
+            #expect(await keeper.ready() == nil)
+        }
+        #expect(given.asked == [.discard])
+    }
+
+    @Test(arguments: [EngineKeeper.Changes?.none, .send, .export]) func whoHasNotChosenToDeleteStays(_ changes: EngineKeeper.Changes?) async throws {
+        let given = try Given(), keeper = given.start()
+        try given.put()
+        given.fails = [.notAsked: .failed, .send: .failed]
+        await refused(.failed) { try await keeper.leave(changes) }
+        #expect(given.account.isSignedIn)
+    }
+
+    /// No engine can show anything of it: only who was told that gets rid of it. With the engine as it is.
+    @Test func aDamagedAccountGoesOnlyWithEverything() async throws {
+        let given = try Given()
+        try await given.place.open(writes: true).close()
+        let files = FileManager.default.enumerator(at: given.place.folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        let database = try #require(files.first { $0.lastPathComponent == "local.db" })
+        for end in ["-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(filePath: database.path(percentEncoded: false) + end)) }
+        try Data(String(repeating: "not a database ", count: 512).utf8).write(to: database)
+        let keeper = EngineKeeper(account: given.account, origin: given.place.account.origin, folder: given.place.folder, out: given.root.appending(path: "out"),
+                                  left: given.root.appending(path: "left"), givenUp: given.root.appending(path: "given"))
+        await refused(.unsent) { try await keeper.leave(.discard) }
+        #expect(FileManager.default.fileExists(atPath: database.path(percentEncoded: false)))
+        try await keeper.leave(.everything)
+        // As a sign-out goes on: else the engine of who is still signed in opens again.
+        try given.account.signOut()
+        #expect(!FileManager.default.fileExists(atPath: database.path(percentEncoded: false)))
+        #expect(await keeper.ready() == nil)
+        try await nothingHeld()
+    }
+
+    /// Where it cannot be noted that the data is still to be deleted, nothing would ever try again: the sign-out says so.
+    @Test func whoCannotBeNotedIsNotLetOut() async throws {
+        let given = try Given()
+        try FileManager.default.createDirectory(at: given.root.appending(path: "given"), withIntermediateDirectories: true)
+        let keeper = given.start()
+        try given.put()
+        given.fails = [.discard: .diskFull]
+        await refused(.failed) { try await keeper.leave(.discard) }
+        #expect(given.account.isSignedIn)
+    }
+
+    /// What the person was shown, and one more after that.
+    @Test(.enabled(if: isServed), arguments: [EngineKeeper.Changes.discard, .everything]) func oneMoreAfterTheListDeletesNothing(_ changes: EngineKeeper.Changes) async throws {
+        let app = try await Kept()
+        try await app.keep()
+        try await Sample.network(false)
+        try await app.write("Fern")
+        try await app.until("unsent") { $0.spaces.first?.unsent == 1 }
+        // Nobody was shown anything.
+        await refused(.unsent) { try await app.keeper.leave(changes) }
+        try await app.shown()
+        try await app.write("Moss")
+        await refused(.unsent) { try await app.keeper.leave(changes) }
+        #expect(app.account.isSignedIn && !app.keeper.isLeaving)
+        try await app.until("both are there") { $0.spaces.first?.unsent == 2 }
+        try await app.shown()
+        try await app.keeper.leave(changes)
+        #expect(try app.place.content.isEmpty)
+        try await Sample.network(true)
     }
 
     private func refused(_ refusal: EngineKeeper.Refusal, _ body: @MainActor () async throws -> Void) async {
@@ -450,6 +625,9 @@ import WebKit
         #expect(app.saver.seen[2].count == 1 && saved.wholeMatch(of: /Garden \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\/Marigold\.md/) != nil, "\(saved)")
         #expect(app.saver.seen[2].values.first?.contains("Only here: Marigold") == true)
         await refused(.failed) { try await app.keeper.export("elsewhere") }
+        // Also a person who is sure has to have been shown it.
+        await refused(.unsent) { try await app.keeper.set(space, keep: false, sure: true) }
+        try await app.shown()
         try await app.keeper.set(space, keep: false, sure: true)
         try await app.until("dropped") { $0.spaces.isEmpty }
         // One that is not there is dropped already.
@@ -658,6 +836,7 @@ import WebKit
         // The sign-in cannot be ended now, so nothing is deleted for it either.
         await refused(.failed) { try await closed.leave(.export) }
         await refused(.failed) { try await closed.leave(.discard) }
+        await refused(.failed) { try await closed.leave(.everything) }
         #expect(try place.content == ["rest"] && !closed.isLeaving)
         // Nothing of anybody is here.
         try FileManager.default.removeItem(at: rest)
@@ -671,7 +850,7 @@ import WebKit
         open.follow()
         #expect(await open.ready() != nil)
         secrets.isLocked = true
-        for changes in [nil, .send, .export, .discard] as [EngineKeeper.Changes?] { await refused(.failed) { try await open.leave(changes) } }
+        for changes in [nil, .send, .export, .discard, .everything] as [EngineKeeper.Changes?] { await refused(.failed) { try await open.leave(changes) } }
         #expect(try !place.content.isEmpty)
         // It answers again.
         secrets.isLocked = false
@@ -797,6 +976,7 @@ import WebKit
             try await app.keep()
             if changes == .discard { try await Sample.network(false) }
             try await app.write(title)
+            if changes == .discard { try await app.shown() }
             try await app.keeper.leave(changes)
             #expect(try app.place.content.isEmpty)
             #expect(app.saver.seen.isEmpty)
@@ -830,6 +1010,7 @@ import WebKit
         app.saver.seen = []
         try await app.keeper.export(app.sample.space)
         #expect(app.saver.seen.first?.values.first?.contains("Only here: Heath") == true)
+        try await app.shown()
         try await app.keeper.leave(.discard)
         try await Sample.network(true)
     }

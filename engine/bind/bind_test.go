@@ -540,6 +540,8 @@ func TestWrittenWithoutANetworkAndTheWaysOut(t *testing.T) {
 	s.until(1, "there still", unsent(1))
 	s.do("", func(c int64) { s.b.Close(c, 1) })
 	s.do("unsent", func(c int64) { s.b.Forget(c, dir, srv.URL, "bo", "", "") })
+	// Who has it all deleted is compared as always while it can be looked at.
+	s.do("unsent", func(c int64) { s.b.Forget(c, dir, srv.URL, "bo", "everything", "") })
 	s.do("", func(c int64) { s.b.Open(c, 2, options(dir, srv.URL, "bo")) })
 	out = filepath.Join(t.TempDir(), "out")
 	s.do("", func(c int64) { s.b.SignOut(c, 2, "export", out) })

@@ -223,7 +223,7 @@ final class Engine: Sendable {
 
     /// What the person wants done with what the server does not have. `notAsked` and `send` fail with `unsent` when there is
     /// some left.
-    enum Leaving: String { case notAsked = "", send, export, discard }
+    enum Leaving: String { case notAsked = "", send, export, discard, everything }
 
     /// `signOut` for an account that is not open.
     static func forget(_ account: Account, in folder: URL, _ how: Leaving = .notAsked, to place: URL? = nil) async throws {

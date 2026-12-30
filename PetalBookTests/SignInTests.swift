@@ -1025,6 +1025,12 @@ private final class SignInServer: @unchecked Sendable {
 
     // MARK: The bridge
 
+    @Test func theCapabilitiesOfASignOut() {
+        let calls = ShellBridge.listed(in: .account, hasPlaces: false)
+        #expect(calls.contains("account.signOut.everything") == EngineKeeper.isOn)
+        #expect(!ShellBridge.listed(in: .local, hasPlaces: false).contains("account.signOut.everything"))
+    }
+
     @Test func whatThePageMayAsk() async throws {
         let server = try await SignInServer(), app = try await App(server), bridge = ShellBridge()
         do {
@@ -1033,7 +1039,7 @@ private final class SignInServer: @unchecked Sendable {
         } catch { #expect(error as? ShellBridge.Refusal == .unsupported) }
         bridge.signIn = app.signIn
         for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]), ("signin.external", ["provider": "apple", "native": 1]),
-                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("unsent.changed", ["count": -1]),
+                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("account.signOut", ["everything": true]), ("account.signOut", ["changes": "send", "everything": true]), ("account.signOut", ["changes": "export", "everything": true]), ("account.signOut", ["changes": "discard", "everything": 1]), ("account.signOut", ["changes": "everything"]), ("unsent.changed", ["count": -1]),
                                 ("unsent.changed", ["count": true])] as [(String, [String: Any])] {
             do {
                 _ = try await bridge.answerOfAccount(name, payload)
