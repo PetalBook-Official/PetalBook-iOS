@@ -25,9 +25,9 @@ enum PlaceKind: String, Sendable { case local, account }
 
     /// Begins in the place that was used last.
     init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil,
-         reminders: Reminders = Reminders()) {
+         reminders: Reminders = Reminders(), temporary: URL = .temporaryDirectory) {
         let interface = StartInterface(server: server)
-        let account = AccountPlace(server: server, interface: interface), local = LocalPlace(interface: interface, folder: folder, store: localStore)
+        let account = AccountPlace(server: server, interface: interface, temporary: temporary), local = LocalPlace(interface: interface, folder: folder, store: localStore)
         let isLocal = LocalKeeper.isOn && defaults.string(forKey: Self.key) == PlaceKind.local.rawValue && local.keeper.isUsed
         self.account = account
         self.local = local
@@ -160,11 +160,11 @@ enum PlaceKind: String, Sendable { case local, account }
     /// The app's window, for the system's sheets.
     var window: () -> UIWindow? = { nil }
 
-    init(server: URL, interface: StartInterface) {
+    init(server: URL, interface: StartInterface, temporary: URL = .temporaryDirectory) {
         let kept = ServerData(server: server), store = kept.web, app = AppServer(server)
         kept.keepWebOutOfBackups()
         let scheme = AppScheme(server: server, files: interface.files, store: store)
-        let clearing = Clearing(mark: kept.signingOut, store: store), sheet = SystemSheet(), apple = SystemAppleSheet(), saver = SystemFolderSaver()
+        let clearing = Clearing(mark: kept.signingOut, store: store, temporary: temporary), sheet = SystemSheet(), apple = SystemAppleSheet(), saver = SystemFolderSaver()
         let signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
         self.server = server
         self.store = store

@@ -63,6 +63,9 @@ and `go mod tidy` in `engine/`, then the tests below.
   it all on the device (`changes: 'leave'`, the app lists `account.signOut.leave`): the sign-in ends as always, the engine is
   closed and asked nothing, and the folder of the account stays. Whoever signs in with that account after the update has it
   again. A sign-out that was noted down for later and is answered `newer` is not tried again: the note goes.
+  An `export` is answered `newer` before anybody is asked where to save the files, where the engine can list what is not
+  sent. (Of a copy it cannot list, the sign-out still refuses, but only after that question.) The app's screen that covers
+  the page of an account which does not open has the same way out, "Sign out"; it leaves what the page stored too.
 - **`places.open` of pages that a newer version saved is rejected with `newer`,** and the page stays. A start in that place
   has no page to say it, so the app says it itself.
 - **While the keychain does not answer** it cannot be said who is signed in, and that is not "nobody". A sign-out is then refused

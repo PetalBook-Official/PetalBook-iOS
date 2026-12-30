@@ -92,7 +92,9 @@ app works fully without updates, and they can be turned off for iOS.
   was shown: anything else is answered `unsent`, and nothing is deleted. The app lists
   `account.signOut.everything`: `everything: true`, beside `discard` alone, is for a
   person who was told that nothing can be shown, and also deletes an account whose
-  database is damaged. It holds for that one call and is never noted. A person who chose
+  database is damaged. It holds for that one call and is never noted. What a newer version of
+  the app wrote is the exception: no sign-out deletes it, this one neither, and it is answered
+  `newer` (docs/engine.md). A person who chose
   to delete is signed out even when the engine fails for another reason, and the app
   deletes what is left later, as `discard`.
 - **When somebody else signs in**, what the person before left in the page is cleared in
