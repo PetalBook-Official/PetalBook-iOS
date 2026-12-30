@@ -58,8 +58,8 @@ fresh; stops "without VITE_PETALBOOK_OFFICIAL=1"
 fresh; echo '"https://petalbook.app/docs/content-rules/"' > "$out/repo/vendor-web/assets/index.js"
 before || wrong "an official interface should go on: $(cat "$out/said")"
 ! grep -q warning "$out/said" || wrong "nothing to warn of with a newer Core"
-kind="testflight"; stops "built for the official server"
-fresh; before || wrong "a plain interface is right for a test build: $(cat "$out/said")"
+kind="testflight"; before || wrong "TestFlight should have the official defaults too: $(cat "$out/said")"
+fresh; stops "without VITE_PETALBOOK_OFFICIAL=1"
 
 # What was built: scripts/check-archive.py on a small app, signed in nobody's name. The icon is what `xcrun assetutil` says of it.
 unset TEST_SERVER
@@ -111,7 +111,7 @@ bad "named 'PetalBook', not 'PetalBook Test'" test $all
 TEST_SERVER=https://other.example.com; bad "does not ask" testflight $all
 for no in http://test.example.com https://test.example.com/ https://Test.example.com https://; do TEST_SERVER=$no; bad "TEST_SERVER has to be" testflight $all; done
 TEST_SERVER=$address
-echo '"https://petalbook.app/docs/content-rules/"' > "$app/vendor-web/assets/index.js"; bad "built for the official server" testflight $all
+echo '"https://petalbook.app/docs/content-rules/"' > "$app/vendor-web/assets/index.js"; bad "built for the official server" test $all
 trial; sign web.petalbook.app; bad "lacks associated domains" testflight $all
 trial; sign test.example.com "Delete :com.apple.developer.applesignin"; bad "lacks Sign in with Apple" testflight $all
 trial; sign test.example.com "Add :aps-environment string production"; bad "more than this version may: aps-environment" testflight $all

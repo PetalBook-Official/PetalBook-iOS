@@ -69,10 +69,8 @@ jobs:
       - run: sh scripts/engine.sh
       - name: Build the interface
         env:
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          VITE_PETALBOOK_OFFICIAL: '1'
         run: |
-          # The official server's defaults are for a release alone.
-          if [ "$PRERELEASE" = false ]; then export VITE_PETALBOOK_OFFICIAL=1; fi
           sh scripts/core-fetch.sh ../core
           (cd ../core/web && npm ci --no-audit --no-fund)
           sh scripts/web.sh ../core

@@ -144,7 +144,7 @@ def check_server(app, kind, server, binary):
     ok('holds the interface')
     # Of Core's web/src/lib/officialDefaults.ts, which only VITE_PETALBOOK_OFFICIAL=1 compiles in.
     official = any(b'petalbook.app/docs/content-rules/' in p.read_bytes() for p in (app / 'vendor-web').rglob('*.js'))
-    if kind != 'release':
+    if kind == 'test':
         expect(not official, 'the interface has no defaults of the official server', 'the interface was built for the official server (VITE_PETALBOOK_OFFICIAL=1)')
     else:
         print('ok: the interface has the defaults of the official server' if official else

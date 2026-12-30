@@ -19,16 +19,16 @@ origin=$(/usr/bin/plutil -extract origin raw -o - build/server.json) || fail "bu
 [ -f vendor-web/version.txt ] || fail "vendor-web has no version: run scripts/web.sh with a clean Core"
 pin=$(sh scripts/core-pin.sh)
 case "$(git -C "$core" rev-parse HEAD)" in "$pin"*) ;; *) fail "Core is not at $pin, which engine/go.mod names" ;; esac
-# The defaults of the official server, which VITE_PETALBOOK_OFFICIAL=1 compiles in. An older Core has none.
+# The defaults of the official server, which VITE_PETALBOOK_OFFICIAL=1 compiles in: what the first page shows until the server has
+# answered. The app for TestFlight has them too, its server offers the same. An older Core has none.
 has=false
 ! grep -rqF 'petalbook.app/docs/content-rules/' vendor-web/assets || has=true
 case "$kind" in
-testflight) [ $has = false ] || fail "the interface was built for the official server: run scripts/web.sh without VITE_PETALBOOK_OFFICIAL" ;;
-release)
+release | testflight)
   if [ -f "$core/web/src/lib/officialDefaults.ts" ]; then
     [ $has = true ] || fail "the interface was built without VITE_PETALBOOK_OFFICIAL=1"
   else
-    echo "warning: Core $pin is older than cda91c67 and has no defaults of the official server: the first sign-in page of this release shows them only once the server has answered" >&2
+    echo "warning: Core $pin is older than cda91c67 and has no defaults of the official server: the first sign-in page of this app shows them only once the server has answered" >&2
   fi
   ;;
 *) fail "say release or testflight" ;;

@@ -42,7 +42,7 @@ CI is not needed for it, and testing does not wait for CI. The owner is at the M
 
 ```bash
 (cd ../PetalBook-Core/web && npm ci)
-scripts/web.sh ../PetalBook-Core      # Core at the commit scripts/core-pin.sh prints; without VITE_PETALBOOK_OFFICIAL
+VITE_PETALBOOK_OFFICIAL=1 scripts/web.sh ../PetalBook-Core      # Core at the commit scripts/core-pin.sh prints
 scripts/engine.sh
 scripts/test-build.sh --testflight https://test.example.com:8443 0.1.0
 TEST_SERVER=https://test.example.com:8443 python3 scripts/check-archive.py testflight build/PetalBook-TestFlight-0.1.0-….xcarchive
@@ -84,9 +84,8 @@ A release stops when
 - another version is with Apple already, or a refused one is still open there;
 - a secret is missing. The log names it.
 
-**The Core named today (`4dae2b3a`) is older than `cda91c67`**, the first with the official defaults
-(`VITE_PETALBOOK_OFFICIAL=1`). A release made now works, but its first sign-in page has no ways to sign in until the server has
-answered; the log warns of it. To take a newer Core: [engine.md](engine.md#building).
+Both kinds have the official server's defaults (`VITE_PETALBOOK_OFFICIAL=1`): the ways to sign in, the links and the addresses that
+the first page shows until the server has answered. From then on the server's own answer counts, also with a test server.
 
 ## Setting it up, once
 

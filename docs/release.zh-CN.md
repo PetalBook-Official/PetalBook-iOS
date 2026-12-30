@@ -37,7 +37,7 @@
 
 ```bash
 (cd ../PetalBook-Core/web && npm ci)
-scripts/web.sh ../PetalBook-Core      # Core 停在 scripts/core-pin.sh 给出的提交；不要设 VITE_PETALBOOK_OFFICIAL
+VITE_PETALBOOK_OFFICIAL=1 scripts/web.sh ../PetalBook-Core      # Core 停在 scripts/core-pin.sh 给出的提交
 scripts/engine.sh
 scripts/test-build.sh --testflight https://test.example.com:8443 0.1.0
 TEST_SERVER=https://test.example.com:8443 python3 scripts/check-archive.py testflight build/PetalBook-TestFlight-0.1.0-….xcarchive
@@ -73,9 +73,8 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
 - 另一个版本已经在 Apple 那里，或者被拒的版本还没有处理完；
 - 缺少某个密钥。日志会写出它的名字。
 
-**现在指定的 Core（`4dae2b3a`）比 `cda91c67` 旧**，而从 `cda91c67` 开始才有官方默认内容（`VITE_PETALBOOK_OFFICIAL=1`）。
-现在发布也能用，但首次打开时，登录页要等服务器回答后才会显示各种登录方式；日志里会有提醒。换用新的 Core 见
-[engine.zh-CN.md](engine.zh-CN.md)。
+两种版本都带官方服务器的默认内容（`VITE_PETALBOOK_OFFICIAL=1`）：登录方式、链接和地址，在服务器回答之前先显示。服务器回答后
+以它为准，连接测试服务器时也一样。
 
 ## 一次性的准备
 
