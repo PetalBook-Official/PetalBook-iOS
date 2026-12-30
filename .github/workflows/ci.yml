@@ -24,7 +24,7 @@ defaults:
 jobs:
   scripts:
     name: Scripts and workflows
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 10
     permissions:
       contents: read
