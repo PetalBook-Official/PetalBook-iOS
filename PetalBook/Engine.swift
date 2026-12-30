@@ -113,7 +113,8 @@ final class Engine: Sendable {
             case noCopy = "no_copy", diskFull = "disk_full"
             /// The server ended the sign-in, or refused this one thing. `server` is its own code.
             case ended, refused
-            case offline, cancelled, failed
+            /// A newer version of the app saved what is on the device.
+            case offline, cancelled, newer, failed
         }
 
         var code: Code

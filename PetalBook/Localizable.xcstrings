@@ -70,6 +70,36 @@
           }
         }
       }
+    },
+    "A newer version of the app saved what is on this device. Update the app to open it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备上的内容由更新版本的应用保存。请更新应用后再打开。"
+          }
+        }
+      }
+    },
+    "Open Pages on This Device": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开此设备上的页面"
+          }
+        }
+      }
+    },
+    "Go to Account": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往账户"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

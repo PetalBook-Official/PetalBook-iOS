@@ -17,6 +17,10 @@ import UIKit
         var isGivenUp: Bool { self == .discard || self == .everything }
     }
 
+    /// What is kept of whoever is signed in was saved by a newer version of the app.
+    let newer = NewerData()
+    /// Whose that is. It is not opened again while the app runs: only an update of the app could.
+    private var newerPerson: String?
     /// Whether this build keeps spaces: `ENGINE_WRITES` in `Config`.
     nonisolated static let isOn = Bundle.main.object(forInfoDictionaryKey: "PBEngineWrites") as? String == "YES"
 
@@ -111,6 +115,7 @@ import UIKit
         // Of a sign-in whose person the server has not said yet nothing is concluded.
         if device.user == nil, device.refresh != nil { return }
         let wanted = device.refresh != nil || device.ended != nil ? device.user : nil
+        newer.isSo = wanted != nil && wanted == newerPerson
         if let engine, let person, person == wanted {
             guard account.turn != turn || isEnded && device.refresh != nil else { return }
             (turn, isEnded) = (account.turn, false)
@@ -128,7 +133,7 @@ import UIKit
             }
         }
         await forgetGivenUp()
-        guard let wanted else { return }
+        guard let wanted, wanted != newerPerson else { return }
         do {
             let folder = try EngineFolder.prepare(folder)
             if let other = device.leftover, other != wanted { try? await forgetAccount(.init(origin: origin, person: other, name: ""), folder, .notAsked) }
@@ -143,7 +148,10 @@ import UIKit
             // It may have changed while the engine opened.
             new.metered(EngineNetwork.shared.isMetered)
             tell()
-        } catch { Self.report("the engine does not open", error) }
+        } catch {
+            if (error as? Engine.Failure)?.code == .newer { (newerPerson, newer.isSo) = (wanted, true) }
+            Self.report("the engine does not open", error)
+        }
     }
 
     private func gone() { (engine, life, person, told) = (nil, nil, nil, nil) }

@@ -54,9 +54,14 @@ enum PlaceKind: String, Sendable { case local, account }
         Task { [weak self] in
             guard let self else { return }
             // Else the person would have a page that can neither show anything nor lead away.
-            do { _ = try await local.keeper.ready() } catch { await move(to: .account, at: nil, isChosen: false) }
+            // Of a newer version it stays: the page says why.
+            do { _ = try await local.keeper.ready() } catch {
+                if !local.keeper.newer.isSo { await move(to: .account, at: nil, isChosen: false) }
+            }
         }
     }
+
+    var hasLocalPages: Bool { local.keeper.isUsed }
 
     /// `places.list`. Nothing of the server or of an engine is waited for.
     var list: [[String: Any]] {
@@ -80,8 +85,11 @@ enum PlaceKind: String, Sendable { case local, account }
         Self.log.debug("asked for: \(kind.rawValue, privacy: .public)")
         if kind == .local {
             do { _ = try await local.keeper.ready() } catch {
-                isMoving = false
-                throw error
+                // What a newer version saved is not a failure of the call: the place itself says it.
+                if !local.keeper.newer.isSo {
+                    isMoving = false
+                    throw error
+                }
             }
             Self.log.debug("the engine is ready")
         }
@@ -217,6 +225,7 @@ enum PlaceKind: String, Sendable { case local, account }
         bridge.ready = { [interface] in interface.ready() }
         bridge.parts = self
         let new = Shell.page(scheme, store, bridge, at: start) { begin($0.userContentController) }
+        new.newer = signIn.keeper?.newer
         shell = new
         clearing.pageComes()
         return new
@@ -250,6 +259,8 @@ enum PlaceKind: String, Sendable { case local, account }
         let bridge = ShellBridge(place: .local, hasPlaces: true)
         bridge.ready = { [interface] in interface.ready() }
         bridge.parts = self
-        return Shell.page(scheme, store, bridge, at: start)
+        let new = Shell.page(scheme, store, bridge, at: start)
+        new.newer = keeper.newer
+        return new
     }
 }

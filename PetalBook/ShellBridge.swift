@@ -33,7 +33,7 @@ import WebKit
     private static let starts = "document.starts"
 
     let place: PlaceKind
-    private let hasPlaces: Bool
+    let hasPlaces: Bool
     weak var shell: ShellController?
     weak var places: Places?
     /// What the page needs for as long as it is there, and that does not hold it.

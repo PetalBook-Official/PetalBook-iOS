@@ -191,6 +191,31 @@ extension EngineTests {
             await after.close()
         }
 
+        /// The pages of the device are of a newer app: that place says so, and the other one opens as always.
+        @Test(.enabled(if: LocalKeeper.isOn)) func aPlaceOfANewerAppSaysSoAndTheOtherOpens() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let before = device.start()
+            try await before.open(.local)
+            try await until("the pages of the device are shown") { before.shown == .local }
+            _ = try await run("return String((await fetch('/device/api/spaces')).status)", page(before))
+            await before.close()
+            try setVersion(99, in: device.folder)
+
+            // Where the last start was: it stays there, and says why.
+            let after = device.start()
+            try await until("it says so") { after.shell.newer?.isSo == true }
+            #expect(after.shown == .local)
+            try await after.open(.account)
+            try await until("the account's page is shown") { after.shown == .account }
+            #expect(after.shell.newer?.isSo != true)
+            // And back: no failure that the page would hear, but the same words.
+            try await after.open(.local)
+            try await until("the pages of the device are shown") { after.shown == .local }
+            #expect(after.shell.newer?.isSo == true)
+            await after.close()
+        }
+
         @Test(.enabled(if: LocalKeeper.isOn)) func aPlaceThatDoesNotOpenLeavesThePage() async throws {
             let device = Device()
             defer { device.clear() }

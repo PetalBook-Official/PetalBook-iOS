@@ -550,6 +550,55 @@ import WebKit
         try await nothingHeld()
     }
 
+    /// A newer app saved the account: it says so, does not try again by itself, and changes nothing.
+    @Test func anAccountOfANewerAppIsLeftAsItIs() async throws {
+        let given = try Given()
+        try await given.place.open(writes: true).close()
+        try setVersion(99, in: given.place.folder)
+        let before = try contents(of: given.place.folder)
+        await failure(.newer) { _ = try await given.place.open() }
+        let keeper = given.start()
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        #expect(keeper.newer.isSo)
+        #expect(try contents(of: given.place.folder) == before)
+        // A sign-out that did not say everything deletes nothing of it, with the engine's own deleting.
+        let real = EngineKeeper(account: given.account, origin: given.place.account.origin, folder: given.place.folder, out: given.root.appending(path: "out"),
+                                left: given.root.appending(path: "left"), givenUp: given.root.appending(path: "given"))
+        for changes in [EngineKeeper.Changes?.none, .discard] { await refused(.unsent) { try await real.leave(changes) } }
+        #expect(try contents(of: given.place.folder) == before)
+        // Not even where it would open now.
+        try setVersion(7, in: given.place.folder)
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        #expect(keeper.newer.isSo)
+        #expect(given.asked.isEmpty)
+        // Nobody is signed in: nothing of this is said any more.
+        try given.account.signOut()
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        #expect(!keeper.newer.isSo)
+        try await nothingHeld()
+    }
+
+    @Test func pagesOfANewerAppAreLeftAsTheyAre() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "local-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let before = LocalKeeper(folder: folder)
+        _ = try await before.ready()
+        await before.close()
+        try setVersion(99, in: folder)
+        let kept = try contents(of: folder)
+        let keeper = LocalKeeper(folder: folder)
+        await failure(.newer) { _ = try await keeper.ready() }
+        #expect(keeper.newer.isSo)
+        #expect(try contents(of: folder) == kept)
+        try setVersion(7, in: folder)
+        await failure(.newer) { _ = try await keeper.ready() }
+        #expect(await keeper.forAccount() == nil)
+        try await nothingHeld()
+    }
+
     /// Where it cannot be noted that the data is still to be deleted, nothing would ever try again: the sign-out says so.
     @Test func whoCannotBeNotedIsNotLetOut() async throws {
         let given = try Given()

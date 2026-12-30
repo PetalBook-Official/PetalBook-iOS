@@ -11,6 +11,8 @@ import OSLog
 
     private let folder: URL
     private let language: @MainActor () -> String
+    /// These pages were saved by a newer version of the app.
+    let newer = NewerData()
     /// Whether the engine is still at something that the page had it write.
     var isWriting: () -> Bool = { false }
 
@@ -29,10 +31,11 @@ import OSLog
     /// They were opened before. Until then nothing of them is on the device.
     var isUsed: Bool { engine != nil || LocalFolder.isUsed(folder) }
 
-    /// The engine, opened if it is not. One that did not open is tried again the next time.
+    /// The engine, opened if it is not. One that did not open is tried again the next time, but not one of a newer version.
     func ready() async throws -> Engine {
         if let engine { return engine }
         if let opening { return try await opening.value }
+        if newer.isSo { throw Engine.Failure(.newer) }
         let task: Task<Engine, any Error> = Task {
             defer { opening = nil }
             do {
@@ -45,6 +48,7 @@ import OSLog
                 life = EngineLife(new, leaves: mark)
                 return new
             } catch {
+                if (error as? Engine.Failure)?.code == .newer { newer.isSo = true }
                 // The code alone: what an error says may name files.
                 Self.log.error("the pages of this device do not open: \((error as? Engine.Failure)?.code.rawValue ?? "another error", privacy: .public)")
                 throw error

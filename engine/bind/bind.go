@@ -128,6 +128,10 @@ func faultOf(ctx context.Context, err error) Fault {
 		f.Code = "unsent"
 	case errors.Is(err, copies.ErrNoCopy):
 		f.Code = "no_copy"
+	// Before a full disk, which would pass: only an update of the app helps. Core
+	// keeps the error to itself and says the word.
+	case wire.FaultOf(ctx, err).Word == "newer":
+		f.Code = "newer"
 	case errors.Is(err, copies.ErrDiskFull):
 		f.Code = "disk_full"
 	case errors.As(err, &ended):

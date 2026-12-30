@@ -297,6 +297,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
     let page: WebPageModel
     let bridge: ShellBridge
     let tabBar = UITabBar()
+    /// Of the place whose page this is.
+    var newer: NewerData?
     /// The swipe back while the web has a layer open. It is of the whole window: it also starts beside the page, and stays
     /// when the web view is replaced.
     let swipe = BackSwipe()
@@ -1191,7 +1193,12 @@ struct ShellView: View {
             .ignoresSafeArea()
             .modifier(FlatStatusWhereWide())
             // Under the failure, also for VoiceOver.
-            .accessibilityHidden(page.failed)
+            .accessibilityHidden(page.failed || isNewer)
+            .onChange(of: isNewer, initial: true) {
+                guard isNewer else { return }
+                controller.opening?.shown()
+                AccessibilityNotification.ScreenChanged().post()
+            }
             .onChange(of: page.failed) { if page.failed { controller.opening?.shown() } }
             .onChange(of: page.isTrying) {
                 // Nothing else says that it failed again.
@@ -1199,7 +1206,7 @@ struct ShellView: View {
             }
             .overlay {
                 ZStack {
-                    if page.failed {
+                    if page.failed, !isNewer {
                         ContentUnavailableView {
                             Label("The page could not be loaded.", systemImage: "wifi.exclamationmark")
                         } actions: {
@@ -1224,7 +1231,11 @@ struct ShellView: View {
                 // As the opening goes, which it can come after.
                 .animation(.easeOut(duration: 0.25), value: page.failed)
             }
+            // Over the page and a failure of it: nothing there is of any use.
+            .overlay { if isNewer { NewerDataView(controller: controller) } }
     }
+
+    private var isNewer: Bool { controller.newer?.isSo == true }
 
     private struct Host: UIViewControllerRepresentable {
         let controller: ShellController
