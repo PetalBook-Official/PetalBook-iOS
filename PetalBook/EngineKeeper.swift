@@ -120,7 +120,9 @@ import UIKit
         // Of a sign-in whose person the server has not said yet nothing is concluded.
         if device.user == nil, device.refresh != nil { return }
         let wanted = device.refresh != nil || device.ended != nil ? device.user : nil
-        newer.isSo = wanted != nil && wanted == newerPerson
+        // Of who signed out and left it here nothing is said, also where the server had ended their sign-in.
+        let isLeft = device.refresh == nil && wanted.map { ids(in: stays).contains($0) } == true
+        newer.isSo = wanted != nil && wanted == newerPerson && !isLeft
         if let engine, let person, person == wanted {
             guard account.turn != turn || isEnded && device.refresh != nil else { return }
             (turn, isEnded) = (account.turn, false)
@@ -141,7 +143,7 @@ import UIKit
         // What was noted of them is of the sign-in that they left. It says nothing of this one, whether or not the engine opens.
         if let wanted, device.refresh != nil { note(false, wanted, in: stays) }
         // Signed out, also where the server had ended the sign-in before: what they left is not opened to hear of that.
-        guard let wanted, wanted != newerPerson, device.refresh != nil || !ids(in: stays).contains(wanted) else { return }
+        guard let wanted, wanted != newerPerson, !isLeft else { return }
         do {
             let folder = try EngineFolder.prepare(folder)
             if let other = device.leftover, other != wanted, !ids(in: stays).contains(other) { try? await forgetAccount(.init(origin: origin, person: other, name: ""), folder, .notAsked) }
@@ -381,6 +383,8 @@ import UIKit
     private func exportAll(_ engine: Engine) async throws {
         // What the page had the engine write is all in it first, so that it is in the files.
         for _ in 0..<1500 where isWriting() { try? await Task.sleep(for: .milliseconds(20)) }
+        // No sign-out deletes what a newer version wrote, so nobody is asked where to save the rest.
+        if await holdsNewer(engine) { throw Engine.Failure(.newer) }
         // Both before anything is written: where one cannot be had, nobody is offered a file.
         let first = try newFolder(in: out)
         defer { try? FileManager.default.removeItem(at: first) }
@@ -409,6 +413,22 @@ import UIKit
         filling = nil
         await offerLeft().value
         if isGone { throw Engine.Failure(.left) }
+    }
+
+    /// Whether a newer version of the app wrote some of what is not sent, as the list the page reads says it. The engine
+    /// has no other way to ask that deletes nothing where the answer is no. Where the list cannot be read, the sign-out
+    /// itself still refuses.
+    private func holdsNewer(_ engine: Engine) async -> Bool {
+        struct List: Decodable {
+            struct Item: Decodable { var kind: String }
+            var items: [Item]
+        }
+        for copy in engine.state?.spaces ?? [] {
+            guard let answer = try? await engine.handle(.init(path: "/device/api/copies/\(copy.space)/unsent")),
+                  let body = try? await answer.body.all(), let list = try? JSONDecoder().decode(List.self, from: body) else { continue }
+            if list.items.contains(where: { $0.kind == "newer" }) { return true }
+        }
+        return false
     }
 
     private static func folders(in place: URL) -> [URL] {

@@ -52,6 +52,9 @@ then wants the app to go back to being signed out, and its data on the device de
 
 - **Which link it is** the app asks once after such a sign-in (`GET /api/account/links`), and keeps
   its `id`. While the server has not said it, any link to Apple counts.
+- **What a newer version of the app made on this device is deleted by no sign-out** ([engine.md](engine.md)), this one
+  neither: it is refused. Where the device's sign-in is still good the person stays signed in, and it is tried again the next
+  time. After an update it goes through as usual, which with changes that are not sent means once they are.
 - **Signing out** here is the usual one: tokens, cookies, stored pages and files go. Text
   that no server has yet stays, as it exists nowhere else.
 

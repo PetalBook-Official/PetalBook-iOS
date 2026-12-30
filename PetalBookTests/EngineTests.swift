@@ -606,6 +606,69 @@ import WebKit
         try await nothingHeld()
     }
 
+    /// The screen that says a newer version saved what is here goes with the sign-out, also where the server had ended the
+    /// sign-in before: else it would cover the page where one signs in.
+    @Test func leavingEndsWhatIsSaidOfANewerApp() async throws {
+        let given = try Given()
+        try await given.place.open(writes: true).close()
+        try setVersion(99, in: given.place.folder)
+        let keeper = given.start()
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        var device = try #require(try given.account.kept.device())
+        device.ended = .init(code: "revoked")
+        device.refresh = nil
+        try given.account.kept.save(device)
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        #expect(keeper.newer.isSo)
+        try await keeper.leave(.leave)
+        try given.account.signOut()
+        keeper.follow()
+        #expect(await keeper.ready() == nil)
+        #expect(!keeper.newer.isSo)
+        try await nothingHeld()
+    }
+
+    /// One change that a newer version wrote, in an account that opens: no sign-out deletes it, and an export says so before
+    /// anybody is asked where to save the files.
+    @Test(.enabled(if: isServed)) func aChangeOfANewerAppAsksForNoPlaceToSaveTo() async throws {
+        let app = try await Kept()
+        try await app.keep()
+        try await Sample.network(false)
+        try await app.write("Fern")
+        try await app.write("Moss")
+        try await app.until("both are unsent") { $0.spaces.first?.unsent == 2 }
+        // The engine reads what is on the disk as it opens: closed, and one change is made a newer one's. The form of a record
+        // is in its first line, which its sum does not cover.
+        var device = try #require(try app.account.kept.device())
+        // A token that was signed out with is good for nothing again.
+        device.refresh = "r2"
+        try app.account.signOut()
+        app.keeper.follow()
+        #expect(await app.keeper.ready() == nil)
+        let all = FileManager.default.enumerator(at: app.place.folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        let record = try #require(all.first { $0.pathExtension == "unsent" })
+        let data = try Data(contentsOf: record), end = try #require(data.firstIndex(of: 10))
+        var words = String(decoding: data[..<end], as: UTF8.self).split(separator: " ").map(String.init)
+        try #require(words.count == 3)
+        words[1] = "99"
+        try (Data(words.joined(separator: " ").utf8) + data[end...]).write(to: record)
+        try app.account.kept.save(device)
+        app.keeper.follow()
+        try await app.until("opened again") { $0.spaces.first?.unsent == 2 }
+
+        for changes in [EngineKeeper.Changes.export, .discard] {
+            await refused(.newer) { try await app.keeper.leave(changes) }
+            #expect(app.saver.seen.isEmpty)
+            #expect(app.account.isSignedIn && !app.keeper.isLeaving)
+        }
+        try await app.keeper.leave(.leave)
+        #expect(FileManager.default.fileExists(atPath: record.path(percentEncoded: false)))
+        try app.account.signOut()
+        try await Sample.network(true)
+    }
+
     /// The server had ended the sign-in already: the folder is not opened again to be told so.
     @Test func whatWasLeftIsNotOpenedForASignInThatTheServerEnded() async throws {
         let given = try Given(), keeper = given.start()
