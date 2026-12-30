@@ -19,9 +19,11 @@ import OSLog
     private var engine: Engine?
     private var life: EngineLife?
     private var opening: Task<Engine, any Error>?
+    var isOpening: Bool { opening != nil }
     /// What was typed is on its way to the files, one after the other.
     private var settling: Task<Void, Never>?
     private var isSettled = false
+    private var isClosed = false
 
     init(folder: URL = LocalFolder.standard, language: @escaping @MainActor () -> String = { UserDefaults.standard.string(forKey: Words.key) ?? Words.localization() }) {
         self.folder = folder
@@ -33,6 +35,7 @@ import OSLog
 
     /// The engine, opened if it is not. One that did not open is tried again the next time, but not one of a newer version.
     func ready() async throws -> Engine {
+        if isClosed { throw Engine.Failure(.closed) }
         if let engine { return engine }
         if let opening { return try await opening.value }
         if newer.isSo { throw Engine.Failure(.newer) }
@@ -92,8 +95,11 @@ import OSLog
         return engine
     }
 
-    /// Closes the engine. For tests: the app keeps it to its end.
+    /// Closes the engine, for good. For tests: the app keeps it to its end. A page of theirs may still ask for something.
     func close() async {
+        isClosed = true
+        // One that is still opening is closed like the rest.
+        _ = try? await opening?.value
         await settling?.value
         try? await engine?.close()
         (engine, life, settling, isSettled) = (nil, nil, nil, false)

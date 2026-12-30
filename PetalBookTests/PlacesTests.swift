@@ -191,6 +191,28 @@ extension EngineTests {
             await after.close()
         }
 
+        /// A page that is still there asks for its pages after the places are closed: that opens nothing, or the next ones on
+        /// the same folder would be refused.
+        @Test(.enabled(if: LocalKeeper.isOn)) func whatIsClosedStaysClosed() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let keeper = LocalKeeper(folder: device.folder)
+            _ = try await keeper.ready()
+            await keeper.close()
+            await #expect(throws: Engine.Failure.self) { _ = try await keeper.ready() }
+            #expect(await keeper.forAccount() == nil)
+
+            // Also one that was still opening.
+            let early = LocalKeeper(folder: device.folder)
+            let opening = Task { _ = try await early.ready() }
+            while !early.isOpening { await Task.yield() }
+            await early.close()
+            let next = LocalKeeper(folder: device.folder)
+            _ = try await next.ready()
+            await next.close()
+            _ = await opening.result
+        }
+
         /// The pages of the device are of a newer app: that place says so, and the other one opens as always.
         @Test(.enabled(if: LocalKeeper.isOn)) func aPlaceOfANewerAppSaysSoAndTheOtherOpens() async throws {
             let device = Device()
