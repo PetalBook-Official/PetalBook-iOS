@@ -85,7 +85,16 @@ app works fully without updates, and they can be turned off for iOS.
   the cookies, what the page stored, caches, and files that were fetched or wait to be
   kept. Of text that no server has the page asks first: when some stays
   (`keep: true`) the page's storage is left as it is, else all of it goes. Without a connection the token waits, for nothing
-  else, until it can be revoked. A sign-out that is cut off goes on at the next start.
+  else, until it can be revoked. A sign-out that is cut off goes on at the next start;
+  where it cannot go on yet, text that no server has is kept.
+- **Where spaces are kept on the device**, signing out also says what becomes of the
+  changes in them that are not sent (`changes`). `discard` deletes only what the person
+  was shown: anything else is answered `unsent`, and nothing is deleted. The app lists
+  `account.signOut.everything`: `everything: true`, beside `discard` alone, is for a
+  person who was told that nothing can be shown, and also deletes an account whose
+  database is damaged. It holds for that one call and is never noted. A person who chose
+  to delete is signed out even when the engine fails for another reason, and the app
+  deletes what is left later, as `discard`.
 - **When somebody else signs in**, what the person before left in the page is cleared in
   the same way, also when the app was ended in between. What the page could not clear is
   cleared at the next start.
