@@ -2,8 +2,9 @@
 
 [简体中文](test-build.zh-CN.md)
 
-A build for TestFlight's internal testing: a Release build, except that it asks a test
-server. It is not the app for the App Store.
+A build for testing outside TestFlight: a Release build, except that it asks a test
+server and says "test". It is not the app for the App Store. The one for TestFlight is made with
+`--testflight` before the address: see [release.md](release.md).
 
 | | Release | Test |
 |---|---|---|
@@ -65,8 +66,8 @@ Apple's pages were read on 2026-12-24.
    test build is installed over the app. Deleting the app deletes them. To Apple's sign-in both are one app too, with an
    effect on both servers: see [apple-sign-in.md](apple-sign-in.md#for-the-app-store).
 2. On the Mac that signs: sign in to Xcode, and put the team into `Config/Local.xcconfig`.
-3. Run `scripts/test-build.sh` with the address of the test server, open the archive in
-   Xcode's Organizer, and upload it for internal testing.
+3. Run `scripts/test-build.sh --testflight` with the address of the test server, open the archive in
+   Xcode's Organizer, and upload it for internal testing ([each step](release.md#the-first-upload-by-hand)).
 4. In TestFlight: a group for internal testing with the testers, who are users of App Store
    Connect. A build works for 90 days.
 

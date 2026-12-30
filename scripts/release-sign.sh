@@ -1,12 +1,13 @@
 #!/bin/sh
-# Signs the archive for the App Store and exports build/export/PetalBook.ipa: scripts/release-sign.sh <version> <build>
+# Signs the archive for the App Store and exports build/export/PetalBook.ipa:
+#   scripts/release-sign.sh <release|testflight> <version> <build>
 # On a runner of GitHub only, which is thrown away afterwards: it makes a keychain and installs a profile. It never uploads.
 # In the environment: DISTRIBUTION_CERTIFICATE (a .p12 in base64), DISTRIBUTION_CERTIFICATE_PASSWORD, and
-# PROVISIONING_PROFILE (of the kind "App Store Connect", in base64).
+# PROVISIONING_PROFILE (of the kind "App Store Connect", in base64); and TEST_SERVER for "testflight".
 set -eu
 cd "$(dirname "$0")/.."
 fail() { echo "error: signing: $1" >&2; exit 1; }
-[ $# -eq 2 ] || fail "usage: scripts/release-sign.sh <version> <build>"
+[ $# -eq 3 ] || fail "usage: scripts/release-sign.sh <release|testflight> <version> <build>"
 [ "${GITHUB_ACTIONS-}" = true ] || fail "only on a runner of GitHub: it changes the keychains of the machine"
 umask 077
 work=$(mktemp -d)
@@ -52,9 +53,11 @@ options="$work/options.plist"
 for entry in "method string app-store-connect" "destination string export" "signingStyle string manual" "teamID string $team" \
   "signingCertificate string Apple Distribution" "manageAppVersionAndBuildNumber bool false" "provisioningProfiles dict" \
   "provisioningProfiles:app.petalbook.ios string $uuid"; do $buddy -c "Add :$entry" "$options" >/dev/null; done
+# An app that asks a test server can never go on sale.
+[ "$1" = release ] || $buddy -c "Add :testFlightInternalTestingOnly bool true" "$options" >/dev/null
 rm -rf build/export
-xcodebuild -exportArchive -archivePath build/PetalBook.xcarchive -exportPath build/export -exportOptionsPlist "$options"
+sh scripts/hide-server.sh xcodebuild -exportArchive -archivePath build/PetalBook.xcarchive -exportPath build/export -exportOptionsPlist "$options"
 
 # As it goes to Apple.
 ditto -x -k build/export/PetalBook.ipa "$work/ipa"
-sh scripts/release-check.sh signed "$work/ipa/Payload/PetalBook.app" "$1" "$2"
+python3 -I scripts/check-archive.py --store "$1" "$work/ipa/Payload/PetalBook.app" "$2" "$3"
