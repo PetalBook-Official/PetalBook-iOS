@@ -26,6 +26,10 @@ scripts/web.sh ../PetalBook-Core
 scripts/test-build.sh https://test.example.com:8443
 ```
 
+- A test build is made as above, without `VITE_PETALBOOK_OFFICIAL`. An official one has it set for the web:
+  `VITE_PETALBOOK_OFFICIAL=1 scripts/web.sh ../PetalBook-Core`. The interface then holds the official server's defaults
+  (Core's `docs/design/apps.md`, "Before the first answer"; a Core before `cda91c67` ignores it). `vendor-web/` keeps what the last run built, so run
+  `scripts/web.sh` again before the other kind of build.
 - The address is `https`, with its port and without a path. It is written nowhere in this
   repository, but whoever has the app can read it out of it.
 - After the address may follow the version and the build number: `… 0.1.0 7`. Without them

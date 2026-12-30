@@ -85,11 +85,8 @@ enum PlaceKind: String, Sendable { case local, account }
         Self.log.debug("asked for: \(kind.rawValue, privacy: .public)")
         if kind == .local {
             do { _ = try await local.keeper.ready() } catch {
-                // What a newer version saved is not a failure of the call: the place itself says it.
-                if !local.keeper.newer.isSo {
-                    isMoving = false
-                    throw error
-                }
+                isMoving = false
+                throw error
             }
             Self.log.debug("the engine is ready")
         }
@@ -106,7 +103,10 @@ enum PlaceKind: String, Sendable { case local, account }
         for _ in 0..<500 where isMoving { try? await Task.sleep(for: .milliseconds(20)) }
         // A place that cannot be opened leaves the page as it is.
         if kind != shown {
-            try? await open(kind, at: url)
+            do { try await open(kind, at: url) } catch {
+                // No page asked, so none says why nothing comes.
+                if (error as? Engine.Failure)?.code == .newer { shell.tell(Self.notOpened(error)) }
+            }
         } else if shell.pageIsShown {
             shell.bridge.send("nav.open", ["path": path])
         } else {
@@ -268,6 +268,9 @@ enum PlaceKind: String, Sendable { case local, account }
 extension Places {
     /// What is said of a place that did not open.
     static func notOpened(_ error: any Error) -> String {
+        if (error as? Engine.Failure)?.code == .newer {
+            return String(localized: "A newer version of the app saved what is on this device. Update the app to open it.", bundle: Words.bundle)
+        }
         let isFull = (error as? Engine.Failure)?.code == .diskFull || (error as? CocoaError)?.code == .fileWriteOutOfSpace
         return isFull ? String(localized: "This could not be opened: there is no space left on this device.", bundle: Words.bundle)
             : String(localized: "This could not be opened. Try again.", bundle: Words.bundle)

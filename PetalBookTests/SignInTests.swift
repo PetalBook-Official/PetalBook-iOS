@@ -1029,6 +1029,15 @@ private final class SignInServer: @unchecked Sendable {
         let calls = ShellBridge.listed(in: .account, hasPlaces: false)
         #expect(calls.contains("account.signOut.everything") == EngineKeeper.isOn)
         #expect(!ShellBridge.listed(in: .local, hasPlaces: false).contains("account.signOut.everything"))
+        #expect(calls.contains("account.signOut.leave") == EngineKeeper.isOn)
+        #expect(!ShellBridge.listed(in: .local, hasPlaces: false).contains("account.signOut.leave"))
+    }
+
+    /// The page hears the word as it is: from a sign-out and from `places.open`.
+    @Test func newerGoesToThePage() {
+        #expect(ShellBridge.refusal(EngineKeeper.Refusal.newer) == .newer)
+        #expect(ShellBridge.refusal(Engine.Failure(.newer)) == .newer)
+        #expect(ShellBridge.refusal(Engine.Failure(.failed)) == .failed)
     }
 
     @Test func whatThePageMayAsk() async throws {
@@ -1039,7 +1048,7 @@ private final class SignInServer: @unchecked Sendable {
         } catch { #expect(error as? ShellBridge.Refusal == .unsupported) }
         bridge.signIn = app.signIn
         for (name, payload) in [("signin.external", [:]), ("signin.external", ["provider": 1]), ("signin.external", ["provider": ""]), ("signin.external", ["provider": "apple", "native": 1]),
-                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("account.signOut", ["everything": true]), ("account.signOut", ["changes": "send", "everything": true]), ("account.signOut", ["changes": "export", "everything": true]), ("account.signOut", ["changes": "discard", "everything": 1]), ("account.signOut", ["changes": "everything"]), ("unsent.changed", ["count": -1]),
+                                ("account.reauthenticate", ["tenant": "x"]), ("account.signIn", ["again": "yes"]), ("account.signOut", ["keep": 1]), ("account.signOut", ["everything": true]), ("account.signOut", ["changes": "send", "everything": true]), ("account.signOut", ["changes": "export", "everything": true]), ("account.signOut", ["changes": "discard", "everything": 1]), ("account.signOut", ["changes": "everything"]), ("account.signOut", ["changes": "leave", "everything": true]), ("unsent.changed", ["count": -1]),
                                 ("unsent.changed", ["count": true])] as [(String, [String: Any])] {
             do {
                 _ = try await bridge.answerOfAccount(name, payload)

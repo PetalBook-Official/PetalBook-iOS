@@ -23,6 +23,9 @@ scripts/web.sh ../PetalBook-Core
 scripts/test-build.sh https://test.example.com:8443
 ```
 
+- 测试版按上面的命令制作，不设 `VITE_PETALBOOK_OFFICIAL`。正式版要为网页设上它：
+  `VITE_PETALBOOK_OFFICIAL=1 scripts/web.sh ../PetalBook-Core`，界面里才带有正式服务器的默认值（Core 的
+  `docs/design/apps.md`，“Before the first answer”；早于 `cda91c67` 的 Core 忽略它）。`vendor-web/` 保留上一次构建的结果，换另一种版本前要重新运行 `scripts/web.sh`。
 - 地址用 `https`，带端口，不带路径。它不写进本仓库，但拿到 App 的人可以从中读出来。
 - 地址后面可以加版本号和构建号，例如 `… 0.1.0 7`。不写时，版本号用项目里的，构建号用当前的 UTC 时间（精确到分钟），
   所以总比上一次大。

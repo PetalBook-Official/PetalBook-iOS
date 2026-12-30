@@ -231,11 +231,24 @@ extension EngineTests {
             try await after.open(.account)
             try await until("the account's page is shown") { after.shown == .account }
             #expect(after.shell.newer?.isSo != true)
-            // And back: no failure that the page would hear, but the same words.
-            try await after.open(.local)
-            try await until("the pages of the device are shown") { after.shown == .local }
-            #expect(after.shell.newer?.isSo == true)
+            // And back: the page is told, and stays.
+            await refusedAsNewer { try await after.open(.local) }
+            #expect(after.shown == .account)
             await after.close()
+
+            // So is the page of a start that has not looked at those pages yet.
+            let next = device.start()
+            #expect(next.shown == .account)
+            await refusedAsNewer { try await next.open(.local) }
+            #expect(next.shown == .account)
+            await next.close()
+        }
+
+        private func refusedAsNewer(_ body: () async throws -> Void) async {
+            do {
+                try await body()
+                Issue.record("not refused")
+            } catch { #expect((error as? Engine.Failure)?.code == .newer) }
         }
 
         @Test(.enabled(if: LocalKeeper.isOn)) func aPlaceThatDoesNotOpenLeavesThePage() async throws {

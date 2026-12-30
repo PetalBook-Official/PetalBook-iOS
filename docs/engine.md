@@ -58,6 +58,13 @@ and `go mod tidy` in `engine/`, then the tests below.
   not have: what is in the saved folders already, at the same place and with the same content, is dropped, and anything else
   (of a space on no list, or written after all) is in no engine and on no server any more. It waits in `EngineLeft`, which
   outlives the app, and is offered until it is saved: a window that is closed brings the next one, and so does the next start.
+- **What a newer version of the app made is deleted by no sign-out,** also not with `everything`: the engine answers `newer`,
+  of an account that opens or not, and the page hears that word. Nothing is deleted. The person can then sign out and leave
+  it all on the device (`changes: 'leave'`, the app lists `account.signOut.leave`): the sign-in ends as always, the engine is
+  closed and asked nothing, and the folder of the account stays. Whoever signs in with that account after the update has it
+  again. A sign-out that was noted down for later and is answered `newer` is not tried again: the note goes.
+- **`places.open` of pages that a newer version saved is rejected with `newer`,** and the page stays. A start in that place
+  has no page to say it, so the app says it itself.
 - **While the keychain does not answer** it cannot be said who is signed in, and that is not "nobody". A sign-out is then refused
   before anything is deleted, also with `discard`, as the sign-in could not be ended either: `unsent` where something may be
   unsent or that cannot be found out, else `failed`. Only where the engine's folder is empty does it go on.

@@ -147,6 +147,23 @@ extension EngineTests {
             }
         }
 
+        /// A notice that was tapped asks no page: the app says why nothing comes.
+        @Test(.enabled(if: LocalKeeper.isOn)) func aNoticeOfAPlaceOfANewerAppSaysWhy() async throws {
+            try await withScreen { screen in
+                let before = LocalKeeper(folder: screen.folder)
+                _ = try await before.ready()
+                await before.close()
+                try setVersion(99, in: screen.folder)
+                try screen.show()
+                await screen.places.follow("/", in: .local)
+                try await until("a notice") { screen.alert != nil }
+                #expect(screen.alert?.message == Places.notOpened(Engine.Failure(.newer)))
+                #expect(screen.places.shown == .account)
+                screen.alert?.dismiss(animated: false)
+                try await until("the notice is gone") { screen.alert == nil }
+            }
+        }
+
         @Test func theReasonIsSaidWhereItIsKnown() {
             let language = UserDefaults.standard.string(forKey: Words.key)
             UserDefaults.standard.set("en", forKey: Words.key)
@@ -155,6 +172,8 @@ extension EngineTests {
             #expect(Places.notOpened(Engine.Failure(.diskFull)) == full)
             #expect(Places.notOpened(CocoaError(.fileWriteOutOfSpace)) == full)
             #expect(Places.notOpened(Engine.Failure(.failed)) == "This could not be opened. Try again.")
+            // The other place too may be of a newer version: trying again would not help.
+            #expect(Places.notOpened(Engine.Failure(.newer)) == "A newer version of the app saved what is on this device. Update the app to open it.")
         }
     }
 }

@@ -4,7 +4,7 @@ import WebKit
 
 /// `window.petalbookShell`, the contract with the web: Core's `docs/design/apps.md` §7. Only what is made is listed.
 @MainActor final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
-    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, offline, gone, tooLarge = "too_large", diskFull = "disk_full" }
+    enum Refusal: String, Error { case unsupported, denied, failed, unsent, canceled, offline, gone, newer, tooLarge = "too_large", diskFull = "disk_full" }
 
     /// Without the entries there is no bar to draw: the web then draws its own.
     static var calls: [String] { listed(in: .account, hasPlaces: false) }
@@ -26,7 +26,7 @@ import WebKit
     private static let ofPlaces = ["places.list", "places.open"]
     private static let ofReminders = ["reminders.set", "reminders.settings"]
     /// Of the spaces kept on this device.
-    private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export", "account.signOut.everything"] : []
+    private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export", "account.signOut.everything", "account.signOut.leave"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
@@ -299,13 +299,15 @@ import WebKit
         documentEnds()
     }
 
-    private static func refusal(_ error: any Error) -> Refusal {
+    static func refusal(_ error: any Error) -> Refusal {
         switch error as? EngineKeeper.Refusal {
         case .unsent: .unsent
         case .diskFull: .diskFull
         case .canceled: .canceled
         case .failed: .failed
-        case nil: error as? Refusal ?? .failed
+        case .newer: .newer
+        // `places.open` passes on what the engine says.
+        case nil: (error as? Engine.Failure)?.code == .newer ? .newer : error as? Refusal ?? .failed
         }
     }
 
