@@ -7,7 +7,7 @@ set -eu
 cd_root() { cd "$(dirname "$0")/.."; }
 fail() { echo "error: release check: $1" >&2; exit 1; }
 # Written here as well as in build/server.json: a release changes its server in two places or not at all.
-official=https://app.petalbook.app
+official=https://web.petalbook.app
 host=${official#https://}
 bundle=app.petalbook.ios
 buddy=/usr/libexec/PlistBuddy

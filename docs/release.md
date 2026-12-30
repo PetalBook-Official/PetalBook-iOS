@@ -37,7 +37,7 @@ last, and the others have to be run again.
 `scripts/release-check.sh` looks before the build, after it and after signing. A release stops when
 
 - it is not on `main`, or its tag and its mark on GitHub do not go together;
-- it is a development or test build, takes settings of one machine, or asks another server than `https://app.petalbook.app`.
+- it is a development or test build, takes settings of one machine, or asks another server than `https://web.petalbook.app`.
   That address is in the script too, on purpose: whoever changes the server changes both;
 - the interface is not from the Core that `engine/go.mod` names, or lacks the official server's defaults;
 - the archive was not made by this workflow from this tag (GitHub's attestation);

@@ -61,7 +61,7 @@ app="$out/PetalBook.app"
 set_plist() { /usr/libexec/PlistBuddy -c "$1" "$app/Info.plist" >/dev/null; }
 build() {
   rm -rf "$app"; mkdir -p "$app/vendor-web"; touch "$app/vendor-web/index.html"
-  echo "x https://app.petalbook.app x" > "$app/PetalBook"
+  echo "x https://web.petalbook.app x" > "$app/PetalBook"
   for entry in "CFBundleIdentifier string app.petalbook.ios" "CFBundleDisplayName string PetalBook" "CFBundleShortVersionString string 1.2.3" \
     "CFBundleVersion string 202612310405.7" "ITSAppUsesNonExemptEncryption bool false"; do set_plist "Add :$entry"; done
 }
@@ -72,7 +72,7 @@ build; set_plist "Set :CFBundleDisplayName PetalBook Test"; bad_app "CFBundleDis
 build; set_plist "Set :CFBundleVersion 1"; bad_app "CFBundleVersion is '1'"
 build; set_plist "Set :CFBundleShortVersionString 1.2.4"; bad_app "CFBundleShortVersionString is '1.2.4'"
 build; set_plist "Add :PBDevOrigin string http://localhost:5173"; bad_app "development build"
-build; echo "https://test.example.com" > "$app/PetalBook"; bad_app "does not name https://app.petalbook.app"
+build; echo "https://test.example.com" > "$app/PetalBook"; bad_app "does not name https://web.petalbook.app"
 build; rm "$app/vendor-web/index.html"; bad_app "holds no interface"
 build; ! after signed || wrong "an app without a signature should not pass as signed"
 
