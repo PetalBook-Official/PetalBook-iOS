@@ -1167,8 +1167,13 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     /// Says something of the app's own, in the system's dialog that the page's `alert` gets too.
     func tell(_ message: String) {
-        guard let view = viewIfLoaded else { return }
-        _ = WebQuestion(.alert, message, over: view) { _ in }
+        Task { [weak self] in
+            // At a start by a tap on a notice there may be no window yet.
+            let limit = ContinuousClock.now + .seconds(10)
+            while let self, viewIfLoaded?.window == nil, ContinuousClock.now < limit { try? await Task.sleep(for: .milliseconds(30)) }
+            guard let view = self?.viewIfLoaded else { return }
+            _ = WebQuestion(.alert, message, over: view) { _ in }
+        }
     }
 
     /// VoiceOver's two-finger scrub.

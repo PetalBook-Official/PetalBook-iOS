@@ -181,6 +181,24 @@ extension EngineTests {
             }
         }
 
+        /// A tap on a notice that starts the app is followed before its window is there.
+        @Test(.enabled(if: LocalKeeper.isOn)) func whatIsToldBeforeTheWindowIsThereIsShownInIt() async throws {
+            try await withScreen { screen in
+                let before = LocalKeeper(folder: screen.folder)
+                _ = try await before.ready()
+                await before.close()
+                try setVersion(99, in: screen.folder)
+                await screen.places.follow("/", in: .local)
+                // Longer than it takes to give up.
+                try await Task.sleep(for: .milliseconds(300))
+                try screen.show()
+                try await until("a notice") { screen.alert != nil }
+                #expect(screen.alert?.message == Places.notOpened(Engine.Failure(.newer)))
+                screen.alert?.dismiss(animated: false)
+                try await until("the notice is gone") { screen.alert == nil }
+            }
+        }
+
         /// The pages of this device have nobody to sign out.
         @Test(.enabled(if: LocalKeeper.isOn)) func thePagesOfThisDeviceHaveNobodyToSignOut() async throws {
             try await withScreen { screen in
