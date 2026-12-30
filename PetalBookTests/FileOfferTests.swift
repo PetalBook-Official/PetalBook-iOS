@@ -13,7 +13,7 @@ import WebKit
 
     init() async throws {
         // Nothing listens on this port: only what a test puts into the page is there.
-        page = WebPageModel(origin: Origin("http://localhost:9")!, openExternal: { _ in })
+        page = WebPageModel(origin: Origin("http://localhost:9")!, configuration: .asksNobody, openExternal: { _ in })
         host = UIHostingController(rootView: ShellView(page: page, controller: ShellController(page: page, bridge: ShellBridge())))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
