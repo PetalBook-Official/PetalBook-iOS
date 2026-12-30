@@ -111,13 +111,15 @@ import WebKit
             return
         }
         let isHalf = !clearing.isSignedOut, turn = clearing.turn
+        // The mark stays when the keychain cannot be read or written yet, and the next start tries again. The person is still
+        // signed in until then, and what they type meanwhile is not to go with the rest: nothing is cleared now, and no text
+        // that the server does not have is cleared then.
+        if isHalf, (try? account.signOut()) == nil { return clearing.spareText() }
         // Whoever signed in since may have typed something.
-        let stored = clearing.stored == .everything && !isHalf && account.isSignedIn ? .butUnsent : clearing.stored
+        let stored = clearing.stored == .everything && !isHalf && !account.isSurelySignedOut ? .butUnsent : clearing.stored
         let prepared = content.flatMap { clearing.prepare($0, stored) }
         clearing.clearFiles()
         if isHalf {
-            // The mark stays when the keychain cannot be read yet, and the next start tries again.
-            guard (try? account.signOut()) != nil else { return }
             signedOut()
             scheme.cookies.isToBeEmptied = true
         }

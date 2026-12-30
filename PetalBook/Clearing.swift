@@ -47,6 +47,13 @@ import WebKit
 
     func signedOut() { try? Data([1, stored.rawValue]).write(to: mark, options: [.atomic, .noFileProtection]) }
 
+    /// From now on the sign-out that is under way takes no text that the server does not have.
+    func spareText() {
+        guard stored == .everything else { return }
+        // Where that cannot be written, as on a full disk, the sign-out is forgotten rather than take it.
+        do { try Data([0, Stored.butUnsent.rawValue]).write(to: mark, options: [.atomic, .noFileProtection]) } catch { giveUp() }
+    }
+
     func giveUp() { try? FileManager.default.removeItem(at: mark) }
 
     /// WebKit writes what a page stores some time after it: the mark stays until then.

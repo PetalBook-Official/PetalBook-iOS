@@ -396,6 +396,39 @@ private final class SignInServer: @unchecked Sendable {
         #expect(await next.store.httpCookieStore.allCookies().allSatisfy { !Account.isSession($0) })
     }
 
+    /// The keychain does not answer as the app goes on: the person stays signed in, and writes. That is not taken with the rest.
+    @Test func whatIsTypedWhileASignOutCannotGoOnStays() async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        try app.clearing.begin(.everything)
+        app.secrets.refusesWrites = true
+        let next = try await App(server, after: app)
+        _ = try await next.run(Self.fill)
+        app.secrets.refusesWrites = false
+        let third = try await App(server, after: next)
+        let left = try await third.run(Self.left) ?? ""
+        #expect(left.contains("pb.capture.u1") && left.contains("pb.draft2.a") && !left.contains("pb.space"), "\(left)")
+        #expect(await third.signIn.renew() == .ended)
+    }
+
+    /// Only the clearing was left. Whether somebody signed in since cannot be said, or their sign-in is over by now: what is
+    /// typed stays.
+    @Test(arguments: [true, false]) func textThatMayBeSomebodyElsesStays(_ isLocked: Bool) async throws {
+        let server = try await SignInServer(), app = try await App(server)
+        try await app.enterAndFinish()
+        _ = try await app.run(Self.fill)
+        try app.clearing.begin(.everything)
+        app.clearing.signedOut()
+        if isLocked { app.secrets.isLocked = true } else {
+            var device = try #require(try app.kept.device())
+            (device.refresh, device.ended) = (nil, .init(code: "signed_out"))
+            try app.kept.save(device)
+        }
+        let next = try await App(server, after: app)
+        let left = try await next.run(Self.left) ?? ""
+        #expect(left.contains("pb.capture.u1") && !left.contains("pb.space"), "\(left)")
+    }
+
     /// Only the clearing was left, and somebody had signed in again.
     @Test func whoSignedInSinceStaysSignedIn() async throws {
         let server = try await SignInServer(), app = try await App(server)

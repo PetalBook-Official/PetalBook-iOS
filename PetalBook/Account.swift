@@ -209,6 +209,15 @@ import Foundation
         Task { await revokeWaiting() }
     }
 
+    /// That nobody has signed in since the last sign-out, for sure. Not where that cannot be read, nor where a sign-in is over
+    /// that the server ended.
+    var isSurelySignedOut: Bool {
+        do {
+            let device = try kept.device()
+            return device?.refresh == nil && device?.ended == nil
+        } catch { return false }
+    }
+
     /// Nobody is signed in here from now on, with a connection or without. `revokeWaiting` tells the server.
     func signOut() throws {
         try kept.signOut()
