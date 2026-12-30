@@ -27,7 +27,7 @@ what is decided and what is open for phones.
 
 How the shell behaves, the iPad layout and what review asks for:
 [`docs/shell.md`](docs/shell.md). The build for testers:
-[`docs/test-build.md`](docs/test-build.md). Sign in with Apple:
+[`docs/test-build.md`](docs/test-build.md). Releases: [`docs/release.md`](docs/release.md). Sign in with Apple:
 [`docs/apple-sign-in.md`](docs/apple-sign-in.md).
 
 ## Building
