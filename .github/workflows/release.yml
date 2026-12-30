@@ -1,9 +1,12 @@
 # A release, in two halves (docs/release.md):
-#  1. A tag vX.Y.Z or vX.Y.Z-rc.N on main: the app is archived without any key,
-#     and lies in a draft release, which nothing publishes by itself.
-#  2. The owner publishes the draft: the same archive is signed and uploaded. A
-#     prerelease goes to TestFlight's internal testers, a release to review, and
-#     on sale once approved.
+#  1. A tag on main makes a draft release, without any key. vX.Y.Z: the app is
+#     archived. vX.Y.Z-rc.N: only the interface and the engine are built.
+#  2. The owner publishes the draft. A release: that archive is signed, uploaded
+#     and handed in for review, and goes on sale once approved. A prerelease: the
+#     app is archived for the test server, and goes to TestFlight's internal
+#     testers.
+# The files of a release are public, and the address of the test server is not.
+# It can be read out of an app, so no app that has it is ever attached.
 # Secrets are read in the second half only, from the environment "release",
 # which admits only v* tags. Every step can be run again.
 name: Release
@@ -64,26 +67,39 @@ jobs:
           cache: false
       # No cache in a release: what is in it comes from its sources.
       - run: sh scripts/engine.sh
-      - name: Build the official interface
+      - name: Build the interface
         env:
-          VITE_PETALBOOK_OFFICIAL: '1'
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
+          # The official server's defaults are for a release alone.
+          if [ "$PRERELEASE" = false ]; then export VITE_PETALBOOK_OFFICIAL=1; fi
           sh scripts/core-fetch.sh ../core
           (cd ../core/web && npm ci --no-audit --no-fund)
           sh scripts/web.sh ../core
       - name: Check what the release is made from
-        run: sh scripts/release-check.sh before ../core
+        env:
+          KIND: ${{ steps.version.outputs.prerelease == 'true' && 'testflight' || 'release' }}
+        run: sh scripts/release-check.sh "$KIND" ../core
       - name: Archive, and check what was built
         env:
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
           VERSION: ${{ steps.version.outputs.version }}
           BUILD: ${{ steps.version.outputs.build }}
         run: |
-          sh scripts/release-archive.sh "$VERSION" "$BUILD"
-          ditto -c -k --keepParent build/PetalBook.xcarchive PetalBook.xcarchive.zip
+          mkdir files
+          if [ "$PRERELEASE" = true ]; then
+            # Only to see now, and not after publishing, that it can be built.
+            TEST_SERVER=https://test.example.com sh scripts/release-archive.sh testflight "$VERSION" "$BUILD"
+            echo "$BUILD" > build.txt
+            zip -qry files/PetalBook.parts.zip build.txt vendor-web vendor-engine
+          else
+            sh scripts/release-archive.sh release "$VERSION" "$BUILD"
+            ditto -c -k --keepParent build/PetalBook.xcarchive files/PetalBook.xcarchive.zip
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: archive
-          path: PetalBook.xcarchive.zip
+          name: files
+          path: files
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -100,13 +116,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: archive
-      # The second half takes only an archive that this workflow made from this
+          name: files
+          path: files
+      # The second half takes only a file that this workflow made from this
       # tag, whoever may have changed the release's files in between.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: PetalBook.xcarchive.zip
-      - name: Attach the archive to a draft
+          subject-path: files/*
+      - name: Attach the file to a draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -117,7 +134,7 @@ jobs:
         run: |
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>why); then
             [ "$draft" = true ] || { echo "::error::$TAG is published already: use a new tag"; exit 1; }
-            gh release upload "$TAG" PetalBook.xcarchive.zip --clobber
+            gh release upload "$TAG" files/* --clobber
             exit 0
           fi
           grep -qi "release not found" why || { cat why; exit 1; }
@@ -129,7 +146,7 @@ jobs:
             printf 'Version %s, build %s.\n\n<!-- Below: what is new in the App Store, once for each language of its page. The first version of the app needs none. -->\n\n## en-US\n\nWRITE HERE\n\n## zh-Hans\n\nWRITE HERE\n' "$VERSION" "$BUILD" > notes.md
             set --
           fi
-          gh release create "$TAG" --draft --verify-tag --title "PetalBook $TAG" --notes-file notes.md "$@" PetalBook.xcarchive.zip
+          gh release create "$TAG" --draft --verify-tag --title "PetalBook $TAG" --notes-file notes.md "$@" files/*
 
   publish:
     name: To Apple
@@ -168,29 +185,37 @@ jobs:
           DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
           DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          TEST_SERVER: ${{ secrets.TEST_SERVER }}
           ASC_KEY: ${{ secrets.ASC_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           missing=
+          # A release does not look at the test server.
+          [ "$PRERELEASE" = false ] || [ -n "$TEST_SERVER" ] || missing=" TEST_SERVER"
           for name in DISTRIBUTION_CERTIFICATE DISTRIBUTION_CERTIFICATE_PASSWORD PROVISIONING_PROFILE ASC_KEY ASC_KEY_ID ASC_ISSUER_ID; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::Nothing was signed or uploaded. The environment \"release\" has no secret:$missing. See docs/release.md, then run this job again."; exit 1; }
           (umask 077; printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/key.p8")
-      - name: Take the archive of this tag
-        id: archive
+      - name: Take what was built from this tag
+        id: files
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release download "$TAG" --pattern PetalBook.xcarchive.zip || { echo "::error::$TAG has no archive: wait for the run of the tag, and publish its draft"; exit 1; }
-          gh attestation verify PetalBook.xcarchive.zip --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+          file=PetalBook.xcarchive.zip
+          [ "$PRERELEASE" = false ] || file=PetalBook.parts.zip
+          gh release download "$TAG" --pattern "$file" --dir "$RUNNER_TEMP" || { echo "::error::$TAG has no $file: wait for the run of the tag, and publish its draft"; exit 1; }
+          file="$RUNNER_TEMP/$file"
+          gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
-          mkdir -p build
-          ditto -x -k PetalBook.xcarchive.zip build
-          app=build/PetalBook.xcarchive/Products/Applications/PetalBook.app
-          build=$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")
-          sh scripts/release-check.sh after "$app" "$VERSION" "$build"
+          if [ "$PRERELEASE" = true ]; then
+            build=$(sh scripts/release-parts.sh "$file")
+          else
+            ditto -x -k "$file" build
+            build=$(plutil -extract CFBundleVersion raw -o - build/PetalBook.xcarchive/Products/Applications/PetalBook.app/Info.plist)
+            python3 -I scripts/check-archive.py release build/PetalBook.xcarchive "$VERSION" "$build"
+          fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           gh release view "$TAG" --json body --jq .body > notes.md
       - name: Look at what Apple has
@@ -200,17 +225,31 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_PATH: ${{ runner.temp }}/key.p8
           VERSION: ${{ steps.version.outputs.version }}
-          BUILD: ${{ steps.archive.outputs.build }}
+          BUILD: ${{ steps.files.outputs.build }}
         run: node tools/release/store.mjs check "$VERSION" "$BUILD" "$PRERELEASE" notes.md
+      - name: Archive for the test server
+        if: steps.apple.outputs.uploaded == 'false' && env.PRERELEASE == 'true'
+        env:
+          TEST_SERVER: ${{ secrets.TEST_SERVER }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.files.outputs.build }}
+        run: sh scripts/release-archive.sh testflight "$VERSION" "$BUILD"
       - name: Sign, and check the signature
         if: steps.apple.outputs.uploaded == 'false'
         env:
           DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
           DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          TESTERS_SERVER: ${{ secrets.TEST_SERVER }}
           VERSION: ${{ steps.version.outputs.version }}
-          BUILD: ${{ steps.archive.outputs.build }}
-        run: sh scripts/release-sign.sh "$VERSION" "$BUILD"
+          BUILD: ${{ steps.files.outputs.build }}
+        run: |
+          if [ "$PRERELEASE" = true ]; then
+            export TEST_SERVER="$TESTERS_SERVER"
+            sh scripts/release-sign.sh testflight "$VERSION" "$BUILD"
+          else
+            sh scripts/release-sign.sh release "$VERSION" "$BUILD"
+          fi
       - name: Upload
         if: steps.apple.outputs.uploaded == 'false'
         env:
@@ -225,7 +264,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_PATH: ${{ runner.temp }}/key.p8
           VERSION: ${{ steps.version.outputs.version }}
-          BUILD: ${{ steps.archive.outputs.build }}
+          BUILD: ${{ steps.files.outputs.build }}
         run: |
           if [ "$PRERELEASE" = true ]; then
             node tools/release/store.mjs testers "$VERSION" "$BUILD"

@@ -2,7 +2,8 @@
 
 [English](test-build.md)
 
-用于 TestFlight 内部测试：与正式版（Release）相同，只是连接测试服务器。它不是提交到 App Store 的版本。
+用于 TestFlight 之外的测试：与正式版（Release）相同，只是连接测试服务器，并显示“测试”字样。它不是提交到 App Store 的版本。
+TestFlight 用的版本在地址前加 `--testflight` 制作，见 [release.zh-CN.md](release.zh-CN.md)。
 
 | | 正式版（Release） | 测试版（Test） |
 |---|---|---|
@@ -53,7 +54,8 @@ scripts/test-build.sh https://test.example.com:8443
    测试服务器的登录和草稿仍留在设备上，再装回测试版就能看到。删除 App 会一起删掉它们。
    对 Apple 登录来说，两者也是同一个 App，会影响两个服务器：见 [apple-sign-in.zh-CN.md](apple-sign-in.zh-CN.md#上架相关)。
 2. 在负责签名的 Mac 上登录 Xcode，并把团队写进 `Config/Local.xcconfig`。
-3. 用测试服务器的地址运行 `scripts/test-build.sh`，在 Xcode 的 Organizer 里打开归档，上传用于内部测试。
+3. 用测试服务器的地址运行 `scripts/test-build.sh --testflight`，在 Xcode 的 Organizer 里打开归档，上传用于内部测试
+   （[详细步骤](release.zh-CN.md#第一次上传手动)）。
 4. 在 TestFlight 里建立内部测试组并加入测试者，他们必须是 App Store Connect 的用户。每个构建可用 90 天。
 
 ## Core 还要补的

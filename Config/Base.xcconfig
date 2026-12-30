@@ -8,5 +8,5 @@ EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
 APP_ENTITLEMENTS = Config/PetalBook.entitlements
 // The host of build/server.json, in the entitlements: the web sheet may come back to it alone. The build stops when the two
 // differ (scripts/server-origin.sh).
-SERVER_HOST = app.petalbook.app
+SERVER_HOST = web.petalbook.app
 #include? "Local.xcconfig"

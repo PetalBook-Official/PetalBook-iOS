@@ -2,28 +2,59 @@
 
 [简体中文](release.zh-CN.md)
 
-A tag makes a draft. Publishing the draft sends the app to Apple. Nothing else does.
+A tag makes a draft. Publishing the draft sends the app to Apple. The first upload is made by hand instead, in Xcode:
+[below](#the-first-upload-by-hand).
 
-| Tag | Mark on GitHub | Where it goes |
-|---|---|---|
-| `v1.2.3-rc.1` | Pre-release | The internal testers of TestFlight |
-| `v1.2.3` | Release | Apple's review. It goes on sale by itself once approved |
+| Tag | Mark on GitHub | Server | Where it goes |
+|---|---|---|---|
+| `v1.2.3-rc.1` | Pre-release | The test server, which the environment `release` names. Configuration `TestFlight` | The internal testers of TestFlight |
+| `v1.2.3` | Release | The official one, and no other | Apple's review. It goes on sale by itself once approved |
 
-This is the app for the official server. For a build that asks a test server: [test-build.md](test-build.md).
+**The address of the test server stays out of this repository**, its logs and its releases. Whoever has the app can read it out of
+it, and the files of a release are public. So a prerelease has only the interface and the engine attached. The app is made, checked, signed and
+uploaded in one job when the draft is published, and that job leaves no file behind.
+
+**The app for TestFlight** is like the one for the store, but for two things: its server, and that it keeps spaces on the device
+(`ENGINE_WRITES`; the interface is told so by the same setting). It nowhere says "test". The configuration `Test` does, on the Home
+Screen and in Settings under "About", and is for testing outside TestFlight; on a device, one takes the place of the other: [test-build.md](test-build.md).
 
 ## The steps
 
 1. Merge to `main` what the release is to hold, and wait until CI is green there.
 2. Tag that commit and push the tag: `git tag v1.2.3-rc.1 && git push origin v1.2.3-rc.1`.
-3. Wait for the workflow "Release". It archives the app without any key, and makes a draft release with the archive.
+3. Wait for the workflow "Release". It uses no key. For a release it archives the app and attaches
+   the archive to a draft. For a prerelease it attaches the parts, and only tries the archive, with an invented address.
 4. Open the draft. For an update in the App Store, replace each `WRITE HERE` with what is new, one heading for each language
    of the app's page there (`## en-US`, `## zh-Hans`). The first version of the app needs none.
-5. Press **Publish**. The same archive is signed, checked and uploaded, and goes where the table says.
+5. Press **Publish**. A release is that same archive; a prerelease is archived now, for the test server. It is signed, checked and
+   uploaded, and goes where the table says. A prerelease is marked for internal testing only, so it can never go on sale.
 
 If a step fails, the log says why. Put it right, and choose **Re-run failed jobs**: each step first looks at what Apple has, so
 nothing is uploaded or handed in twice. Editing the text of the release is enough for a new run to read it. A run can be repeated
 for 30 days; after that, make a new tag. Publish one release after another: of several that wait for their turn, GitHub keeps only the
 last, and the others have to be run again.
+
+## The first upload, by hand
+
+CI is not needed for it, and testing does not wait for CI. The owner is at the Mac. Needed before: the
+[app's record and the group for testers](#setting-it-up-once), the owner's account in Xcode (Settings → Accounts), and the team in
+`Config/Local.xcconfig`.
+
+```bash
+(cd ../PetalBook-Core/web && npm ci)
+scripts/web.sh ../PetalBook-Core      # Core at the commit scripts/core-pin.sh prints; without VITE_PETALBOOK_OFFICIAL
+scripts/engine.sh
+scripts/test-build.sh --testflight https://test.example.com:8443 0.1.0
+TEST_SERVER=https://test.example.com:8443 python3 scripts/check-archive.py testflight build/PetalBook-TestFlight-0.1.0-….xcarchive
+open build/PetalBook-TestFlight-0.1.0-….xcarchive
+```
+
+In Xcode's Organizer: **Distribute App**, then **TestFlight Internal Only**. Such a build can never go on sale, which is right for one
+that asks a test server. Let Xcode manage the signing: Apple then keeps the certificate, and nothing has to be exported. After some
+minutes the build is in TestFlight; give it to the group there, unless the group takes every build.
+
+Later uploads can be made in the same way, or by a tag. A tag fixes its build number when it is pushed: publish its draft before
+you make the next build by hand, else its number is the lower one.
 
 ## Versions
 
@@ -34,13 +65,21 @@ last, and the others have to be run again.
 
 ## What stops a release
 
-`scripts/release-check.sh` looks before the build, after it and after signing. A release stops when
+`scripts/release-check.sh` looks at what the app is made from, and `scripts/check-archive.py` at the app, before and after signing.
+A release stops when
 
 - it is not on `main`, or its tag and its mark on GitHub do not go together;
-- it is a development or test build, takes settings of one machine, or asks another server than `https://app.petalbook.app`.
-  That address is in the script too, on purpose: whoever changes the server changes both;
+- it is a development or test build, takes settings of one machine, or asks another server than `https://web.petalbook.app`.
+  That address is in the scripts too, on purpose: whoever changes the server changes `build/server.json`, `Config/Base.xcconfig` and
+  `scripts/check-archive.py`;
+- a prerelease has no address of a test server (secret `TEST_SERVER`), or does not ask that one alone;
+- it keeps spaces on the device and is for the store, or does not and is for TestFlight; or it asks for an App Group or for push, which
+  this version is not to have. Both are set at the head of `scripts/check-archive.py`, in one line each, so that they change on
+  purpose;
+- the version, the icon, the texts for permissions, the privacy manifest, the background modes or what the app asks of the system
+  differ from what this repository says;
 - the interface is not from the Core that `engine/go.mod` names, or lacks the official server's defaults;
-- the archive was not made by this workflow from this tag (GitHub's attestation);
+- the attached file was not made by this workflow from this tag (GitHub's attestation);
 - the signature lacks Sign in with Apple or the server's address;
 - another version is with Apple already, or a refused one is still open there;
 - a secret is missing. The log names it.
@@ -51,7 +90,8 @@ answered; the log warns of it. To take a newer Core: [engine.md](engine.md#build
 
 ## Setting it up, once
 
-Only the owner can do this. Nothing of it goes into the repository.
+Only the owner can do this. Nothing of it goes into the repository. The first upload by hand needs the app's identifier, its record
+and the group for testers (in 3 and 4). All the rest is for CI alone.
 
 1. **GitHub**, Settings → Environments: make `release`. Under "Deployment branches and tags" choose "Selected branches and tags",
    and add the **tag** rule `v*`. Do this before the first release is published: GitHub makes an environment that is missing by
@@ -60,7 +100,7 @@ Only the owner can do this. Nothing of it goes into the repository.
 3. **The developer account**: the identifier `app.petalbook.ios` with Sign in with Apple and Associated Domains; a certificate of
    the kind Apple Distribution, exported from Keychain Access as a `.p12` with a password; and a profile of the kind
    App Store Connect for the two.
-4. **App Store Connect**, the app: a group for internal testing in TestFlight; and for the first release, its page (description,
+4. **App Store Connect**, the app: its record with the identifier `app.petalbook.ios`; a group for internal testing in TestFlight; and for the first release, its page (description,
    pictures, privacy, age, price, contact for review).
 5. Put these secrets **into the environment** `release`, not into the repository's own secrets:
 
@@ -71,8 +111,9 @@ Only the owner can do this. Nothing of it goes into the repository.
 | `DISTRIBUTION_CERTIFICATE` | The `.p12` in base64: `base64 -i file.p12 \| pbcopy` |
 | `DISTRIBUTION_CERTIFICATE_PASSWORD` | Its password |
 | `PROVISIONING_PROFILE` | The profile in base64 |
+| `TEST_SERVER` | The address of the test server, for prereleases: `https`, small letters, with its port and without a path. A secret, not a variable: variables are shown |
 
-The certificate and the profile end after about a year. Then make both again, and replace the three secrets. An app that is on sale
+The certificate and the profile end after about a year. Then make both again, and replace the three secrets of them. An app that is on sale
 is not touched by that.
 
 ## Why a certificate, and not Apple's cloud signing
@@ -101,15 +142,22 @@ dependencies calls the API. Fewer foreign programs see the key.
 ## Checks
 
 ```bash
-sh scripts/release.test.sh       # version, build number, the checks, the profile
+sh scripts/release.test.sh       # version, build number, the checks, the profile, the hidden address
 node --test tools/release/*.test.mjs       # App Store Connect, with a stand-in for Apple's server
 ```
 
 CI runs both. An archive can be made on any Mac, once `scripts/engine.sh` and `scripts/web.sh` have run:
-`scripts/release-archive.sh 1.2.3 1`.
+`scripts/release-archive.sh release 1.2.3 1`, or `TEST_SERVER=… scripts/release-archive.sh testflight 1.2.3 1`.
+
+`scripts/check-archive.py` takes any archive or app, and says all that is wrong with it. It does not print the address:
+
+```bash
+python3 scripts/check-archive.py release build/PetalBook.xcarchive
+TEST_SERVER=… python3 scripts/check-archive.py testflight PetalBook.app
+```
 
 ## Not tested
 
-Everything that needs a key or a tag: the workflow "Release" itself, signing, the upload, what Apple's servers answer, TestFlight
+The upload by hand, and everything that needs a key or a tag: the workflow "Release" itself, signing, the upload, what Apple's servers answer, TestFlight
 and review. That the export keeps Sign in with Apple and the server's address is known from other projects only; the check after
 signing stops a release where they are missing, before anything is uploaded.
