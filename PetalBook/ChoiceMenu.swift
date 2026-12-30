@@ -25,6 +25,8 @@ final class ChoiceMenu: UIButton {
     /// Of the opening that is under way: one of an earlier opening must not end a later one.
     private var timer: Task<Void, Never>?
     var isOpen: Bool { phase == .open }
+    /// The system has said that its menu goes, and not yet that it has gone.
+    private(set) var isGoing = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -87,7 +89,7 @@ final class ChoiceMenu: UIButton {
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                          animator: (any UIContextMenuInteractionAnimating)?) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
-        phase = .open
+        (phase, isGoing) = (.open, false)
         // Given up while it was on its way.
         if answer == nil { interaction.dismissMenu() }
     }
@@ -97,6 +99,8 @@ final class ChoiceMenu: UIButton {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
         // The system says at once that its menu goes, and 1.6 s later that it has gone (iOS 27.3). What was chosen is said
         // before this. Answered here, the entry can be pressed again meanwhile, and opens a new menu.
+        isGoing = animator != nil
+        animator?.addCompletion { [weak self] in self?.isGoing = false }
         phase = .closed
         finish(.success(nil))
     }

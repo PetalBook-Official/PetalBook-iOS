@@ -117,10 +117,10 @@ import WebKit
             try await opened()
             // Shown for a while, as when somebody looks at it.
             try await Task.sleep(for: .milliseconds(700))
-            let clock = ContinuousClock.now
             shell.choices.contextMenuInteraction?.dismissMenu()
             #expect(await first.value == "none")
-            #expect(clock.duration(to: .now) < .milliseconds(500))
+            // Heard while the menu is still on its way out, not once it has gone. However long either takes on this machine.
+            #expect(shell.choices.isGoing)
             try await Task.sleep(for: .milliseconds(wait))
             let second = ask([["id": "other", "label": "Other"]])
             try await opened("Other")
