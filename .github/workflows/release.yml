@@ -1,0 +1,237 @@
+# A release, in two halves (docs/release.md):
+#  1. A tag vX.Y.Z or vX.Y.Z-rc.N on main: the app is archived without any key,
+#     and lies in a draft release, which nothing publishes by itself.
+#  2. The owner publishes the draft: the same archive is signed and uploaded. A
+#     prerelease goes to TestFlight's internal testers, a release to review, and
+#     on sale once approved.
+# Secrets are read in the second half only, from the environment "release",
+# which admits only v* tags. Every step can be run again.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+
+permissions: {}
+
+# Named, so that a step also fails when the first half of a pipe does.
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+jobs:
+  archive:
+    name: Archive
+    if: github.event_name == 'push'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      # The time the run was made, not of this attempt: repeated, it gives the
+      # same build number.
+      - name: Read the version, and make the build number
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          made=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          sh scripts/release-version.sh "$GITHUB_REF_NAME" "$made" "$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
+      - run: sh scripts/release.test.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      # No cache in a release: what is in it comes from its sources.
+      - run: sh scripts/engine.sh
+      - name: Build the official interface
+        env:
+          VITE_PETALBOOK_OFFICIAL: '1'
+        run: |
+          sh scripts/core-fetch.sh ../core
+          (cd ../core/web && npm ci --no-audit --no-fund)
+          sh scripts/web.sh ../core
+      - name: Check what the release is made from
+        run: sh scripts/release-check.sh before ../core
+      - name: Archive, and check what was built
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          sh scripts/release-archive.sh "$VERSION" "$BUILD"
+          ditto -c -k --keepParent build/PetalBook.xcarchive PetalBook.xcarchive.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: PetalBook.xcarchive.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  draft:
+    name: Draft release
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive
+      # The second half takes only an archive that this workflow made from this
+      # tag, whoever may have changed the release's files in between.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: PetalBook.xcarchive.zip
+      - name: Attach the archive to a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.archive.outputs.version }}
+          BUILD: ${{ needs.archive.outputs.build }}
+          PRERELEASE: ${{ needs.archive.outputs.prerelease }}
+        run: |
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>why); then
+            [ "$draft" = true ] || { echo "::error::$TAG is published already: use a new tag"; exit 1; }
+            gh release upload "$TAG" PetalBook.xcarchive.zip --clobber
+            exit 0
+          fi
+          grep -qi "release not found" why || { cat why; exit 1; }
+          if [ "$PRERELEASE" = true ]; then
+            printf 'For the internal testers of TestFlight. Version %s, build %s.\n' "$VERSION" "$BUILD" > notes.md
+            set -- --prerelease
+          else
+            # tools/release/store.mjs reads the headings, and refuses "WRITE HERE".
+            printf 'Version %s, build %s.\n\n<!-- Below: what is new in the App Store, once for each language of its page. The first version of the app needs none. -->\n\n## en-US\n\nWRITE HERE\n\n## zh-Hans\n\nWRITE HERE\n' "$VERSION" "$BUILD" > notes.md
+            set --
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "PetalBook $TAG" --notes-file notes.md "$@" PetalBook.xcarchive.zip
+
+  publish:
+    name: To Apple
+    if: github.event_name == 'release'
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 90
+    # One at a time. The one that runs is not cut off; of several that wait,
+    # GitHub keeps the last, and the others can be run again.
+    concurrency:
+      group: app-store
+      cancel-in-progress: false
+    permissions:
+      attestations: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release
+        id: version
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          sh scripts/release-version.sh "$TAG" | tee said
+          # As it is now: the event of a repeated run is the old one.
+          mark=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
+          grep -qx "prerelease=$mark" said || { echo "::error::$TAG and the mark \"pre-release\" do not go together: only an -rc tag is a prerelease"; exit 1; }
+          grep '^version=' said >> "$GITHUB_OUTPUT"
+          echo "PRERELEASE=$mark" >> "$GITHUB_ENV"
+      - name: Check that nothing is missing for signing and uploading
+        env:
+          DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
+          DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          missing=
+          for name in DISTRIBUTION_CERTIFICATE DISTRIBUTION_CERTIFICATE_PASSWORD PROVISIONING_PROFILE ASC_KEY ASC_KEY_ID ASC_ISSUER_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ -z "$missing" ] || { echo "::error::Nothing was signed or uploaded. The environment \"release\" has no secret:$missing. See docs/release.md, then run this job again."; exit 1; }
+          (umask 077; printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/key.p8")
+      - name: Take the archive of this tag
+        id: archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release download "$TAG" --pattern PetalBook.xcarchive.zip || { echo "::error::$TAG has no archive: wait for the run of the tag, and publish its draft"; exit 1; }
+          gh attestation verify PetalBook.xcarchive.zip --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          mkdir -p build
+          ditto -x -k PetalBook.xcarchive.zip build
+          app=build/PetalBook.xcarchive/Products/Applications/PetalBook.app
+          build=$(plutil -extract CFBundleVersion raw -o - "$app/Info.plist")
+          sh scripts/release-check.sh after "$app" "$VERSION" "$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          gh release view "$TAG" --json body --jq .body > notes.md
+      - name: Look at what Apple has
+        id: apple
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_PATH: ${{ runner.temp }}/key.p8
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.archive.outputs.build }}
+        run: node tools/release/store.mjs check "$VERSION" "$BUILD" "$PRERELEASE" notes.md
+      - name: Sign, and check the signature
+        if: steps.apple.outputs.uploaded == 'false'
+        env:
+          DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
+          DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.archive.outputs.build }}
+        run: sh scripts/release-sign.sh "$VERSION" "$BUILD"
+      - name: Upload
+        if: steps.apple.outputs.uploaded == 'false'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcrun altool --upload-package build/export/PetalBook.ipa \
+            --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$RUNNER_TEMP/key.p8"
+      - name: Give it to the testers, or hand it in for review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_PATH: ${{ runner.temp }}/key.p8
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.archive.outputs.build }}
+        run: |
+          if [ "$PRERELEASE" = true ]; then
+            node tools/release/store.mjs testers "$VERSION" "$BUILD"
+          else
+            node tools/release/store.mjs review "$VERSION" "$BUILD" notes.md
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.p8"
