@@ -31,6 +31,8 @@ import WebKit
     private static let handler = "petalbookShell"
     private static let emit = "petalbookShellEmit"
     private static let starts = "document.starts"
+    /// Every request of the page names it, and a server with a lowest version refuses an app that does not say its own.
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
 
     let place: PlaceKind
     let hasPlaces: Bool
@@ -82,7 +84,7 @@ import WebKit
           }
           Object.defineProperty(window, '\(Self.emit)', { value: emit })
           const shell = {
-            bridge: 1, platform: 'ios', os: 'ios', place: '\(place.rawValue)',
+            bridge: 1, platform: 'ios', os: 'ios', version: '\(Self.version)', place: '\(place.rawValue)',
             calls: Object.freeze(\(Self.listed(in: place, hasPlaces: hasPlaces))), events: Object.freeze(\(Self.events(in: place, hasPlaces: hasPlaces))),
             call: async (name, payload) => {
               const answer = await port.postMessage({ name: String(name), payload: payload ?? {} })
@@ -153,7 +155,7 @@ import WebKit
             let channel = "release"
             #endif
             let info = Bundle.main.infoDictionary
-            return ["app": info?["CFBundleShortVersionString"] as? String ?? "", "build": info?["CFBundleVersion"] as? String ?? "",
+            return ["app": Self.version, "build": info?["CFBundleVersion"] as? String ?? "",
                     "bridge": 1, "os": "ios", "channel": channel]
         case "link.openExternal":
             guard let text = payload["url"] as? String, text.utf8.count <= 4096, let url = URL(string: text), let page = shell?.page else { throw Refusal.denied }

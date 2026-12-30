@@ -138,6 +138,9 @@ extension EngineTests {
             #expect(!FileManager.default.fileExists(atPath: device.folder.path(percentEncoded: false)))
             var web = try await page(places)
             #expect(try await run("return petalbookShell.place", web) == "account")
+            // Every request to the server names it.
+            let version = try #require(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+            #expect(try await run("return petalbookShell.version", web) == version)
             #expect(try await run("return String((await fetch('/device/local/api/spaces')).status)", web) == "404")
             #expect(!FileManager.default.fileExists(atPath: device.folder.path(percentEncoded: false)))
 
