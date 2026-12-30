@@ -1165,6 +1165,12 @@ final class ShellController: UIViewController, UITabBarDelegate {
         return true
     }
 
+    /// Says something of the app's own, in the system's dialog that the page's `alert` gets too.
+    func tell(_ message: String) {
+        guard let view = viewIfLoaded else { return }
+        _ = WebQuestion(.alert, message, over: view) { _ in }
+    }
+
     /// VoiceOver's two-finger scrub.
     override func accessibilityPerformEscape() -> Bool { goBack() }
 }

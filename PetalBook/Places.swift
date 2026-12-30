@@ -264,3 +264,12 @@ enum PlaceKind: String, Sendable { case local, account }
         return new
     }
 }
+
+extension Places {
+    /// What is said of a place that did not open.
+    static func notOpened(_ error: any Error) -> String {
+        let isFull = (error as? Engine.Failure)?.code == .diskFull || (error as? CocoaError)?.code == .fileWriteOutOfSpace
+        return isFull ? String(localized: "This could not be opened: there is no space left on this device.", bundle: Words.bundle)
+            : String(localized: "This could not be opened. Try again.", bundle: Words.bundle)
+    }
+}

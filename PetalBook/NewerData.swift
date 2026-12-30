@@ -10,19 +10,43 @@ import SwiftUI
 struct NewerDataView: View {
     let controller: ShellController
 
+    @State private var isOpening = false
+
     var body: some View {
-        ContentUnavailableView {
-            Label("A newer version of the app saved what is on this device. Update the app to open it.", systemImage: "arrow.down.app")
-        } actions: {
-            if let other {
-                Button(other == .local ? "Open Pages on This Device" : "Go to Account") {
-                    Task { try? await controller.bridge.places?.open(other, at: nil) }
+        GeometryReader { space in
+            // It scrolls where the letters are large.
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: "arrow.down.app")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("A newer version of the app saved what is on this device. Update the app to open it.")
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    if let other {
+                        Button(other == .local ? "Open Pages on This Device" : "Go to Account") { open(other) }
+                            .disabled(isOpening)
+                            .tint(Color(Look.shared.color(\.accent)))
+                    }
                 }
-                .tint(Color(Look.shared.color(\.accent)))
+                .padding(.horizontal, 32)
+                // Lines that can be read in a wide window.
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
         .background(Color(Look.shared.color(\.ground)))
         .environment(\.locale, Words.locale)
+    }
+
+    /// A place that does not open is said, and the button can be pressed again.
+    private func open(_ kind: PlaceKind) {
+        isOpening = true
+        Task {
+            defer { isOpening = false }
+            do { try await controller.bridge.places?.open(kind, at: nil) } catch { controller.tell(Places.notOpened(error)) }
+        }
     }
 
     /// The account always opens. The pages of this device are offered once there are some.
