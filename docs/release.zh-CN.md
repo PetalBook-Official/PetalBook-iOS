@@ -64,12 +64,18 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
 - 这是开发版或测试版、用了某台机器自己的设置，或者连接的不是 `https://web.petalbook.app`。脚本里特意也写了这个地址：
   要换服务器，`build/server.json`、`Config/Base.xcconfig` 和 `scripts/check-archive.py` 都要改；
 - 预发布版没有测试服务器的地址（密钥 `TEST_SERVER`），或者连接的不只是它；
-- 商店版会在设备上保存空间，或 TestFlight 版不会；或者应用申请了 App Group 或推送，而这一版不应该有。两者都写在
-  `scripts/check-archive.py` 开头，各占一行，要改就是有意为之；
+- 商店版会在设备上保存空间，或 TestFlight 版不会；或者应用申请了 App Group，而这一版不应该有。两者都写在
+  `scripts/check-archive.py` 开头，要改就是有意为之；
+- 应用里不是正好有一个扩展，即处理通知的那个（`app.petalbook.ios.push`），版本号和构建号与应用相同，并且是给真机的；
+  或者扩展里带了引擎、界面或服务器地址；
+- 钥匙串组不对：应用必须把自己的组（`<前缀>.app.petalbook.ios`，里面放着登录信息）排在第一位，通知用的组
+  （`<前缀>.app.petalbook.push`）排第二；扩展只能有通知用的组；两个 `Info.plist` 里的 `PBPushGroup` 都是这个组；
+- `aps-environment` 不是 `production`（开发签名可以是 `development`），或者缺少后台模式 `remote-notification`；
 - 版本、图标、权限说明、隐私清单、后台模式或应用向系统申请的权限与仓库里写的不同；
 - 界面不是来自 `engine/go.mod` 指定的 Core，或者缺少官方服务器的默认内容；
 - 附件不是由这个工作流从这个标签做出来的（用 GitHub 的来源证明核对）；
 - 签名里没有“通过 Apple 登录”，或者没有服务器地址；
+- 两个描述文件中有一个缺失、过期，类型、团队或 App ID 不对，或者应用的那个缺少某项权限；
 - 另一个版本已经在 Apple 那里，或者被拒的版本还没有处理完；
 - 缺少某个密钥。日志会写出它的名字。
 
@@ -84,8 +90,10 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
    添加**标签**规则 `v*`。要在第一次发布之前做好：缺少这个环境时 GitHub 会自动建一个，而那个不设任何限制。
    再加一条标签规则（Settings → Rules），只允许所有者创建 `v*`，会更稳妥。
 2. **App Store Connect**，Users and Access → Integrations → App Store Connect API：新建一个团队密钥，角色选 **App Manager**。
-3. **开发者账号**：标识符 `app.petalbook.ios` 打开 Sign in with Apple 和 Associated Domains；新建一个 Apple Distribution
-   证书，从“钥匙串访问”导出为带密码的 `.p12`；再用这两样新建一个 App Store Connect 类型的描述文件。
+3. **开发者账号**：两个标识符。`app.petalbook.ios` 打开 Sign in with Apple、Associated Domains 和 Push Notifications；
+   扩展用 `app.petalbook.ios.push`，不用打开任何功能。新建一个 Apple Distribution 证书，从“钥匙串访问”导出为带密码的
+   `.p12`；再用这个证书新建两个 App Store Connect 类型的描述文件，两个标识符各一个。**打开 Push Notifications 之前做的应用描述文件
+   必须重做**，并替换对应的密钥。服务器发送通知用的密钥在服务器上设置，不在这里。
 4. **App Store Connect** 的应用页面：用标识符 `app.petalbook.ios` 建好应用记录；在 TestFlight 里建一个内部测试群组；第一次正式发布前，还要填好应用页面
    （介绍、截图、隐私、年龄分级、价格、审核联系人）。
 5. 把下面这些密钥放进**环境** `release`，不要放进仓库自己的 secrets：
@@ -96,10 +104,11 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
 | `ASC_KEY_ID`、`ASC_ISSUER_ID` | 在 App Store Connect 里，密钥旁边 |
 | `DISTRIBUTION_CERTIFICATE` | `.p12` 的 base64：`base64 -i file.p12 \| pbcopy` |
 | `DISTRIBUTION_CERTIFICATE_PASSWORD` | 它的密码 |
-| `PROVISIONING_PROFILE` | 描述文件的 base64 |
+| `PROVISIONING_PROFILE` | 应用的描述文件（`app.petalbook.ios`）的 base64 |
+| `PROVISIONING_PROFILE_NOTICES` | 扩展的描述文件（`app.petalbook.ios.push`）的 base64 |
 | `TEST_SERVER` | 测试服务器的地址，给预发布版用：`https`、小写、带端口、不带路径。要放在 secret 里，不要放在 variable 里，后者会显示出来 |
 
-证书和描述文件大约一年到期。到时重新做这两样，并替换与它们有关的三个密钥。已经上架的应用不受影响。
+证书和描述文件大约一年到期。到时把这三样都重做，并替换与它们有关的四个密钥。已经上架的应用不受影响。
 
 ## 为什么用证书，而不用 Apple 的云端签名
 
@@ -108,7 +117,7 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
 | | 证书和描述文件（采用） | 云端签名 |
 |---|---|---|
 | 密钥角色 | App Manager | Admin |
-| 所有者要做的 | 密钥、证书、描述文件 | 只要密钥 |
+| 所有者要做的 | 密钥、证书、两个描述文件 | 只要密钥 |
 | 每年 | 重做证书和描述文件 | 无 |
 | 密钥泄露时 | 别人能上传和送审版本，并在证书撤销前以我们的名义签名 | 同左，还能管理人员、证书和整个账号 |
 
@@ -132,6 +141,9 @@ node --test tools/release/*.test.mjs       # App Store Connect，用替身代替
 CI 会运行这两项。先运行 `scripts/engine.sh` 和 `scripts/web.sh`，就能在任何一台 Mac 上打包：
 `scripts/release-archive.sh release 1.2.3 1`，或 `TEST_SERVER=… scripts/release-archive.sh testflight 1.2.3 1`。
 
+这样打包时没有团队，由 `scripts/release-adhoc.sh` 做一个不属于任何人的签名，先签扩展再签应用。给商店签名时
+（`scripts/release-sign.sh`）会从描述文件里取团队前缀，再这样签一次（钥匙串组和 `PBPushGroup` 需要它），然后导出。
+
 `scripts/check-archive.py` 可以检查任何归档或应用，会列出所有问题，但不会显示地址：
 
 ```bash
@@ -142,4 +154,15 @@ TEST_SERVER=… python3 scripts/check-archive.py testflight PetalBook.app
 ## 没有测试过
 
 手动上传，以及所有需要密钥或标签的部分：工作流 “Release” 本身、签名、上传、Apple 服务器的回答、TestFlight 和审核。导出后仍保留
-“通过 Apple 登录”和服务器地址，这一点只有其他项目的经验；如果缺少，签名后的检查会在上传之前停止发布。
+“通过 Apple 登录”和服务器地址，这一点只有其他项目的经验。导出能否用上两个描述文件，并保留推送权限和带前缀的钥匙串组，
+也没有试过。缺了任何一项，签名后的检查都会在上传之前停止发布。
+
+## 只有真机能看出的事
+
+发布带推送通知的版本之前，用 TestFlight 的构建检查：
+
+- 扩展到底有没有被启动：通知里显示出是谁、什么事，而不只是那句通用的话。`simctl push` 不会启动扩展。
+- 有标题、正文为空的通知，iOS 显示成什么样。
+- 重启后、第一次解锁前收到的推送：这时读不到密钥，应该显示通用的那句话。
+- 锁定屏幕且隐藏预览时：只显示这一类通知的通用句子，不透露是谁、什么事。
+- TestFlight 版对接 Apple 的正式推送服务：通知能收到，包括用来撤掉“在别处已读”通知的静默推送。

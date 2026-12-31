@@ -25,6 +25,11 @@ import Foundation
     private var revoking: Task<Void, Never>?
     /// Another sign-in, or none: what was asked for the one before is not taken any more.
     private(set) var turn = 0
+    /// Somebody else is signed in now, or nobody.
+    var moved: () -> Void = {}
+    /// A sign-in of another device than the one before, which was `person`'s: whose it is comes with `identified`.
+    var doubted: (_ person: String) -> Void = { _ in }
+    var identified: (_ user: String) -> Void = { _ in }
     /// The server does not know this one. It is kept, and tried again at the next start.
     private var unknown: String?
 
@@ -82,6 +87,7 @@ import Foundation
         access = nil
         if let reason, Self.final.contains(reason) {
             try? change(to: nil, ended: end(answer, reason))
+            moved()
         } else if reason == nil {
             unknown = refresh
         }
@@ -141,7 +147,10 @@ import Foundation
             let token = try await token(after: refused)
             guard let answer = try? await server.post("/api/app/session", headers: ["Authorization": "Bearer \(token)"]), turn == mine else { throw .offline }
             if answer.status == 204, let cookie = answer.cookies.first(where: Self.isSession) { return cookie }
-            if answer.status == 403, answer.error == "app_refused" { throw .ended("app_refused") }
+            if answer.status == 403, answer.error == "app_refused" {
+                access = nil
+                throw .ended("app_refused")
+            }
             // Whether the sign-in is over is the refresh's to say.
             guard answer.status == 401, answer.error?.hasPrefix("token_") == true else { throw .offline }
             refused = token
@@ -159,6 +168,8 @@ import Foundation
         let before = try kept.device(), isSame = before?.id == id
         try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, userName: isSame ? before?.userName : nil, refresh: tokens.refresh_token,
                             former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id }), apple: apple))
+        // Before anybody hears of the new one.
+        if let before, !isSame { doubted(before.user ?? before.id) }
         changeTurn()
         take(tokens)
         Task { await revokeWaiting() }
@@ -171,6 +182,7 @@ import Foundation
         device.userName = name ?? device.userName
         if device.leftover == user { device.leftover = nil }
         try? kept.save(device)
+        identified(user)
     }
 
     /// Which link at the server it is of. `turn`: of the sign-in that was asked about.
@@ -229,6 +241,7 @@ import Foundation
         refreshing = nil
         access = nil
         unknown = nil
+        moved()
     }
 
     /// Tells the server of the sign-ins that ended here. Those it was not told of stay for the next time.

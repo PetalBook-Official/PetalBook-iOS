@@ -9,3 +9,5 @@ INFOPLIST_FILE = Config/Info-Debug.plist
 INTERFACE_LOWEST_SERIAL = 0
 // The engine and the spaces it keeps on this device (docs/engine.md).
 ENGINE_WRITES = YES
+// Which of Apple's two services an app signed so gets its notices from.
+APS_ENVIRONMENT = development

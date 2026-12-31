@@ -33,6 +33,7 @@ final class EngineNetwork: NSObject, Sendable {
         var exchanges: [Int64: Exchange] = [:]
         var isMetered = false, isOnline = true
         var changed: @Sendable (_ isMetered: Bool, _ isBack: Bool) -> Void = { _, _ in }
+        var back: [@Sendable () -> Void] = []
     }
 
     /// Up to so much is read whole before it is sent, so that the system can send it again by itself.
@@ -59,16 +60,21 @@ final class EngineNetwork: NSObject, Sendable {
     /// Is called when the network costs by the byte or no longer does, and when there is one again.
     func whenChanged(_ changed: @escaping @Sendable (_ isMetered: Bool, _ isBack: Bool) -> Void) { now.withLock { $0.changed = changed } }
 
+    /// Is called when there is a network again, for who is not the engine's. It does not take another's place.
+    func whenBack(_ back: @escaping @Sendable () -> Void) { now.withLock { $0.back.append(back) } }
+
     var isMetered: Bool { now.withLock { $0.isMetered } }
 
     /// What the system says of the network, or a test.
     func set(isOnline: Bool, isMetered: Bool) {
-        let tell: (@Sendable (Bool, Bool) -> Void, Bool)? = now.withLock { now in
+        let tell: (@Sendable (Bool, Bool) -> Void, Bool, [@Sendable () -> Void])? = now.withLock { now in
             let isBack = isOnline && !now.isOnline, isOther = isMetered != now.isMetered
             (now.isOnline, now.isMetered) = (isOnline, isMetered)
-            return isBack || isOther ? (now.changed, isBack) : nil
+            return isBack || isOther ? (now.changed, isBack, isBack ? now.back : []) : nil
         }
-        if let (changed, isBack) = tell { changed(isMetered, isBack) }
+        guard let (changed, isBack, back) = tell else { return }
+        changed(isMetered, isBack)
+        for one in back { one() }
     }
 
     var held: Int { now.withLock { $0.exchanges.count } }

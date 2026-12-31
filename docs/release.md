@@ -73,14 +73,21 @@ A release stops when
   That address is in the scripts too, on purpose: whoever changes the server changes `build/server.json`, `Config/Base.xcconfig` and
   `scripts/check-archive.py`;
 - a prerelease has no address of a test server (secret `TEST_SERVER`), or does not ask that one alone;
-- it keeps spaces on the device and is for the store, or does not and is for TestFlight; or it asks for an App Group or for push, which
-  this version is not to have. Both are set at the head of `scripts/check-archive.py`, in one line each, so that they change on
-  purpose;
+- it keeps spaces on the device and is for the store, or does not and is for TestFlight; or it asks for an App Group, which this
+  version is not to have. Both are set at the head of `scripts/check-archive.py`, so that they change on purpose;
+- it does not hold exactly one extension, the one for notices (`app.petalbook.ios.push`), with the app's version and build number,
+  made for devices; or the extension holds the engine, the interface or a server's address;
+- the keychain groups are not as they have to be: the app has its own first (`<prefix>.app.petalbook.ios`, which holds the
+  sign-in) and then the one for notices (`<prefix>.app.petalbook.push`); the extension has the one for notices alone;
+  `PBPushGroup` in both `Info.plist` files is that one;
+- `aps-environment` is not `production` (a signature for development may say `development`), or the background mode
+  `remote-notification` is missing;
 - the version, the icon, the texts for permissions, the privacy manifest, the background modes or what the app asks of the system
   differ from what this repository says;
 - the interface is not from the Core that `engine/go.mod` names, or lacks the official server's defaults;
 - the attached file was not made by this workflow from this tag (GitHub's attestation);
 - the signature lacks Sign in with Apple or the server's address;
+- one of the two profiles is missing, ended, of another kind, team or App ID, or the app's lacks a right;
 - another version is with Apple already, or a refused one is still open there;
 - a secret is missing. The log names it.
 
@@ -96,9 +103,11 @@ and the group for testers (in 3 and 4). All the rest is for CI alone.
    and add the **tag** rule `v*`. Do this before the first release is published: GitHub makes an environment that is missing by
    itself, and that one admits everything. A rule for tags (Settings → Rules) that lets only the owner make `v*` is a good second lock.
 2. **App Store Connect**, Users and Access → Integrations → App Store Connect API: a team key with the role **App Manager**.
-3. **The developer account**: the identifier `app.petalbook.ios` with Sign in with Apple and Associated Domains; a certificate of
-   the kind Apple Distribution, exported from Keychain Access as a `.p12` with a password; and a profile of the kind
-   App Store Connect for the two.
+3. **The developer account**: two identifiers, `app.petalbook.ios` with Sign in with Apple, Associated Domains and Push
+   Notifications, and `app.petalbook.ios.push` for the extension, which needs nothing switched on; a certificate of the kind Apple
+   Distribution, exported from Keychain Access as a `.p12` with a password; and two profiles of the kind App Store Connect with
+   that certificate, one for each identifier. **A profile of the app that was made before Push Notifications was switched on has to
+   be made again**, and its secret replaced. The key with which the server sends notices is set up on the server, not here.
 4. **App Store Connect**, the app: its record with the identifier `app.petalbook.ios`; a group for internal testing in TestFlight; and for the first release, its page (description,
    pictures, privacy, age, price, contact for review).
 5. Put these secrets **into the environment** `release`, not into the repository's own secrets:
@@ -109,11 +118,12 @@ and the group for testers (in 3 and 4). All the rest is for CI alone.
 | `ASC_KEY_ID`, `ASC_ISSUER_ID` | Beside the key in App Store Connect |
 | `DISTRIBUTION_CERTIFICATE` | The `.p12` in base64: `base64 -i file.p12 \| pbcopy` |
 | `DISTRIBUTION_CERTIFICATE_PASSWORD` | Its password |
-| `PROVISIONING_PROFILE` | The profile in base64 |
+| `PROVISIONING_PROFILE` | The app's profile (`app.petalbook.ios`) in base64 |
+| `PROVISIONING_PROFILE_NOTICES` | The extension's profile (`app.petalbook.ios.push`) in base64 |
 | `TEST_SERVER` | The address of the test server, for prereleases: `https`, small letters, with its port and without a path. A secret, not a variable: variables are shown |
 
-The certificate and the profile end after about a year. Then make both again, and replace the three secrets of them. An app that is on sale
-is not touched by that.
+The certificate and the profiles end after about a year. Then make all three again, and replace the four secrets of them. An app that is on
+sale is not touched by that.
 
 ## Why a certificate, and not Apple's cloud signing
 
@@ -122,8 +132,8 @@ Apple's pages were read on 2026-12-31.
 | | Certificate and profile (chosen) | Cloud signing |
 |---|---|---|
 | Key | App Manager | Admin |
-| What the owner makes | Key, certificate, profile | Key only |
-| Each year | Certificate and profile again | Nothing |
+| What the owner makes | Key, certificate, two profiles | Key only |
+| Each year | Certificate and profiles again | Nothing |
 | If the secrets leak | Somebody can upload and hand in versions, and sign as us until the certificate is revoked | The same, and also manage people, certificates and the whole account |
 
 `xcodebuild -exportArchive` can sign with a certificate that Apple keeps, using an App Store Connect key
@@ -141,12 +151,16 @@ dependencies calls the API. Fewer foreign programs see the key.
 ## Checks
 
 ```bash
-sh scripts/release.test.sh       # version, build number, the checks, the profile, the hidden address
+sh scripts/release.test.sh       # version, build number, the checks, the profiles, the hidden address
 node --test tools/release/*.test.mjs       # App Store Connect, with a stand-in for Apple's server
 ```
 
 CI runs both. An archive can be made on any Mac, once `scripts/engine.sh` and `scripts/web.sh` have run:
 `scripts/release-archive.sh release 1.2.3 1`, or `TEST_SERVER=… scripts/release-archive.sh testflight 1.2.3 1`.
+
+That archive is made without a team, and is signed in nobody's name by `scripts/release-adhoc.sh`, the extension first. Signing
+for the store (`scripts/release-sign.sh`) does it once more with the team's prefix from the profile, which the keychain groups and
+`PBPushGroup` need, and then exports.
 
 `scripts/check-archive.py` takes any archive or app, and says all that is wrong with it. It does not print the address:
 
@@ -158,5 +172,16 @@ TEST_SERVER=… python3 scripts/check-archive.py testflight PetalBook.app
 ## Not tested
 
 The upload by hand, and everything that needs a key or a tag: the workflow "Release" itself, signing, the upload, what Apple's servers answer, TestFlight
-and review. That the export keeps Sign in with Apple and the server's address is known from other projects only; the check after
-signing stops a release where they are missing, before anything is uploaded.
+and review. That the export keeps Sign in with Apple and the server's address is known from other projects only. That it takes the
+two profiles and keeps push and the keychain groups with their prefix has not been tried either. The check after signing stops a
+release where any of this is missing, before anything is uploaded.
+
+## What only a real device shows
+
+Check these with a build from TestFlight before a release with pushed notices:
+
+- That the extension is started at all: a notice arrives with who and what, not only the sentence. `simctl push` does not start it.
+- A notice with a title and an empty body: what iOS shows for it.
+- A push after a restart and before the first unlock: the keys cannot be read yet, so the sentence has to stand.
+- The locked screen, with previews hidden: the sentence of the group, and nothing of who or what.
+- TestFlight against Apple's production service: that notices arrive, also the silent one that takes away what was read elsewhere.

@@ -5,3 +5,5 @@
 TEST_SERVER =
 SERVER_HOST =
 ENGINE_WRITES = YES
+// Which of Apple's two services an app signed so gets its notices from.
+APS_ENVIRONMENT = production

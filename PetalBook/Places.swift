@@ -15,17 +15,19 @@ enum PlaceKind: String, Sendable { case local, account }
 
     private(set) var shell: ShellController
     @ObservationIgnored private(set) var shown: PlaceKind
-    private let account: AccountPlace
+    let account: AccountPlace
     private let local: LocalPlace
     private let defaults: UserDefaults
     let reminders: Reminders
+    /// Nil: no notices are pushed to this app.
+    private(set) var pushing: Pushing?
     /// Where each was left.
     @ObservationIgnored private var left: [PlaceKind: URL] = [:]
     @ObservationIgnored private var isMoving = false
 
     /// Begins in the place that was used last.
     init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil,
-         reminders: Reminders = Reminders(), temporary: URL = .temporaryDirectory) {
+         reminders: Reminders = Reminders(), temporary: URL = .temporaryDirectory, push: PushParts? = nil) {
         let interface = StartInterface(server: server)
         let account = AccountPlace(server: server, interface: interface, temporary: temporary), local = LocalPlace(interface: interface, folder: folder, store: localStore)
         let isLocal = LocalKeeper.isOn && defaults.string(forKey: Self.key) == PlaceKind.local.rawValue && local.keeper.isUsed
@@ -33,8 +35,26 @@ enum PlaceKind: String, Sendable { case local, account }
         self.local = local
         self.defaults = defaults
         self.reminders = reminders
+        let who = account.signIn.account
+        let pushing = push.map { parts in
+            Pushing(addresses: parts.addresses, notices: parts.notices, store: parts.store, kept: parts.kept,
+                           server: AccountPushServer(server: AppServer(server), account: who), kind: SystemPushKind.now,
+                           people: { [weak who, weak reminders] in Self.sitting(who, reminders) }, reminds: { [weak reminders] in reminders?.reminds() },
+                           leaves: { [weak reminders] in Task { await reminders?.leaves() } },
+                           isPageUp: { AppDelegate.isPageUp?() ?? false })
+        }
+        self.pushing = pushing
+        reminders.limit = { [weak pushing] in pushing?.until }
+        reminders.changed = { [weak pushing] in Task { await pushing?.look() } }
         // Before the first page, for which a sign-out that was cut off goes on.
-        account.signIn.signedOut = { [weak reminders] in reminders?.clear(.account) }
+        account.signIn.signedOut = { [weak reminders, weak pushing] in
+            reminders?.clear(.account)
+            pushing?.clear()
+        }
+        reminders.turn = { [weak who] in who?.turn ?? 0 }
+        who.doubted = { [weak reminders] in reminders?.hold($0) }
+        who.identified = { [weak reminders] in reminders?.identified($0) }
+        account.signIn.account.moved = { [weak pushing] in Task { await pushing?.look() } }
         shown = isLocal ? .local : .account
         if isLocal { account.goesOnWithoutPage() }
         shell = isLocal ? local.page() : account.page(hasPlaces: LocalKeeper.isOn)
@@ -42,6 +62,17 @@ enum PlaceKind: String, Sendable { case local, account }
         account.scheme.localEngine = { [weak local] in LocalKeeper.isOn ? await local?.keeper.forAccount() : nil }
         account.window = { [weak self] in self?.shell.viewIfLoaded?.window }
         interface.watch([account.scheme, local.scheme]) { [weak self] in self?.shell }
+        if pushing != nil {
+            AppDelegate.isPageUp = { [weak self] in self?.isAccountUp ?? false }
+            account.signedIn = { [weak self] in self?.look() }
+            NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.look() }
+            }
+            // What did not get to the server is sent again.
+            EngineNetwork.shared.whenBack { [weak self] in Task { @MainActor in self?.look() } }
+            // The address is asked of iOS at every start.
+            look()
+        }
         if LocalKeeper.isOn {
             NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak reminders] _ in
                 MainActor.assumeIsolated {
@@ -62,6 +93,34 @@ enum PlaceKind: String, Sendable { case local, account }
     }
 
     var hasLocalPages: Bool { local.keeper.isUsed }
+
+    func look() {
+        guard let pushing else { return }
+        Task { await pushing.look() }
+    }
+
+    private static func sitting(_ account: Account?, _ reminders: Reminders?) -> Pushing.Sitting {
+        guard let account else { return .unknown }
+        // Not readable, as before the first unlock, is not "nobody".
+        do {
+            guard let device = try account.kept.device(), device.refresh != nil else { return .nobody }
+            // What the server is told of the lists cannot be said then.
+            guard reminders?.isReadable != false else { return .unknown }
+            return .somebody(device: device.id, turn: account.turn)
+        } catch { return .unknown }
+    }
+
+    /// The account's page is in front, has something to show, and is past the sign-in.
+    var isAccountUp: Bool {
+        shown == .account && !isMoving && shell.pageIsShown && shell.isInFront && account.signIn.isFinished && account.signIn.account.isSignedIn
+    }
+
+    /// A push has come with the app in front. True: the page hears of it, and nothing is to be shown.
+    func tellsOfNews() -> Bool {
+        guard isAccountUp else { return false }
+        shell.bridge.send("notices.changed", [:])
+        return true
+    }
 
     /// `places.list`. Nothing of the server or of an engine is waited for.
     var list: [[String: Any]] {
@@ -98,7 +157,8 @@ enum PlaceKind: String, Sendable { case local, account }
 
     /// A notice was tapped: the place of its to-do, at the to-do's page. A page that is up goes there by itself.
     func follow(_ path: String, in kind: PlaceKind) async {
-        guard LocalKeeper.isOn, let url = Self.address(path) else { return }
+        // Without places there are pushed notices all the same, and they lead to the account's.
+        guard LocalKeeper.isOn || kind == .account, let url = Self.address(path) else { return }
         // The other place may just be opened.
         for _ in 0..<500 where isMoving { try? await Task.sleep(for: .milliseconds(20)) }
         // A place that cannot be opened leaves the page as it is.
@@ -157,6 +217,8 @@ enum PlaceKind: String, Sendable { case local, account }
     private let interface: StartInterface
     private weak var shell: ShellController?
     private var hasBegun = false
+    /// A sign-in is finished, or one is over.
+    var signedIn: () -> Void = {}
     /// The app's window, for the system's sheets.
     var window: () -> UIWindow? = { nil }
 
@@ -177,7 +239,10 @@ enum PlaceKind: String, Sendable { case local, account }
         saver.window = { [weak self] in self?.window() }
         sheet.window = { [weak self] in self?.window() }
         apple.window = { [weak self] in self?.window() }
-        signIn.changed = { [weak self] user in self?.shell?.bridge.send("account.changed", ["user": user ?? NSNull()]) }
+        signIn.changed = { [weak self] user in
+            self?.shell?.bridge.send("account.changed", ["user": user ?? NSNull()])
+            self?.signedIn()
+        }
         if EngineKeeper.isOn {
             let keeper = EngineKeeper(account: signIn.account, origin: app.origin)
             keeper.token = { [weak signIn] in await signIn?.tokenForEngine(of: $0, fresh: $1) ?? .none }

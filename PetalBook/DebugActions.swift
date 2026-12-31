@@ -1,24 +1,43 @@
 #if DEBUG
 import UIKit
+import UserNotifications
 import WebKit
 
 /// Test aid of Debug builds: hold the app's icon and choose "End web process" to
 /// see what is left of the page after the system reclaims its process.
-final class DebugActions: NSObject, UIApplicationDelegate {
+@MainActor enum DebugActions {
     static weak var webView: WKWebView?
 
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    static func start(_ application: UIApplication) {
         DebugEdgeTouch.installIfAsked()
         DebugDriver.startIfAsked()
+        DebugPush.startIfAsked()
         application.shortcutItems = [UIApplicationShortcutItem(type: "end-web-process", localizedTitle: "End web process")]
-        return true
     }
+}
 
-    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
-                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
-        configuration.delegateClass = DebugSceneDelegate.self
-        return configuration
+/// For `tools/push/simulator.mjs`, which pushes to the simulator. `-PBPushKeys` puts made-up keys where the extension reads
+/// them and allows notices without a question; `-PBPushReport YES` prints what the system shows. The app has no pages then.
+@MainActor enum DebugPush {
+    static var isAsked: Bool { ["PBPushKeys", "PBPushReport"].contains { UserDefaults.standard.object(forKey: $0) != nil } }
+
+    static func startIfAsked() {
+        guard isAsked else { return }
+        if let text = UserDefaults.standard.string(forKey: "PBPushKeys") {
+            let kept = PushKeys.data(text).flatMap(PushKeys.init(bytes:)).map { (try? PushStore.ofBundle()?.write($0)) != nil } ?? false
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge, .provisional]) { @Sendable allowed, _ in
+                print("PBPUSH keys \(kept) allowed \(allowed)")
+                fflush(stdout)
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "PBPushReport") {
+            UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable all in
+                let list = all.map { ["title": $0.request.content.title, "body": $0.request.content.body, "category": $0.request.content.categoryIdentifier,
+                                      "n": $0.request.content.userInfo["n"] as? String ?? ""] }
+                print("PBPUSH shown \(String(decoding: (try? JSONSerialization.data(withJSONObject: list)) ?? Data(), as: UTF8.self))")
+                fflush(stdout)
+            }
+        }
     }
 }
 

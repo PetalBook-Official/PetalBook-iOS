@@ -25,7 +25,8 @@ import WebKit
         #expect(ShellBridge.events(in: .account, hasPlaces: true).contains("account.changed"))
         for place in [PlaceKind.local, .account] { #expect(ShellBridge.events(in: place, hasPlaces: true).contains("nav.open")) }
         // A build without these pages says nothing of them.
-        #expect(!ShellBridge.events(in: .account, hasPlaces: false).contains("nav.open"))
+        // A tap on a pushed notice leads there, with places or without.
+        #expect(ShellBridge.events(in: .account, hasPlaces: false).contains("nav.open"))
         #expect(!ShellBridge.listed(in: .account, hasPlaces: false).contains { $0.hasPrefix("reminders.") })
         #expect(!ShellBridge.listed(in: .account, hasPlaces: false).contains { $0.hasPrefix("places.") })
     }

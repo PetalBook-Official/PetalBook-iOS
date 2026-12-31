@@ -11,7 +11,8 @@ TestFlight 用的版本在地址前加 `--testflight` 制作，见 [release.zh-C
 | 主屏幕上的名称 | PetalBook | PetalBook Test |
 | `shell.info` 里的 `channel` | `release` | `test` |
 | 界面更新 | 关闭 | 关闭 |
-| 标识符（Bundle ID） | `app.petalbook.ios` | 相同 |
+| 标识符（Bundle ID） | `app.petalbook.ios`，通知扩展是 `app.petalbook.ios.push` | 相同 |
+| 推送通知用的 Apple 服务 | 正式环境 | 开发环境（TestFlight 版用正式环境） |
 
 两者运行时都不能改连其他服务器。`scripts/server-origin.test.sh` 检查各配置接受哪个地址。
 
@@ -44,14 +45,15 @@ scripts/test-build.sh https://test.example.com:8443
 | 加密 | `ITSAppUsesNonExemptEncryption` 为 `NO`：只使用 iOS 自带的加密，用于 `https` 和检查签名。**需要负责人确认**，因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
 | 相机 | 已有 |
 | 麦克风 | 已补上：文件选择里的“录像”需要它 |
-| 通知 | 只有设备自己发出的提醒。iOS 的询问不需要说明文字，App 也不需要推送权限 |
+| 通知 | 设备自己发出的提醒，以及服务器推送的通知。iOS 的询问不需要说明文字。App 带有推送权限，还有一个使用单独标识符的扩展 |
 | 位置、通讯录 | 没有使用 |
 | 照片图库 | 选择图片不需要说明。iOS 是否会提供“把页面里的图片存到照片”还不确定；如果会，就需要一条说明 |
 | 隐私政策、收集哪些数据、审核 | 没有查：外部测试和 App Store 才涉及 |
 
 ## 负责人要做的
 
-1. 在开发者账户里建立标识符 `app.petalbook.ios`，并在 App Store Connect 里建立 App。
+1. 在开发者账户里建立标识符 `app.petalbook.ios`（打开 Push Notifications）和扩展用的 `app.petalbook.ios.push`
+   （见 [release.zh-CN.md](release.zh-CN.md#一次性的准备)），并在 App Store Connect 里建立 App。
    已决定测试版也用这个标识符，不另设（2026-12-25），所以只有一个 App，以后从 App Store 安装的正式版会取代测试版。
    每个服务器在设备上有各自的存储：换成正式版后要重新登录，也看不到测试服务器的内容；
    测试服务器的登录和草稿仍留在设备上，再装回测试版就能看到。删除 App 会一起删掉它们。

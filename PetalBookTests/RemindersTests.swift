@@ -38,6 +38,54 @@ actor FakeNotices: Notices {
 }
 
 @MainActor struct RemindersTests {
+    /// 3. Before the first unlock a list is there and cannot be read.
+    @Test func aListThatCannotBeReadNowTakesNothingAway() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "r-\(UUID().uuidString)", directoryHint: .isDirectory), notices = FakeNotices()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: notices)
+        _ = try await reminders.set([Reminder(id: "a", at: .now + 3600, title: "A", body: "", path: "/todos")], of: .account, asks: false)
+        let path = folder.appending(path: "account.json").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path) }
+        await reminders.refresh()
+        #expect(await notices.waiting.count == 1)
+    }
+
+    /// The soonest have the room, whichever place they are of, also while a new time of the server's is not agreed.
+    @Test func aLocalOneSoonerThanSixtyOfTheAccountsIsScheduled() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "r-\(UUID().uuidString)", directoryHint: .isDirectory), notices = FakeNotices()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: notices), start = Date.now
+        reminders.limit = { start + 100_000 }
+        let account = (0..<60).map { Reminder(id: "a\($0)", at: start + 3600 + Double($0) * 60, title: "a\($0)", body: "", path: "/todos") }
+        _ = try await reminders.set(account, of: .account, asks: false)
+        _ = try await reminders.set([Reminder(id: "l", at: start + 600, title: "l", body: "", path: "/todos")], of: .local, asks: false)
+        let waiting = await notices.waiting.values
+        #expect(waiting.filter { $0.place == .local }.count == 1)
+        #expect(waiting.filter { $0.place == .account }.count == 59)
+    }
+
+    /// A list that was handed over before somebody else signed in, and waits for its turn.
+    @Test func aListThatWaitedWhileAnotherSignedInIsDropped() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "r-\(UUID().uuidString)", directoryHint: .isDirectory), notices = FakeNotices()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: notices)
+        var turn = 1
+        reminders.turn = { turn }
+        func item(_ id: String) -> Reminder { Reminder(id: id, at: .now + 3600, title: id, body: "", path: "/todos") }
+        await notices.begin(.unasked)
+        // The question of this one stands, and the next waits for it.
+        let first = Task { try await reminders.set([item("a")], of: .account, asOf: "2027-01-15T08:00:00Z", asks: true) }
+        try await Task.sleep(for: .milliseconds(10))
+        let second = Task { try await reminders.set([item("b")], of: .account, asOf: "2027-01-15T08:00:00Z", asks: false) }
+        try await Task.sleep(for: .milliseconds(10))
+        turn = 2
+        reminders.hold("u1")
+        _ = try await (first.value, second.value)
+        #expect(reminders.list(.account).map(\.id) == ["a"])
+        #expect(reminders.reminds() == nil)
+    }
+
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private func one(_ id: String, _ after: TimeInterval, _ title: String = "Water the plants", _ path: String = "/todos") -> Reminder {
         Reminder(id: id, at: start.addingTimeInterval(after), title: title, body: "Home", path: path)
@@ -224,6 +272,84 @@ actor FakeNotices: Notices {
         tapped.lead { led.append("\($0.rawValue) \($1)") }
         tapped.take(.local, "/c")
         #expect(led == ["account /b", "local /c"])
+    }
+
+    // MARK: What is left to the server
+
+    private func many(_ count: Int, _ name: String, from: Double = 60) -> [Reminder] {
+        (0..<count).map { one("\(name)\($0)", from + Double($0) * 120, "\(name) \($0)") }
+    }
+
+    @Test func asOfIsKeptWithTheList() async throws {
+        let folder = place(), start = self.start
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: FakeNotices(), now: { start })
+        _ = try await reminders.set([one("a", 60)], of: .account, asOf: "2027-01-15T08:00:00.123Z", asks: false)
+        #expect(Reminders(folder: folder, notices: FakeNotices(), now: { start }).reminds() == .init(asOf: "2027-01-15T08:00:00.123Z", until: nil))
+        _ = try await reminders.set([one("a", 60)], of: .account, asks: false)
+        #expect(reminders.reminds() == nil)
+        // A list as the version before kept it.
+        try JSONEncoder().encode([one("a", 60)]).write(to: folder.appending(path: "account.json"))
+        #expect(reminders.list(.account).map(\.id) == ["a"] && reminders.reminds() == nil)
+        for wrong: Any in ["", "2027-01-15", "2027-01-15T08:00:00", 1, String(repeating: "1", count: 50)] { #expect(Reminder.asOf(wrong) == nil) }
+        #expect(Reminder.asOf("2027-01-15T16:00:00+08:00") != nil)
+    }
+
+    @Test func untilIsThatOfTheFirstWithoutRoomOrOfTheLastOfAHundred() async throws {
+        let folder = place(), start = self.start, asOf = "2027-01-15T08:00:00Z"
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: FakeNotices(), now: { start })
+        _ = try await reminders.set(many(60, "a"), of: .account, asOf: asOf, asks: false)
+        #expect(reminders.reminds()?.until == nil)
+        // The local ones take room as well.
+        _ = try await reminders.set([one("l", 90, "local")], of: .local, asks: false)
+        #expect(reminders.reminds()?.until == start.addingTimeInterval(60 + 59 * 120))
+        // One of this place alone without room says nothing of the account's.
+        _ = try await reminders.set([one("l", 100_000, "local")], of: .local, asks: false)
+        #expect(reminders.reminds()?.until == nil)
+        _ = try await reminders.set([], of: .local, asks: false)
+        _ = try await reminders.set(many(100, "a"), of: .account, asOf: asOf, asks: false)
+        #expect(reminders.reminds()?.until == start.addingTimeInterval(60 + 60 * 120))
+        // A hundred of which most have passed: all that are to come have room, and there may be more after the last.
+        _ = try await reminders.set(many(100, "a", from: -95 * 120), of: .account, asOf: asOf, asks: false)
+        #expect(reminders.reminds()?.until == start.addingTimeInterval(4 * 120))
+    }
+
+    @Test func nothingAtUntilOrLaterIsScheduledAndNothingBeforeIsLost() async throws {
+        let folder = place(), notices = FakeNotices(), start = self.start
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reminders = Reminders(folder: folder, notices: notices, now: { start })
+        var limit: Date?, changes = 0
+        reminders.limit = { limit }
+        reminders.changed = { changes += 1 }
+        _ = try await reminders.set([one("a", 60, "A"), one("b", 120, "B"), one("c", 180, "C")], of: .account, asks: false)
+        _ = try await reminders.set([one("l", 600, "L")], of: .local, asks: false)
+        #expect(await notices.waiting.count == 4 && changes == 2)
+        limit = start.addingTimeInterval(120)
+        await reminders.leaves()
+        // The local place's are never pushed.
+        #expect(await notices.waiting.values.map(\.reminder.id).sorted() == ["a", "l"])
+        limit = nil
+        await reminders.leaves()
+        #expect(await notices.waiting.count == 4 && changes == 2)
+        await reminders.refresh()
+        #expect(changes == 3)
+    }
+
+    @Test func aScheduledOneHasTheCategoryAndAnOlderOneIsGivenAgain() async throws {
+        let folder = place(), notices = FakeNotices(), start = self.start
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let notice = Notice(place: .local, reminder: one("a", 60))
+        #expect(notice.request.content.categoryIdentifier == "reminders")
+        let old = notice.request.content.mutableCopy() as! UNMutableNotificationContent
+        old.categoryIdentifier = ""
+        let before = try #require(Notice(UNNotificationRequest(identifier: notice.id, content: old, trigger: notice.request.trigger)))
+        #expect(before != notice)
+        await notices.add(before)
+        let reminders = Reminders(folder: folder, notices: notices, now: { start })
+        _ = try await reminders.set([one("a", 60)], of: .local, asks: false)
+        #expect(await notices.added == 2)
+        #expect(await notices.waiting[notice.id] == notice)
     }
 
     // MARK: What WebKit is told

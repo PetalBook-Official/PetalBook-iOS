@@ -3,9 +3,7 @@ import UserNotifications
 
 @main
 struct PetalBookApp: App {
-    #if DEBUG
-    @UIApplicationDelegateAdaptor(DebugActions.self) private var debugActions
-    #endif
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     /// Made here and not in `init`: that runs before there is a `UIApplication`, and SwiftUI makes this one only once there
     /// is. What has gestures, as the web view, must not be older than the application.
     @State private var places = PetalBookApp.placesAtLaunch()
@@ -16,7 +14,10 @@ struct PetalBookApp: App {
     init() {
         // What was fetched to be sent in an earlier run is not needed any more.
         SendFolder.sweep(.temporaryDirectory, now: nil)
-        let tapped = TappedNotice(), taps = NoticeTaps { place, path in tapped.take(place, path) }
+        // Before anything is scheduled: a reminder has one of them.
+        PushCategories.register()
+        let tapped = TappedNotice()
+        let taps = NoticeTaps(isTold: { AppDelegate.tellsPage?() ?? false }) { place, path in tapped.take(place, path) }
         UNUserNotificationCenter.current().delegate = taps
         self.tapped = tapped
         self.taps = taps
@@ -28,8 +29,13 @@ struct PetalBookApp: App {
         #if DEBUG
         // Set by XCTest in the process that it puts the tests into, not in an app that a UI test drives.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        // Nobody is signed in then, and what `DebugPush` puts in would be destroyed.
+        if DebugPush.isAsked { return nil }
         #endif
-        return Places()
+        let places = Places(push: PushParts.system())
+        AppDelegate.pushing = places.pushing
+        AppDelegate.tellsPage = { [weak places] in places?.tellsOfNews() ?? false }
+        return places
     }
 
     var body: some Scene {

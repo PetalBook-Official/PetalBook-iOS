@@ -14,3 +14,5 @@ INTERFACE_RESERVE_KEY =
 INTERFACE_LOWEST_SERIAL = 0
 // The engine keeps spaces on this device, and lets the person write in them (docs/engine.md). Not in the app for everybody yet.
 ENGINE_WRITES = NO
+// Which of Apple's two services an app signed so gets its notices from.
+APS_ENVIRONMENT = production

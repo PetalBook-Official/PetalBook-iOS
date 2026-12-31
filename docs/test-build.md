@@ -12,7 +12,8 @@ server and says "test". It is not the app for the App Store. The one for TestFli
 | Name on the Home Screen | PetalBook | PetalBook Test |
 | `channel` in `shell.info` | `release` | `test` |
 | Updates of the interface | Off | Off |
-| Bundle identifier | `app.petalbook.ios` | The same |
+| Bundle identifier | `app.petalbook.ios`, its extension for notices `app.petalbook.ios.push` | The same |
+| Apple's service for pushed notices | Production | Development (production for TestFlight) |
 
 In both, nothing at run time can point the app at another server.
 `scripts/server-origin.test.sh` checks which configuration takes which address.
@@ -51,14 +52,15 @@ Apple's pages were read on 2026-12-24.
 | Encryption | `ITSAppUsesNonExemptEncryption` is `NO`: the app uses only what iOS has, for `https` and to check signatures. **The owner confirms this**: it is a statement to Apple ([rules](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)) |
 | Camera | There |
 | Microphone | Added: "Take Video" in a file field needs it |
-| Notifications | On the device only, for reminders. iOS needs no text for its question, and the app no push entitlement |
+| Notifications | Reminders on the device, and notices that the server pushes. iOS needs no text for its question. The app has the push entitlement, and an extension with an identifier of its own |
 | Location, contacts | Not used |
 | Photo library | Choosing a picture needs no text. Whether iOS offers to save a picture of a page to Photos, which would need one, is open |
 | Privacy policy, answers on data collected, review | Not looked into: for outside testers and the App Store |
 
 ## What the owner does
 
-1. In the developer account: the identifier `app.petalbook.ios`, and the app in App Store
+1. In the developer account: the identifier `app.petalbook.ios` with Push Notifications, the identifier `app.petalbook.ios.push`
+   for the extension ([release.md](release.md#setting-it-up-once)), and the app in App Store
    Connect. It is decided that the test build has this identifier too and gets none of its
    own (2026-12-25), so there is one app, and a later app from the App Store takes the place of the test build. Each server has a store of its own
    on the device: the app then begins signed out, and finds nothing of the test server. The
