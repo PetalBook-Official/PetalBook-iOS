@@ -155,14 +155,19 @@ import XCTest
         _ = app.signIn()
         waitForBar(true, "no bar at home")
         let web = app.webViews
-        let capsule = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Switch'")).firstMatch
+        // By its name alone: a button that opens a menu is no button to XCTest.
+        let capsule = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Switch '")).firstMatch
         let field = web.textFields["Space name"]
         for place in ["top", "scrolled"] {
             if place == "scrolled" { app.swipeUp(velocity: .slow) }
             sleep(1)
             XCTAssertTrue(capsule.waitForExistence(timeout: 5), "no capsule")
             capsule.tap()
-            web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'New space'")).firstMatch.tap()
+            let new = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'New space'")).firstMatch
+            XCTAssertTrue(new.waitForExistence(timeout: 5), "no menu")
+            // The menu still opens: a tap now goes to the space that is there by then.
+            sleep(1)
+            new.tap()
             XCTAssertTrue(field.waitForExistence(timeout: 5), "no sheet")
             sleep(1)
             shot("sheet-\(place)")

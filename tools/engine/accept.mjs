@@ -293,10 +293,22 @@ const cases = {
     await keep()
     await network(false)
     await write('Thrown away' + run, 'only here\n')
-    assert.equal(await page(`return shell('account.signOut', { keep: false, changes: 'discard' })`), 'ok')
+    // Only what the person was shown is deleted: before that it is refused, and so is it with one more since.
+    const discard = () => page(`return shell('account.signOut', { keep: false, changes: 'discard' })`)
+    const agree = () => page(`
+      const { seen } = (await device('GET', '/copies/' + S + '/unsent')).body
+      return (await device('POST', '/copies/' + S + '/unsent/seen', { seen })).status`)
+    assert.equal(await discard(), 'unsent')
+    assert.ok((await agree()) < 300)
+    await write('Written since' + run, 'only here\n')
+    assert.equal(await discard(), 'unsent')
+    assert.equal(titled(await page(`const { body } = await device('GET', '/spaces/' + S + '/pages'); return body.pages ?? body.items ?? body`), 'Thrown away' + run).length, 1)
+    assert.ok((await agree()) < 300)
+    assert.equal(await discard(), 'ok')
     await network(true)
     await signIn()
     assert.equal(titled(await pages(), 'Thrown away' + run).length, 0)
+    assert.equal(titled(await pages(), 'Written since' + run).length, 0)
     assert.equal(await copy(), undefined)
     await keep()
   },
