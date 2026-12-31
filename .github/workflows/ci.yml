@@ -46,7 +46,8 @@ jobs:
   test:
     name: Build and unit tests
     runs-on: xcode-27
-    timeout-minutes: 30
+    # The image of these runners is slow for now: the simulator alone takes some 7 minutes, and the tests run slowly too (actions/runner-images 15553).
+    timeout-minutes: 60
     permissions:
       contents: read
     env:
@@ -94,7 +95,7 @@ jobs:
           xcodebuild build-for-testing -project PetalBook.xcodeproj -scheme PetalBook -quiet \
             -destination "$SIMULATOR" -derivedDataPath build/ci
       - name: Unit tests
-        timeout-minutes: 15
+        timeout-minutes: 45
         run: |
           xcodebuild test-without-building -project PetalBook.xcodeproj -scheme PetalBook \
             -destination "$SIMULATOR" -derivedDataPath build/ci -parallel-testing-enabled NO \

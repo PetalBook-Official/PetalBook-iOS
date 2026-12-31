@@ -12,7 +12,7 @@ import WebKit
 
     init() async throws {
         // Nothing listens on this port: only what a test puts into the page is there.
-        page = WebPageModel(origin: Origin("http://localhost:9")!, openExternal: { _ in })
+        page = WebPageModel(origin: Origin("http://localhost:9")!, configuration: .asksNobody, openExternal: { _ in })
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
         window.rootViewController = root
@@ -226,5 +226,15 @@ import WebKit
             #expect(script.result == "true")
             if opens { await withCheckedContinuation { done in root.dismiss(animated: false) { done.resume() } } }
         }
+    }
+}
+
+extension WKWebViewConfiguration {
+    /// Asks nobody whether an address is a known fraud. WebKit shows a page's question only once it has that answer,
+    /// which a slow machine gets after the test, and WebKit seems to end the app when the page has gone by then.
+    @MainActor static var asksNobody: WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+        return configuration
     }
 }
