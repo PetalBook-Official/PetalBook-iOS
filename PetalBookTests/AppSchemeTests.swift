@@ -159,7 +159,7 @@ import WebKit
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.load(URLRequest(url: AppScheme.start))
-        for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(web)
         return (scheme, { try await web.callAsyncJavaScript($0, contentWorld: .page) as? String })
     }
 

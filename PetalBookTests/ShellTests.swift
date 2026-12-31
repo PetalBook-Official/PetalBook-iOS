@@ -447,7 +447,7 @@ import WebKit
         shell.loadViewIfNeeded()
         shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         try await Task.sleep(for: .seconds(1))
         _ = try await web.callAsyncJavaScript("""
             window.backs = []
@@ -470,7 +470,7 @@ import WebKit
         let shell = Shell.make()
         shell.loadViewIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         let answer = try await web.callAsyncJavaScript("""
             const s = window.petalbookShell
             const code = await s.call('files.read').catch((e) => e.code)
@@ -522,7 +522,7 @@ import WebKit
         defer { window.isHidden = true }
         window.layoutIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         let screen = window.screen.bounds
         func keyboard(_ height: CGFloat, y: CGFloat? = nil, curve: Int = 7, duration: TimeInterval = 0.3833) {
             // Not posted: the shells of the tests that run meanwhile would hear it too.
@@ -638,7 +638,7 @@ import WebKit
         defer { window.isHidden = true }
         window.layoutIfNeeded()
         let web = shell.page.webView, scroll = web.scrollView, screen = window.screen.bounds
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         func keyboard(_ up: Bool) {
             // Not posted: the shells of the tests that run meanwhile would hear it too.
             shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [

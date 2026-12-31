@@ -729,7 +729,7 @@ import WebKit
     }
 
     func loaded() async throws {
-        for _ in 0..<1200 where shell.page.webView.isLoading || shell.page.webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(shell.page.webView)
         try await Task.sleep(for: .seconds(1))
         // It takes the presses until it is gone.
         shell.opening?.shown()

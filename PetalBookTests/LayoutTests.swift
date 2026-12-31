@@ -23,7 +23,7 @@ import WebKit
             if found == nil { try await Task.sleep(for: .milliseconds(100)) }
         }
         let webView = try #require(found)
-        for _ in 0..<600 where webView.isLoading || webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(webView)
         try await Task.sleep(for: .seconds(1))
         let whole = try await webView.evaluateJavaScript("document.documentElement.hasAttribute('data-edges')") as? Bool
         window.layoutIfNeeded()

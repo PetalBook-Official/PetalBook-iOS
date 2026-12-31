@@ -113,7 +113,7 @@ private final class SignInServer: @unchecked Sendable {
             clearing.page = { [weak web] in web }
             signIn.changed = { [weak self] in self?.told.append($0) }
             web.load(URLRequest(url: AppScheme.start))
-            for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+            try await pageLoaded(web)
         }
 
         isolated deinit { window.isHidden = true }

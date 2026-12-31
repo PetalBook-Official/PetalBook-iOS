@@ -99,8 +99,7 @@ import WebKit
         let web = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: setup)
         web.underPageBackgroundColor = .black
         func until(_ path: String) async throws {
-            for _ in 0..<200 where web.isLoading || web.backForwardList.currentItem?.url.path() != path { try await Task.sleep(for: .milliseconds(20)) }
-            try #require(web.backForwardList.currentItem?.url.path() == path)
+            try await pageLoaded(web) { web.backForwardList.currentItem?.url.path() == path }
         }
         func push(_ path: String) async throws {
             _ = try await web.evaluateJavaScript("history.pushState(null, '', '\(path)'); 1")
@@ -150,7 +149,7 @@ import WebKit
         setup.setURLSchemeHandler(Pages(), forURLScheme: "pages")
         let web = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: setup)
         web.load(URLRequest(url: URL(string: "pages://app/a")!))
-        for _ in 0..<200 where web.isLoading || web.backForwardList.currentItem == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await pageLoaded(web) { web.backForwardList.currentItem != nil }
         let ground = SwipeGround(), swipe = Swipe()
         ground.attach(to: web)
         swipe.now = .began

@@ -120,7 +120,7 @@ import WebKit
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.load(URLRequest(url: AppScheme.start))
-        for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(web)
         func ask(_ path: String, _ method: String = "GET") async throws -> (status: Int, body: String) {
             let script = "const r = await fetch(path, { method }); return [r.status, await r.text()]"
             let answer = try #require(try await web.callAsyncJavaScript(script, arguments: ["path": path, "method": method], contentWorld: .page) as? [Any])
