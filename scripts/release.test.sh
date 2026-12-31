@@ -85,7 +85,7 @@ build() {
   program "$app/PetalBook" "const char *first = \"first\"; const char *server = \"$1\"; ${4-}"
   cp PetalBook/PrivacyInfo.xcprivacy "$app/"
   for entry in "CFBundleIdentifier string app.petalbook.ios" "CFBundleExecutable string PetalBook" "CFBundleDisplayName string $2" \
-    "CFBundleShortVersionString string 1.2.3" "CFBundleVersion string 202612310405.7" "ITSAppUsesNonExemptEncryption bool false" \
+    "CFBundleShortVersionString string 1.2.3" "CFBundleVersion string 202612310405.7" \
     "CFBundleSupportedPlatforms array" "CFBundleSupportedPlatforms:0 string iPhoneOS" "PBEngineWrites string $3" "PBInterfaceUpdates string NO" \
     "NSCameraUsageDescription string a" "NSMicrophoneUsageDescription string b" "CFBundleIcons dict" "CFBundleIcons:CFBundlePrimaryIcon dict" \
     "CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string PetalBook" "PBPushGroup string app.petalbook.push" \
@@ -146,6 +146,10 @@ bad "it is not signed" --store release $all
 bad "not 1.2.4" release "$app" 1.2.4 202612310405.7
 ICON=512; export ICON; bad "no icon of 1024" release $all; unset ICON
 release; set_plist "Add :PBDevOrigin string http://localhost:5173"; bad "Info.plist has PBDevOrigin" release $all
+for word in true false; do
+  release; set_plist "Add :ITSAppUsesNonExemptEncryption bool $word"; bad "the app answers Apple's question about encryption" release $all
+  release; set_extension "Add :ITSAppUsesNonExemptEncryption bool $word"; bad "the extension answers Apple's question about encryption" release $all
+done
 release; set_plist "Set :UIBackgroundModes:0 audio"; bad "background modes are ['audio']" release $all
 release; set_plist "Delete :UIBackgroundModes"; bad "remote-notification is missing" release $all
 release; set_plist "Delete :NSCameraUsageDescription"; bad "differ from InfoPlist.xcstrings: NSCameraUsageDescription" release $all

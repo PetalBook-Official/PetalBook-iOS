@@ -86,7 +86,7 @@ and `go mod tidy` in `engine/`, then the tests below.
 - **A panic in Go ends the app.** Only what answers a read is caught, by Core.
 - **Go changes the folder the app is in** as it starts, from `/` to the app's own. Nothing in the app may depend on it.
 - **The engine brings its own encryption:** Go's TLS and what it needs are in the app, also while nothing uses the engine.
-  What a build tells Apple about encryption has to be decided again, by the owner, before one with it is uploaded.
+  The owner answers Apple's question about it after each upload ([release.md](release.md#apples-question-about-encryption)).
 - **Requests go through `URLSession`**, with the device's proxies and certificates. No cookies, nothing on the disk, no redirects.
 - **The system's log has its warnings and errors** (category `engine`): Core's own fixed sentences, ids, and what kind of error it
   was. No titles, paths, addresses or tokens; `engine/bind/log.go` lets only named fields through.

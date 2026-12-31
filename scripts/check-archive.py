@@ -80,6 +80,12 @@ def run(*command):
     return subprocess.run(command, capture_output=True)
 
 
+# A statement to Apple that the owner alone makes, for each upload, in App Store Connect (docs/release.md).
+def check_encryption(info, whose):
+    expect('ITSAppUsesNonExemptEncryption' not in info, f"{whose}: leaves Apple's question about encryption to the owner",
+           f"the {whose} answers Apple's question about encryption (ITSAppUsesNonExemptEncryption), which the owner answers")
+
+
 def check_info(app, info, kind, given):
     version, build = info.get('CFBundleShortVersionString', ''), info.get('CFBundleVersion', '')
     if given:
@@ -90,7 +96,7 @@ def check_info(app, info, kind, given):
     expect(info.get('CFBundleIdentifier') == BUNDLE, f'identifier {BUNDLE}', f'the identifier is not {BUNDLE}')
     name = EXPECTED[kind]['name']
     expect(info.get('CFBundleDisplayName') == name, f'named {name}', f'it is named {info.get("CFBundleDisplayName")!r}, not {name!r}: another configuration')
-    expect(info.get('ITSAppUsesNonExemptEncryption') is False, 'says that it uses no encryption of its own', 'it does not say whether it uses encryption of its own')
+    check_encryption(info, 'app')
     expect(info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'for devices', 'it is made for the simulator')
 
     for key, value in [('PBEngineWrites', EXPECTED[kind]['spaces']), ('PBInterfaceUpdates', 'NO')]:
@@ -258,6 +264,7 @@ def check_extension(app, info, server):
     same = all(own.get(key) == info.get(key) for key in ('CFBundleShortVersionString', 'CFBundleVersion'))
     expect(same, 'extension: the version and build number of the app', 'the extension has another version or build number than the app')
     expect(own.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'extension: for devices', 'the extension is made for the simulator')
+    check_encryption(own, 'extension')
     point = own.get('NSExtension', {}).get('NSExtensionPointIdentifier')
     expect(point == EXTENSION_POINT, f'extension: {EXTENSION_POINT}', f'the point of the extension is not {EXTENSION_POINT}')
 

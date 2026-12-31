@@ -56,6 +56,21 @@ minutes the build is in TestFlight; give it to the group there, unless the group
 Later uploads can be made in the same way, or by a tag. A tag fixes its build number when it is pushed: publish its draft before
 you make the next build by hand, else its number is the lower one.
 
+## Apple's question about encryption
+
+No build says whether it uses encryption: `ITSAppUsesNonExemptEncryption` is in neither the app nor the extension, and
+`scripts/check-archive.py` stops if it is. So after every upload the build waits in TestFlight as "Missing Compliance", and nobody
+can test it before the owner has answered there (**Manage**). The answers since 2026-12-31:
+
+1. The kind of encryption: the second, "Standard encryption algorithms instead of, or in addition to, using or accessing the
+   encryption within Apple's operating system". The engine brings Go's own TLS and an SSH library.
+2. Available in France: **No**. As long as this is the answer, the app is not to be offered in France.
+
+A release for the store is handed in right after its upload. It has never run; most likely Apple refuses while the question is open.
+Then answer, and choose **Re-run failed jobs**.
+
+It is a statement to Apple, and the owner's alone. If Apple gives a code for it, the owner decides whether the project gets it.
+
 ## Versions
 
 - The version is the tag without `-rc.N`. Nothing is changed in the project for it.

@@ -49,7 +49,7 @@ Apple's pages were read on 2026-12-24.
 |---|---|
 | Icon | There, in the archive too |
 | Privacy manifest | There, with the data the app collects, which the owner confirms ([apple-sign-in.md](apple-sign-in.md#for-the-app-store)). It names the use of `UserDefaults` (reason `CA92.1`, the app's own settings): App Store Connect [does not accept](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) an app that leaves this out |
-| Encryption | `ITSAppUsesNonExemptEncryption` is `NO`: the app uses only what iOS has, for `https` and to check signatures. **The owner confirms this**: it is a statement to Apple ([rules](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)) |
+| Encryption | The build says nothing of it (no `ITSAppUsesNonExemptEncryption`), so App Store Connect asks after each upload, and **the owner answers** ([how](release.md#apples-question-about-encryption)): it is a statement to Apple ([rules](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)) |
 | Camera | There |
 | Microphone | Added: "Take Video" in a file field needs it |
 | Notifications | Reminders on the device, and notices that the server pushes. iOS needs no text for its question. The app has the push entitlement, and an extension with an identifier of its own |

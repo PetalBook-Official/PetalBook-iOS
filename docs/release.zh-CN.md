@@ -49,6 +49,20 @@ open build/PetalBook-TestFlight-0.1.0-….xcarchive
 
 以后可以照样手动上传，也可以打标签。标签的构建号在推送时就定下了：先发布它的草稿，再手动做下一个构建，否则它的构建号会更小。
 
+## Apple 关于加密的问题
+
+构建里不写是否使用加密：App 和扩展里都没有 `ITSAppUsesNonExemptEncryption`，写了的话 `scripts/check-archive.py` 会报错。
+所以每次上传后，构建在 TestFlight 里显示 “Missing Compliance”，要等所有者在那里按 **Manage** 回答，才能开始测试。
+2026-12-31 起的答案：
+
+1. 加密的种类：第 2 项 “Standard encryption algorithms instead of, or in addition to, using or accessing the encryption within
+   Apple's operating system”。引擎自带 Go 的 TLS 和一个 SSH 库。
+2. 是否在法国提供：**No**。只要答案还是这个，App 就不能在法国提供。
+
+商店版上传后会马上送审。这一步从没跑过；问题还没回答时，Apple 很可能会拒绝。回答之后选 **Re-run failed jobs** 即可。
+
+这是对 Apple 的声明，只能由所有者来做。如果 Apple 以后给了代码，要不要写进项目由所有者决定。
+
 ## 版本号
 
 - 版本号就是去掉 `-rc.N` 的标签，不需要改工程文件。

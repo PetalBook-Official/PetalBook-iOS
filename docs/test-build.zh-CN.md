@@ -42,7 +42,7 @@ scripts/test-build.sh https://test.example.com:8443
 |---|---|
 | 图标 | 已有，归档里也有 |
 | 隐私清单 | 已有，并声明了收集的数据，由负责人确认（[apple-sign-in.zh-CN.md](apple-sign-in.zh-CN.md#上架相关)）。写明了使用 `UserDefaults`（理由 `CA92.1`，App 自己的设置）：缺少这一项，App Store Connect [不接受](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) |
-| 加密 | `ITSAppUsesNonExemptEncryption` 为 `NO`：只使用 iOS 自带的加密，用于 `https` 和检查签名。**需要负责人确认**，因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
+| 加密 | 构建里不写（没有 `ITSAppUsesNonExemptEncryption`），所以每次上传后 App Store Connect 都会问，**由所有者回答**（[怎么答](release.zh-CN.md#apple-关于加密的问题)），因为这是对 Apple 的声明（[规则](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)） |
 | 相机 | 已有 |
 | 麦克风 | 已补上：文件选择里的“录像”需要它 |
 | 通知 | 设备自己发出的提醒，以及服务器推送的通知。iOS 的询问不需要说明文字。App 带有推送权限，还有一个使用单独标识符的扩展 |
