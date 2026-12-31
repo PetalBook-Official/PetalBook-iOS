@@ -44,6 +44,10 @@ import Testing
         await interfaces.watch(tick: .milliseconds(1), isActive: { true }) { _ in }
     }
 
+    private func fail(_ interfaces: Interfaces) async {
+        await interfaces.watch(tick: .milliseconds(1), isActive: { true }, page: { .failed }) { _ in }
+    }
+
     /// The present start shows it for so many seconds and is then closed.
     private func close(afterSeen seconds: Int) async {
         await Task { [interfaces = interfaces!] in
@@ -168,7 +172,7 @@ import Testing
         try offer([Offer(version: "1.3.9")], serial: 6)
         _ = try await check()
         interfaces = start()
-        await leave(interfaces)
+        await fail(interfaces)
         interfaces = start(app: app, build: build)
         #expect(interfaces.files == Self.packaged)
         #expect(onDisk == ["state.json"])
@@ -373,14 +377,14 @@ import Testing
 
     // MARK: Going back
 
-    @Test func withoutAWordTheLastGoodOneComesBackAndTheNewOneIsNotTriedAgain() async throws {
+    @Test func afterAFailureTheLastGoodOneComesBackAndTheNewOneIsNotTriedAgain() async throws {
         try await use("1.3.1")
         try offer([Offer(version: "1.3.2")])
         _ = try await check()
         interfaces = start()
         #expect(text(of: interfaces) == "1.3.2")
         var back: URL?
-        await interfaces.watch(tick: .milliseconds(1), isActive: { true }) { back = $0 }
+        await interfaces.watch(tick: .milliseconds(1), isActive: { true }, page: { .failed }) { back = $0 }
         #expect(interfaces.state.failed == ["1.3.2"])
         #expect(back == interfaces.files)
         #expect(text(of: interfaces) == "1.3.1")
@@ -395,7 +399,7 @@ import Testing
         try offer()
         _ = try await check()
         interfaces = start()
-        await interfaces.watch(tick: .milliseconds(1), isActive: { true }) { _ in }
+        await fail(interfaces)
         #expect(interfaces.files == Self.packaged)
         #expect(start().files == Self.packaged)
     }
@@ -424,6 +428,79 @@ import Testing
             return ticks < 10
         }) { _ in Issue.record("went back") }
         #expect(!interfaces.isOnTrial)
+    }
+
+    /// The device was busy, perhaps. The last good one comes at once, and the new one again at the next start.
+    @Test func aStartWithoutAWordIsAMissAndTheThirdAFailure() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        for time in 1...3 {
+            interfaces = start()
+            #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial, "start \(time)")
+            await leave(interfaces)
+            #expect(text(of: interfaces) == "1.3.1" && !interfaces.isOnTrial)
+            #expect(interfaces.state.failed == (time < 3 ? [] : ["1.3.2"]))
+            // Still on the disk, it is not fetched again.
+            #expect(try await check() == nil && fetched == 2)
+        }
+        expectUnchanged()
+        #expect(text(of: start()) == "1.3.1")
+    }
+
+    @Test func aMissThatIsNoLongerOfferedIsWithdrawnAtOnce() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        interfaces = start()
+        await leave(interfaces)
+        try offer([], serial: 2)
+        _ = try await check()
+        #expect(interfaces.state.next == nil && !onDisk.contains("1.3.2"))
+        #expect(text(of: start()) == "1.3.1")
+    }
+
+    /// Before the page has begun to load nothing is known of the interface: iOS may take long to start its process.
+    @Test func timeBeforeThePageLoadsDoesNotCount() async throws {
+        try offer()
+        _ = try await check()
+        interfaces = start()
+        var ticks = 0
+        await interfaces.watch(tick: .milliseconds(1), isActive: { true }, page: {
+            ticks += 1
+            if ticks == 69 { self.interfaces.ready() }
+            return ticks <= 50 ? .waiting : .begun
+        }) { _ in Issue.record("went back") }
+        #expect(!interfaces.isOnTrial && interfaces.state.good == "1.3.1" && interfaces.state.failed == [])
+    }
+
+    /// Else the person would look at nothing for ever, and no correction would be asked for.
+    @Test func aPageThatNeverLoadsIsLeftAndIsNoMiss() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        for _ in 1...4 {
+            interfaces = start()
+            #expect(text(of: interfaces) == "1.3.2" && interfaces.isOnTrial)
+            await interfaces.watch(tick: .milliseconds(1), isActive: { true }, page: { .waiting }) { _ in }
+            #expect(text(of: interfaces) == "1.3.1" && !interfaces.isOnTrial)
+            #expect(interfaces.state.tries == 0 && interfaces.state.failed == [])
+        }
+    }
+
+    /// The page itself could not go on: that is no matter of time.
+    @Test func aPageThatFailsIsAFailureAtOnce() async throws {
+        try await use("1.3.1")
+        try offer([Offer(version: "1.3.2")])
+        _ = try await check()
+        interfaces = start()
+        var ticks = 0
+        await interfaces.watch(tick: .milliseconds(1), isActive: { true }, page: {
+            ticks += 1
+            return ticks < 3 ? .begun : .failed
+        }) { _ in }
+        #expect(ticks == 3 && interfaces.state.failed == ["1.3.2"])
+        #expect(text(of: interfaces) == "1.3.1" && text(of: start()) == "1.3.1")
     }
 
     /// Closed before it was in front for 12 seconds: that says nothing about the interface.
@@ -518,7 +595,7 @@ import Testing
             try data.write(to: file, options: .atomic)
         }))
         full.isOn = true
-        if isReady { interfaces.ready() } else { await leave(interfaces) }
+        if isReady { interfaces.ready() } else { await fail(interfaces) }
         #expect(text(of: interfaces) == (isReady ? "1.3.2" : "1.3.1"))
         full.isOn = false
         let file = base.appending(path: "state.json")
@@ -878,7 +955,7 @@ import Testing
         try offer([Offer(version: "1.3.2")], serial: 2)
         _ = try await check()
         interfaces = start()
-        await leave(interfaces)
+        await fail(interfaces)
         try offer([Offer(version: "1.3.3")], serial: 900)
         _ = try await check()
     }

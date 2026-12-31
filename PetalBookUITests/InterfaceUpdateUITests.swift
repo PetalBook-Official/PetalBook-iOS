@@ -82,7 +82,12 @@ import XCTest
         XCTAssertTrue(shows(good, within: 20))
         shot("back")
 
-        // Not tried again.
+        // Tried again at the next two starts, and then not any more.
+        for _ in 2...3 {
+            launch(keys)
+            XCTAssertTrue(shows(silent))
+            XCTAssertTrue(shows(good, within: 30))
+        }
         _ = try await ask("/test/offer?version=\(silent)&kind=silent")
         launch(keys)
         XCTAssertTrue(shows(good))
@@ -111,8 +116,6 @@ import XCTest
         XCTAssertTrue(asked.contains("/api/hangs"), "the one that hangs was not shown")
         XCTAssertTrue(shows(good, within: 15))
         shot("back from one that hangs")
-        launch(keys)
-        XCTAssertTrue(shows(good))
     }
 
     func testAnUpdateOfTheReserveKeyComesAfterTheAppsOwnInterface() async throws {

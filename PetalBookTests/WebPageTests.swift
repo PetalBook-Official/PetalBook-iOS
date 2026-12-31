@@ -43,6 +43,21 @@ struct WebPageTests {
         #expect(!page.isTrying)
     }
 
+    /// What the trial of a new interface goes by.
+    @Test func thePageSaysHowFarItIs() async throws {
+        let page = WebPageModel(origin: origin)
+        #expect(page.progress == .waiting)
+        try await until("the first load fails") { page.failed }
+        #expect(page.progress == .failed)
+        page.webView.loadHTMLString("<p>a", baseURL: origin.url)
+        try await until("a page has begun to load") { page.progress == .begun }
+        // Its process starts anew, and then ends again at once.
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        #expect(page.progress == .waiting)
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        #expect(page.progress == .failed)
+    }
+
     @Test func aLoadedPageMaySayLaterThatItShowsSomething() async throws {
         let page = WebPageModel(origin: origin)
         try await until("the first load fails") { page.failed }

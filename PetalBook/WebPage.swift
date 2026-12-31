@@ -78,7 +78,7 @@ final class EditorWebView: WKWebView {
         guard let updates else { return }
         let isActive = { UIApplication.shared.applicationState == .active }
         Task { [interfaces] in
-            await interfaces.watch(isActive: isActive) { files in
+            await interfaces.watch(isActive: isActive, page: { shell()?.page.progress ?? .waiting }) { files in
                 for scheme in schemes { scheme.files = files }
                 NavEntry.use(files)
                 shell()?.page.startOver(at: AppScheme.start)
@@ -109,7 +109,10 @@ final class WebPageModel: NSObject {
     @ObservationIgnored private let configuration: WKWebViewConfiguration
     @ObservationIgnored private let openExternal: (URL) -> Void
     @ObservationIgnored private var lastEnd: ContinuousClock.Instant?
-    @ObservationIgnored private lazy var offers = FileOffers(page: self)
+    /// Of the app's places, or of this page alone.
+    @ObservationIgnored lazy var offers = FileOffers(owner: self) { [weak self] in self?.webView.window?.rootViewController }
+    /// How far the web view is with the first page it was given.
+    @ObservationIgnored private(set) var progress = PageProgress.waiting
     /// Where WebKit puts what it loads now.
     @ObservationIgnored private var destinations: [ObjectIdentifier: URL] = [:]
     /// What the page asks now. It lives as long as its dialog.
@@ -239,6 +242,7 @@ final class WebPageModel: NSObject {
         if let url, origin.classify(url) == .inside { addressToRetry = url }
         failed = true
         isTrying = false
+        progress = .failed
     }
 }
 
@@ -280,6 +284,8 @@ extension WebPageModel: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { progress = .begun }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // Loaded, it still has nothing to show for a while, and says when it has.
         if isTrying { wait(limits.page) { $0.hasSomethingToShow() } } else { hasSomethingToShow() }
@@ -304,7 +310,7 @@ extension WebPageModel: WKNavigationDelegate {
     }
 
     func kept(_ file: URL) {
-        offers.add(file)
+        offers.add(file, of: scheme?.place ?? .account)
         #if DEBUG
         if let data = try? Data(contentsOf: file) {
             Measuring.report(["check": "download", "name": file.lastPathComponent, "size": data.count,
@@ -339,6 +345,7 @@ extension WebPageModel: WKNavigationDelegate {
         let url = webView.url ?? addressToRetry
         // A page that ends its process again at once would do so forever.
         if let lastEnd, now - lastEnd < .seconds(10) { return fail(url) }
+        progress = .waiting
         // Not a new load: meant to keep the way back and the place in the page.
         if webView.reload() == nil { go(to: url) }
     }
