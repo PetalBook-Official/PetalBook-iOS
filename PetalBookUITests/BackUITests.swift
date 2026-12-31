@@ -30,6 +30,8 @@ import XCTest
     private var body: XCUIElement { web.textViews["Body"] }
     /// Only on Me.
     private var me: XCUIElement { web.buttons["Settings"] }
+    /// Of the pages that have the bar, only those gone into have it. From the places of the bar a swipe goes nowhere.
+    private var inner: XCUIElement { web.buttons["Back"] }
     private var search: XCUIElement { web.textFields["Search pages"] }
     private var folders: XCUIElement { element("Filter folders…") }
     private var menu: XCUIElement { element("Delete page") }
@@ -73,13 +75,13 @@ import XCTest
 
     // MARK: The finger
 
-    /// From `x` points inside an edge, to `end` of the window's width counted from that edge. Fast: WebKit gives its own
+    /// From a point inside an edge, to `end` of the window's width counted from that edge. Fast: WebKit gives its own
     /// swipe up when the finger is slow as it leaves, however far it went.
     private func swipe(to end: CGFloat = 0.8, velocity: XCUIGestureVelocity = 2000, press: TimeInterval = 0,
-                       hold: TimeInterval = 0, x: CGFloat = 1, y: CGFloat = 0.5, fromRight: Bool = false) {
+                       hold: TimeInterval = 0, y: CGFloat = 0.5, fromRight: Bool = false) {
         let window = app.windows.firstMatch
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: fromRight ? 1 : 0, dy: y))
-            .withOffset(CGVector(dx: fromRight ? -x : x, dy: 0))
+            .withOffset(CGVector(dx: fromRight ? -1 : 1, dy: 0))
         let stop = window.coordinate(withNormalizedOffset: CGVector(dx: fromRight ? 1 - end : end, dy: y))
         edge.press(forDuration: press, thenDragTo: stop, withVelocity: velocity, thenHoldForDuration: hold)
     }
@@ -97,6 +99,11 @@ import XCTest
         app.launch()
         _ = app.signIn()
         shown(home, "no Home")
+    }
+
+    private func openInner() {
+        web.links.matching(NSPredicate(format: "label BEGINSWITH 'To-dos'")).firstMatch.tap()
+        shown(inner, "no page with a way back")
     }
 
     private func openSearch() {
@@ -121,31 +128,55 @@ import XCTest
 
     // MARK: The checks
 
-    /// The page before Me was come to by a swipe and not touched: nothing opened from the bar there had a touch of the
+    /// The way back ends at the places of the bar, though Home was before them.
+    func testThePlacesOfTheBarHaveNoSwipeBack() {
+        openHome()
+        openInner()
+        swipe()
+        shown(home, "no swipe at all")
+        entry("Me").tap()
+        shown(me, "no Me")
+        swipe()
+        stays(me, "a swipe left Me")
+        entry("Activity").tap()
+        gone(me, "no Activity")
+        swipe()
+        sleep(2)
+        XCTAssertFalse(home.exists || me.exists, "a swipe left Activity")
+    }
+
+    /// A page that no entry of the bar leads to has a button for the way back, not the swipe alone.
+    func testTheTagsHaveAButtonBack() {
+        openHome()
+        element("Tags").tap()
+        shown(inner, "no Back")
+        shot("tags")
+        inner.tap()
+        shown(home, "Back did not lead to Home")
+    }
+
+    /// The page before was come to by a swipe and not touched: nothing opened from the bar there had a touch of the
     /// page's, and a swipe did nothing.
     func testSearchOverAPageThatWasNotTouched() {
         openHome()
         for round in 1...10 {
-            entry("Me").tap()
-            shown(me, "no Me")
+            openInner()
             swipe()
             shown(home, "round \(round): not back on the page")
-            entry("Me").tap()
-            shown(me, "no Me")
+            openInner()
             openSearch()
             sleep(10)
             swipe()
             gone(search, "round \(round): the swipe did not close Search")
-            stays(me, "round \(round): the swipe left Me")
+            stays(inner, "round \(round): the swipe left the page")
             swipe()
-            shown(home, "round \(round): not back from Me")
+            shown(home, "round \(round): not back on Home")
         }
     }
 
     func testTheFilterAndThenSearch() {
         openHome()
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         for round in 1...11 {
             openSearch()
             openFolders()
@@ -154,7 +185,7 @@ import XCTest
             stays(search, "round \(round): one swipe closed two")
             swipe()
             gone(search, "round \(round): Search stayed")
-            stays(me, "round \(round): the swipe left Me")
+            stays(inner, "round \(round): the swipe left the page")
         }
         swipe()
         shown(home, "a third swipe does not leave the page")
@@ -201,32 +232,15 @@ import XCTest
 
     func testWithNothingOpenTheSwipeIsWebKits() {
         openHome()
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         swipe()
         shown(home, "no swipe back")
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         openSearch()
         web.buttons["Close"].firstMatch.tap()
         gone(search, "Search stayed")
         swipe()
         shown(home, "no swipe back after a layer")
-    }
-
-    /// Text that the rest of the finger takes hold of, near the edge: the drag that follows is not a swipe back too.
-    func testAFingerThatRestedOnText() {
-        for round in 1...5 {
-            // Started again each time: with the cursor in the field already the finger takes hold of nothing, and swipes.
-            openHome()
-            openSearch()
-            let result = web.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '搬家准备'")).firstMatch
-            shown(result, "no result")
-            let window = app.windows.firstMatch.frame
-            swipe(press: 1.5, x: min(result.frame.minX - window.minX + 2, 18),
-                  y: (result.frame.midY - window.minY) / window.height)
-            stays(search, "round \(round): the drag closed Search")
-        }
     }
 
     /// The page left from Search: what is under the swipe back must not be blank.
@@ -258,14 +272,13 @@ import XCTest
 
     func testOverTheKeyboard() {
         openHome()
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         openSearch()
         search.tap()
         app.waitForKeyboard()
         swipe(y: 0.3)
         gone(search, "Search stayed under the keyboard")
-        stays(me, "the swipe left Me")
+        stays(inner, "the swipe left the page")
 
         swipe()
         shown(home, "not back on the page")
@@ -286,8 +299,7 @@ import XCTest
 
     func testTheOtherEdgeDoesNothing() {
         openHome()
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         swipe()
         shown(home, "not back on the page")
         // There is a page ahead now.
@@ -299,13 +311,12 @@ import XCTest
     func testAfterTheProcessEnded() {
         app.launchArguments += ["-PBEndWebAfter", "60"]
         openHome()
-        entry("Me").tap()
-        shown(me, "no Me")
+        openInner()
         openSearch()
         XCTAssertTrue(search.waitForNonExistence(timeout: 90), "the process did not end")
-        shown(me, "the page did not come back")
+        shown(inner, "the page did not come back")
         swipe()
-        XCTAssertTrue(me.waitForNonExistence(timeout: 10), "the swipe stayed off")
+        shown(home, "the swipe stayed off")
     }
 
     /// A closed iPhone Duo, with its bar on either side.

@@ -96,7 +96,10 @@ struct AppPalette: Equatable, Codable, Sendable {
     func color(_ name: KeyPath<AppPalette.Colors, String>) -> UIColor { palette.color(name) }
 
     /// How long a change of colors takes: as long as the page's own, and no time for who wants less motion.
-    static var change: TimeInterval { UIAccessibility.isReduceMotionEnabled ? 0 : 0.2 }
+    static var change: TimeInterval { wantsLessMotion() ? 0 : 0.2 }
+
+    /// The system's Reduce Motion. A test says it in its place.
+    static var wantsLessMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 }
 
 extension UIColor {

@@ -1,0 +1,9 @@
+// The app for the testers of TestFlight (docs/release.md): as Release, but it asks the server that the build is given, and keeps
+// spaces on the device. Nothing in it says "test" to the person, unlike Test.xcconfig.
+#include "Release.xcconfig"
+// Passed in with the build and never written here: scripts/release-archive.sh, scripts/test-build.sh --testflight.
+TEST_SERVER =
+SERVER_HOST =
+ENGINE_WRITES = YES
+// Which of Apple's two services an app signed so gets its notices from.
+APS_ENVIRONMENT = production

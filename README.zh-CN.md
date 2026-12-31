@@ -20,7 +20,13 @@ iPhone 和 iPad 上的 PetalBook。
 §7 是 App 与网页内容之间的约定，§8 是登录，§9.4 是手机端已决定和待决定的事项。
 
 外壳的行为、iPad 布局和审核要求见 [`docs/shell.zh-CN.md`](docs/shell.zh-CN.md)。
-给测试者的构建见 [`docs/test-build.zh-CN.md`](docs/test-build.zh-CN.md)。
+给测试者的构建见 [`docs/test-build.zh-CN.md`](docs/test-build.zh-CN.md)。发布新版本见 [`docs/release.zh-CN.md`](docs/release.zh-CN.md)。
+通过 Apple 登录见 [`docs/apple-sign-in.zh-CN.md`](docs/apple-sign-in.zh-CN.md)。
+
+## 构建
+
+`scripts/web.sh <Core 的路径>` 放入网页界面，`scripts/engine.sh` 放入引擎
+（[`docs/engine.zh-CN.md`](docs/engine.zh-CN.md)）；编译 App 之前各运行一次。
 
 ## 接下来的工作
 

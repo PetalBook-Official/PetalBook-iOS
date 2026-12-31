@@ -6,65 +6,82 @@ final class EditorWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
 }
 
-/// Makes the one page of the window: the interface on the device, with its data from the server.
+/// Makes the page of a place: the interface on the device, with its data from who has them there.
 @MainActor enum Shell {
+    /// The account's alone, without the other place.
     static func make(server: URL = Origin.current.url) -> ShellController {
-        let kept = ServerData(server: server)
-        var start = AppScheme.start
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = kept.web
-        configuration.allowsInlineMediaPlayback = true
-        let bridge = ShellBridge()
-        #if DEBUG
-        let settings = UserDefaults.standard
-        if settings.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
-        if let path = settings.string(forKey: "PBPath") { start = URL(string: path, relativeTo: start)!.absoluteURL }
-        // For comparison: the same interface from an address, as in `docs/m0-editor.md`.
-        if settings.bool(forKey: "PBDirect") {
-            let here = URL(string: start.path(percentEncoded: true) + (start.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
-            return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
-        }
-        #endif
-        let source = UpdateSource.current
-        let interfaces = Interfaces.current(source, folder: kept.interfaces)
-        NavEntry.use(interfaces.files)
-        let scheme = AppScheme(server: server, files: interfaces.files, store: configuration.websiteDataStore)
-        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-        bridge.add(to: configuration)
-        let clearing = Clearing(mark: kept.signingOut, store: configuration.websiteDataStore), sheet = SystemSheet()
-        let app = AppServer(server), signIn = SignIn(server: app, account: Account(server: app, kept: kept.credentials), scheme: scheme, sheet: sheet, clearing: clearing)
-        signIn.goOn(configuration.userContentController)
-        signIn.changed = { [weak bridge] user in bridge?.send("account.changed", ["user": user ?? NSNull()]) }
-        bridge.signIn = signIn
-        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start, configuration: configuration, scheme: scheme)
-        let shell = ShellController(page: page, bridge: bridge)
-        clearing.page = { [weak page] in page?.webView }
-        sheet.window = { [weak shell] in shell?.viewIfLoaded?.window }
-        for (name, isActive) in [(UIApplication.didBecomeActiveNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak bridge] _ in
-                MainActor.assumeIsolated {
-                    bridge?.setActive(isActive)
-                    if isActive { bridge?.signIn?.wake() }
-                }
-            }
-        }
-        if let source { keepUpToDate(shell, bridge, scheme, interfaces, InterfaceUpdates(source: source, interfaces: interfaces)) }
+        let interface = StartInterface(server: server), account = AccountPlace(server: server, interface: interface), shell = account.page()
+        interface.watch([account.scheme]) { [weak shell] in shell }
         return shell
     }
 
-    /// `docs/interface-updates.md`.
-    private static func keepUpToDate(_ shell: ShellController, _ bridge: ShellBridge, _ scheme: AppScheme, _ interfaces: Interfaces, _ updates: InterfaceUpdates) {
-        bridge.ready = {
-            interfaces.ready()
-            updates.begin()
-        }
+    /// `prepare`: what is to be in the page's configuration before it is loaded. `start`: nil for the first page of a start.
+    static func page(_ scheme: AppScheme, _ store: WKWebsiteDataStore, _ bridge: ShellBridge, at start: URL?,
+                     prepare: (WKWebViewConfiguration) -> Void = { _ in }) -> ShellController {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.allowsInlineMediaPlayback = true
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
+        #endif
+        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
+        bridge.add(to: configuration)
+        prepare(configuration)
+        let page = WebPageModel(origin: Origin(AppScheme.start.absoluteString)!, start: start ?? first, configuration: configuration, scheme: scheme)
+        return ShellController(page: page, bridge: bridge)
+    }
+
+    static var first: URL {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "PBPath") { return URL(string: path, relativeTo: AppScheme.start)!.absoluteURL }
+        #endif
+        return AppScheme.start
+    }
+
+    #if DEBUG
+    /// For comparison: the same interface from an address, as in `docs/m0-editor.md`.
+    static func direct(_ server: URL, _ store: WKWebsiteDataStore, _ bridge: ShellBridge) -> ShellController {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.allowsInlineMediaPlayback = true
+        if UserDefaults.standard.bool(forKey: "PBTimeStart") { StartMeter.add(to: configuration) }
+        let here = URL(string: first.path(percentEncoded: true) + (first.query().map { "?" + $0 } ?? ""), relativeTo: server)!.absoluteURL
+        return ShellController(page: WebPageModel(origin: Origin.current, start: here, configuration: configuration), bridge: bridge)
+    }
+    #endif
+}
+
+/// The interface of a start of the app, `docs/interface-updates.md`: one version for both places.
+@MainActor final class StartInterface {
+    private let interfaces: Interfaces
+    private let updates: InterfaceUpdates?
+
+    init(server: URL) {
+        let source = UpdateSource.current
+        let interfaces = Interfaces.current(source, folder: ServerData(server: server).interfaces)
+        self.interfaces = interfaces
+        updates = source.map { InterfaceUpdates(source: $0, interfaces: interfaces) }
+        NavEntry.use(interfaces.files)
+    }
+
+    var files: URL { interfaces.files }
+
+    /// The first screen of a page is there.
+    func ready() {
+        guard let updates else { return }
+        interfaces.ready()
+        updates.begin()
+    }
+
+    /// Once: `shell` says which page is shown when a new interface does not start.
+    func watch(_ schemes: [AppScheme], shell: @escaping @MainActor () -> ShellController?) {
+        guard let updates else { return }
         let isActive = { UIApplication.shared.applicationState == .active }
-        Task { [weak shell] in
-            // UNTIL CORE PR 238 is in `vendor-web`: `isServerSilent`.
-            await interfaces.watch(isActive: isActive, isServerSilent: { scheme.isServerSilent }) { files in
-                scheme.files = files
+        Task { [interfaces] in
+            await interfaces.watch(isActive: isActive) { files in
+                for scheme in schemes { scheme.files = files }
                 NavEntry.use(files)
-                shell?.page.startOver(at: AppScheme.start)
+                shell()?.page.startOver(at: AppScheme.start)
             }
             // Only once there is no trial, or no more.
             await updates.begin(isActive: isActive)
@@ -75,6 +92,13 @@ final class EditorWebView: WKWebView {
 @MainActor @Observable
 final class WebPageModel: NSObject {
     private(set) var failed = false
+    /// Asked for again after a failure, which stays on the screen until there is something to show.
+    private(set) var isTrying = false {
+        didSet { if !isTrying { patience?.cancel() } }
+    }
+    private var patience: Task<Void, Never>?
+    /// How long a load that says nothing is waited for, and a page that is loaded and does not say that it shows something.
+    var limits = (load: Duration.seconds(10), page: Duration.seconds(3))
     /// Its web process ended.
     @ObservationIgnored var ended: () -> Void = {}
     /// The page has a new web view; this was the one before.
@@ -90,7 +114,8 @@ final class WebPageModel: NSObject {
     @ObservationIgnored private var destinations: [ObjectIdentifier: URL] = [:]
     /// What the page asks now. It lives as long as its dialog.
     @ObservationIgnored private(set) weak var question: WebQuestion?
-    @ObservationIgnored private let scheme: AppScheme?
+    /// Who answers the page. Nil for one from an address.
+    @ObservationIgnored let scheme: AppScheme?
     init(origin: Origin, start: URL? = nil, configuration: WKWebViewConfiguration = WKWebViewConfiguration(),
          scheme: AppScheme? = nil,
          openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
@@ -140,11 +165,25 @@ final class WebPageModel: NSObject {
         webView = EditorWebView(frame: old.frame, configuration: configuration)
         prepare()
         replaced(old)
-        load(url)
+        scheme?.leave(old)
+        go(to: url)
+    }
+
+    /// The other place takes the window: nothing of this page is heard any more.
+    func close() {
+        question?.cancel()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+        scheme?.leave(webView)
     }
 
     func load(_ url: URL) {
-        failed = false
+        hasSomethingToShow()
+        go(to: url)
+    }
+
+    private func go(to url: URL) {
         // A page that waits for its answer cannot be left.
         question?.cancel()
         addressToRetry = url
@@ -154,7 +193,7 @@ final class WebPageModel: NSObject {
     func back() {
         // Nothing to go back to: a failure stays on screen, with its way to try again.
         guard webView.canGoBack else { return }
-        failed = false
+        hasSomethingToShow()
         webView.goBack()
     }
 
@@ -165,7 +204,27 @@ final class WebPageModel: NSObject {
         return true
     }
 
-    func tryAgain() { load(addressToRetry) }
+    func tryAgain() {
+        guard !isTrying else { return }
+        isTrying = failed
+        go(to: addressToRetry)
+        // It may still come: only the button is there again.
+        if isTrying { wait(limits.load) { $0.isTrying = false } }
+    }
+
+    private func wait(_ time: Duration, _ then: @escaping (WebPageModel) -> Void) {
+        patience?.cancel()
+        patience = Task { [weak self] in
+            try? await Task.sleep(for: time)
+            if let self, !Task.isCancelled { then(self) }
+        }
+    }
+
+    /// The page says so (`app.shown`), or it has been loaded, or it is another one that comes.
+    func hasSomethingToShow() {
+        failed = false
+        isTrying = false
+    }
 
     /// An address the page wants in a window of its own: ours opens here, there is only one window.
     func openWindow(_ url: URL) {
@@ -179,6 +238,7 @@ final class WebPageModel: NSObject {
     private func fail(_ url: URL?) {
         if let url, origin.classify(url) == .inside { addressToRetry = url }
         failed = true
+        isTrying = false
     }
 }
 
@@ -188,7 +248,7 @@ extension WebPageModel: WKNavigationDelegate {
         if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
         guard let url = action.request.url else { return .cancel }
         // What the server answers is data: a file to keep, never a page.
-        if let scheme, AppScheme.route(url) == .server, !Self.isProbe(url) {
+        if let scheme, AppScheme.route(url).isData, !Self.isProbe(url) {
             if action.request.httpMethod == "GET" { keep(url, from: scheme) }
             return .cancel
         }
@@ -209,7 +269,7 @@ extension WebPageModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         // Nor a frame.
-        if let url = response.response.url, AppScheme.route(url) == .server, !Self.isProbe(url) { return .cancel }
+        if let url = response.response.url, AppScheme.route(url).isData, !Self.isProbe(url) { return .cancel }
         // A server or proxy that is down answers with a page of its own, not ours.
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 500 else { return .allow }
         fail(http.url)
@@ -219,6 +279,11 @@ extension WebPageModel: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Loaded, it still has nothing to show for a while, and says when it has.
+        if isTrying { wait(limits.page) { $0.hasSomethingToShow() } } else { hasSomethingToShow() }
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loadFailed(error)
@@ -259,8 +324,10 @@ extension WebPageModel: WKNavigationDelegate {
     private func loadFailed(_ error: Error) {
         let error = error as NSError
         // A navigation we cancelled, or one replaced by the next, is not a failure.
-        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        if error.domain == "WebKitErrorDomain" && error.code == 102 { return }
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled || error.domain == "WebKitErrorDomain" && error.code == 102 {
+            isTrying = isTrying && webView.isLoading
+            return
+        }
         fail(error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
     }
 
@@ -273,7 +340,7 @@ extension WebPageModel: WKNavigationDelegate {
         // A page that ends its process again at once would do so forever.
         if let lastEnd, now - lastEnd < .seconds(10) { return fail(url) }
         // Not a new load: meant to keep the way back and the place in the page.
-        if webView.reload() == nil { load(url) }
+        if webView.reload() == nil { go(to: url) }
     }
 }
 

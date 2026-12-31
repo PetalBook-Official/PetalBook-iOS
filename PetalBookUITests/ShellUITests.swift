@@ -57,9 +57,9 @@ import XCTest
         waitForBar(true, "no bar after the document")
         XCTAssertTrue(entry("Home").isSelected)
 
-        entry("Notifications").tap()
-        XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
-        XCTAssertTrue(entry("Notifications").isSelected)
+        entry("Activity").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Activity"].waitForExistence(timeout: 30))
+        XCTAssertTrue(entry("Activity").isSelected)
         shot("notifications")
 
         entry("Me").tap()
@@ -94,7 +94,7 @@ import XCTest
         waitForBar(true, "no bar at home")
         let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Quick note'")).firstMatch
         // Asked first: the bar at the side is hidden from the test while the menu is open.
-        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
+        let frames = ["Home", "Search", "New", "Activity", "Me"].map { entry($0).frame }
         entry("New").tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5), "no menu")
         for frame in frames { XCTAssertFalse(frame.intersects(note.frame), "the menu is over the bar: \(frame)") }
@@ -121,7 +121,7 @@ import XCTest
         app.useTheServersDraft()
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         waitForBar(true, "no entries on a page")
-        let frames = ["Home", "Search", "New", "Notifications", "Me"].map { entry($0).frame }
+        let frames = ["Home", "Search", "New", "Activity", "Me"].map { entry($0).frame }
         for frame in frames {
             XCTAssertTrue(frame.width >= 44 && frame.height >= 44, "too small to press: \(frame)")
             XCTAssertTrue(frame.minX >= body.frame.maxX, "over the text: \(frame)")
@@ -132,9 +132,9 @@ import XCTest
         XCTAssertEqual(frames.map(\.minY), frames.map(\.minY).sorted())
         XCTAssertEqual(Set(frames.map { $0.minX.rounded() }).count, 1, "not one above the other")
         shot("duo-bar")
-        entry("Notifications").tap()
-        XCTAssertTrue(app.webViews.staticTexts["Notifications"].waitForExistence(timeout: 30))
-        XCTAssertTrue(entry("Notifications").isSelected)
+        entry("Activity").tap()
+        XCTAssertTrue(app.webViews.staticTexts["Activity"].waitForExistence(timeout: 30))
+        XCTAssertTrue(entry("Activity").isSelected)
     }
 
     func testTheBarGivesWayToTheKeyboard() throws {
@@ -147,6 +147,49 @@ import XCTest
         shot("keyboard")
         app.webViews.staticTexts["Continue writing"].tap()
         waitForBar(true, "no bar after the keyboard")
+    }
+
+    /// A sheet goes above the keyboard, and what is behind it stays where it is: at the top of Home, and with Home scrolled.
+    func testThePageBehindASheetStaysAsTheKeyboardComes() throws {
+        try onlyInANarrowWindow()
+        _ = app.signIn()
+        waitForBar(true, "no bar at home")
+        let web = app.webViews
+        // By its name alone: a button that opens a menu is no button to XCTest.
+        let capsule = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Switch '")).firstMatch
+        let field = web.textFields["Space name"]
+        for place in ["top", "scrolled"] {
+            if place == "scrolled" { app.swipeUp(velocity: .slow) }
+            sleep(1)
+            XCTAssertTrue(capsule.waitForExistence(timeout: 5), "no capsule")
+            capsule.tap()
+            let new = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'New space'")).firstMatch
+            XCTAssertTrue(new.waitForExistence(timeout: 5), "no menu")
+            // The menu still opens: a tap now goes to the space that is there by then.
+            sleep(1)
+            new.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "no sheet")
+            sleep(1)
+            shot("sheet-\(place)")
+            // A page behind a dialog is hidden from the test: the pictures are compared, above the sheet.
+            let before = strip()
+            field.tap()
+            app.waitForKeyboard()
+            sleep(1)
+            shot("sheet-\(place)-keyboard")
+            XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY, "the field is under the keyboard")
+            XCTAssertEqual(strip(), before, "\(place): the page behind moved")
+            web.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            sleep(1)
+        }
+    }
+
+    /// The pixels of the page's first row, below the clock.
+    private func strip() -> Data? {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let row = CGRect(x: 0, y: image.height * 8 / 100, width: image.width, height: image.height * 6 / 100)
+        return image.cropping(to: row).flatMap { UIImage(cgImage: $0).pngData() }
     }
 
     /// The window turned, then made narrow by its corner, while a page is open.
@@ -218,7 +261,7 @@ import XCTest
     /// Pictures of the look in Chinese; the appearance and the text size are the device's.
     func testLookInChinese() throws {
         try onlyInANarrowWindow()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-language", "zh-CN"]
         app.launch()
         let page = app.signIn()
         // Asked anew each time: until the bar is there, it is not known which of the two kinds it is.
@@ -230,7 +273,7 @@ import XCTest
         XCTAssertTrue(body.waitForExistence(timeout: 60))
         sleep(2)
         shot("zh-page")
-        // The page is in the account's language, the bar in the device's.
+        // The page is in the account's language; the bar's is fixed by the launch argument here.
         app.webViews.buttons.matching(NSPredicate(format: "label IN {'Back', '返回'}")).firstMatch.tap()
         for _ in 0..<40 where !entry("通知").exists { usleep(250_000) }
         for name in ["通知", "我的"] {

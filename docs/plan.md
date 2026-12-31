@@ -35,7 +35,7 @@ where it changes. Tried in the app on the iPhone and the iPad.
 - **25, the back button, first:** until it is there a phone shows no way back.
 - 27, the place and the page stay when a window changes its width.
 - 28, the safe areas; afterwards the page fills the whole window.
-- 29, language and theme for the bar, the system's text size, no second fade after a
+- 29, theme for the bar, the system's text size, no second fade after a
   swipe back, one way to close Settings, and the slots of overlays.
 
 **Waits for** `feat/loading-motion` in Core, which changes the same top bar and dialogs.

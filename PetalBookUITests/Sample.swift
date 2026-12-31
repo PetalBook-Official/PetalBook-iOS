@@ -13,9 +13,10 @@ extension XCUIApplication {
                 skip.tap()
             } else if name.exists {
                 name.tap()
-                name.typeText("admin\n")
+                name.typeText(name.value as? String == "admin" ? "\n" : "admin\n")
                 let password = web.secureTextFields.firstMatch
-                XCTAssertTrue(password.waitForExistence(timeout: 30))
+                // The picture of a slow start may still lie over the page: the tap went to it.
+                guard password.waitForExistence(timeout: 15) else { continue }
                 password.tap()
                 password.typeText("petalbook-admin\n")
                 _ = password.waitForNonExistence(timeout: 10)

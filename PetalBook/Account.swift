@@ -19,12 +19,17 @@ import Foundation
     private static let final: Set = ["device_signed_out", "expired", "reuse_detected", "replaced", "account_deleted"]
 
     private let server: AppServer
-    private let kept: Credentials
+    let kept: Credentials
     private var access: (token: String, until: ContinuousClock.Instant)?
     private var refreshing: Task<Result<String, Trouble>, Never>?
     private var revoking: Task<Void, Never>?
     /// Another sign-in, or none: what was asked for the one before is not taken any more.
     private(set) var turn = 0
+    /// Somebody else is signed in now, or nobody.
+    var moved: () -> Void = {}
+    /// A sign-in of another device than the one before, which was `person`'s: whose it is comes with `identified`.
+    var doubted: (_ person: String) -> Void = { _ in }
+    var identified: (_ user: String) -> Void = { _ in }
     /// The server does not know this one. It is kept, and tried again at the next start.
     private var unknown: String?
 
@@ -38,6 +43,13 @@ import Foundation
     var user: String? { try? kept.device()?.user }
     /// Whose stored data is still to be cleared, as somebody else signed in.
     var leftover: String? { try? kept.device()?.leftover }
+    /// Also when the server has ended the sign-in since.
+    var apple: Credentials.Apple? { try? kept.device()?.apple }
+    /// What whoever is signed in is called. Nil: nobody is.
+    var signedInName: String? {
+        guard let device = try? kept.device(), device.refresh != nil else { return nil }
+        return device.userName ?? ""
+    }
     var isSignedIn: Bool { (try? kept.device())?.refresh != nil }
 
     // MARK: The access token
@@ -74,21 +86,51 @@ import Foundation
         let reason = answer.read(Refusal.self)?.petalbook_reason
         access = nil
         if let reason, Self.final.contains(reason) {
-            try? change(to: nil)
+            try? change(to: nil, ended: end(answer, reason))
+            moved()
         } else if reason == nil {
             unknown = refresh
         }
+        lastEnd = reason.map { end(answer, $0) }
         return .failure(.ended(reason))
     }
 
+    /// What the last refusal of the token said of the copies. Nil: nothing may be concluded from it.
+    private(set) var lastEnd: Engine.End?
+
+    private func end(_ answer: AppServer.Answer, _ reason: String) -> Engine.End {
+        let said = answer.read(Refusal.self)
+        return .init(code: reason, copies: said?.copies ?? "", remove: said?.remove ?? [])
+    }
+
+    /// For the engine of this person. Nothing is said of a sign-in that is another one by now.
+    func tokenForEngine(of person: String, after refused: String?) async -> Engine.Token {
+        let device: Credentials.Device?
+        do { device = try kept.device() } catch { return .notNow }
+        guard let device, device.user == person else { return .none }
+        guard device.refresh != nil else { return device.ended.map { .ended($0) } ?? .none }
+        let mine = turn
+        do {
+            let token = try await token(after: refused)
+            return turn == mine && user == person ? .token(token) : .none
+        } catch {
+            guard case .ended(.some) = error, turn == mine, let lastEnd else { return .none }
+            return .ended(lastEnd)
+        }
+    }
+
     /// The token alone: whose it is, and that something was cleared, may have been noted while the server was asked.
-    private func change(to refresh: String?) throws {
+    private func change(to refresh: String?, ended: Engine.End? = nil) throws {
         guard var device = try kept.device() else { return }
         device.refresh = refresh
+        device.ended = ended
         try kept.save(device)
     }
 
-    private struct Refusal: Decodable { let petalbook_reason: String? }
+    private struct Refusal: Decodable {
+        let petalbook_reason, copies: String?
+        let remove: [String]?
+    }
 
     private func take(_ tokens: Tokens) {
         // A little less, for the way to the server.
@@ -105,7 +147,10 @@ import Foundation
             let token = try await token(after: refused)
             guard let answer = try? await server.post("/api/app/session", headers: ["Authorization": "Bearer \(token)"]), turn == mine else { throw .offline }
             if answer.status == 204, let cookie = answer.cookies.first(where: Self.isSession) { return cookie }
-            if answer.status == 403, answer.error == "app_refused" { throw .ended("app_refused") }
+            if answer.status == 403, answer.error == "app_refused" {
+                access = nil
+                throw .ended("app_refused")
+            }
             // Whether the sign-in is over is the refresh's to say.
             guard answer.status == 401, answer.error?.hasPrefix("token_") == true else { throw .offline }
             refused = token
@@ -119,20 +164,47 @@ import Foundation
 
     /// The end of a sign-in. The one before on this device ends, unless it is the same device that signed in again: the server
     /// gives one id to one person only. Stored before anything is asked with it.
-    func adopt(id: String, name: String, _ tokens: Tokens) throws {
+    func adopt(id: String, name: String, _ tokens: Tokens, apple: Credentials.Apple? = nil) throws {
         let before = try kept.device(), isSame = before?.id == id
-        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, refresh: tokens.refresh_token,
-                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id })))
+        try kept.save(.init(id: id, name: name, user: isSame ? before?.user : nil, userName: isSame ? before?.userName : nil, refresh: tokens.refresh_token,
+                            former: isSame ? nil : before?.refresh, leftover: before?.leftover ?? (isSame ? nil : before.map { $0.user ?? $0.id }), apple: apple))
+        // Before anybody hears of the new one.
+        if let before, !isSame { doubted(before.user ?? before.id) }
         changeTurn()
         take(tokens)
         Task { await revokeWaiting() }
     }
 
     /// Whose sign-in this is. The same person can come back as another device.
-    func identify(_ user: String) {
+    func identify(_ user: String, _ name: String? = nil) {
         guard var device = try? kept.device() else { return }
         device.user = user
+        device.userName = name ?? device.userName
         if device.leftover == user { device.leftover = nil }
+        try? kept.save(device)
+        identified(user)
+    }
+
+    /// Which link at the server it is of. `turn`: of the sign-in that was asked about.
+    func note(link: String, of apple: Credentials.Apple, turn: Int) {
+        guard turn == self.turn, var device = try? kept.device(), device.apple == apple else { return }
+        device.apple?.link = link
+        try? kept.save(device)
+    }
+
+    /// The name to send for who came out of Apple's sheet: the one it gave now, or one that the server did not take before.
+    func appleName(_ given: String?, of user: String) -> String? {
+        guard let given else { return try? kept.appleName(of: user) }
+        try? kept.keep(appleName: given, of: user)
+        return given
+    }
+
+    func forgetAppleName(of user: String) { try? kept.keep(appleName: nil, of: user) }
+
+    /// The sign-in no longer hangs on Apple.
+    func forgetApple() {
+        guard var device = try? kept.device() else { return }
+        device.apple = nil
         try? kept.save(device)
     }
 
@@ -149,6 +221,15 @@ import Foundation
         Task { await revokeWaiting() }
     }
 
+    /// That nobody has signed in since the last sign-out, for sure. Not where that cannot be read, nor where a sign-in is over
+    /// that the server ended.
+    var isSurelySignedOut: Bool {
+        do {
+            let device = try kept.device()
+            return device?.refresh == nil && device?.ended == nil
+        } catch { return false }
+    }
+
     /// Nobody is signed in here from now on, with a connection or without. `revokeWaiting` tells the server.
     func signOut() throws {
         try kept.signOut()
@@ -160,6 +241,7 @@ import Foundation
         refreshing = nil
         access = nil
         unknown = nil
+        moved()
     }
 
     /// Tells the server of the sign-ins that ended here. Those it was not told of stay for the next time.

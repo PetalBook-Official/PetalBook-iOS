@@ -13,11 +13,14 @@ import WebKit
         let until: ContinuousClock.Instant
         /// The server's answer to its end was stored, and only the page's session is missing.
         var isAdopted = false
+        /// Who came in through Apple's own sheet, and with which session. Another session is of another way in.
+        var apple: (session: String, who: Credentials.Apple)?
     }
     /// The server is asked to end a sign-in, and then knows the credential before it no more.
     private struct Ending {
         let of: Begun
         let session: HTTPCookie
+        let apple: Credentials.Apple?
         /// Not one in which the person who is signed in proves who they are.
         let isPages: Bool
         /// The account's: a sign-out since is not undone.
@@ -30,8 +33,15 @@ import WebKit
         struct Device: Decodable { let id, name: String }
         let device: Device
     }
+    private struct Links: Decodable {
+        struct Link: Decodable { let id, slug: String; let signin: Bool }
+        let links: [Link]
+    }
     private struct Whose: Decodable {
-        struct User: Decodable { let id: String }
+        struct User: Decodable {
+            let id: String
+            let name: String?
+        }
         let user: User?
     }
 
@@ -39,7 +49,12 @@ import WebKit
     let account: Account
     private let scheme: AppScheme
     private let sheet: any SignInSheet
+    private let apple: any AppleSheet
     let clearing: Clearing
+    /// Of the spaces that are kept on this device. Nil where none are.
+    var keeper: EngineKeeper?
+    /// The device's sign-in was ended by a sign-out. Also of one that was cut off, at the next start.
+    var signedOut: () -> Void = {}
     /// To the page: `account.changed`.
     var changed: (_ user: String?) -> Void = { _ in }
     /// Texts that are on this device alone, as the page last said. They stay through a sign-out.
@@ -55,7 +70,10 @@ import WebKit
     private var lost: Ending?
     /// The account's turn for which the data of somebody else was cleared.
     private var clearedTurn: Int?
-    private var leaving: Task<Void, any Error>?
+    private var signingOut: Task<Void, any Error>?
+    /// From when on nothing of the person before is taken any more. Before that a sign-out can still be refused.
+    private var isLeaving = false
+    private var isAskingApple = false
     private var going: Task<Reply, Never>?
     private var wait: Task<Void, Never>?
     /// Why the server let no sign-in begin.
@@ -68,19 +86,21 @@ import WebKit
         let code: String?
     }
 
-    init(server: AppServer, account: Account, scheme: AppScheme, sheet: any SignInSheet, clearing: Clearing) {
+    init(server: AppServer, account: Account, scheme: AppScheme, sheet: any SignInSheet, apple: any AppleSheet, clearing: Clearing) {
         self.server = server
         self.account = account
         self.scheme = scheme
         self.sheet = sheet
+        self.apple = apple
         self.clearing = clearing
     }
 
-    /// Before the first page of a start: a sign-out that was cut off goes on. Whoever signed in since is not touched, and does
-    /// not get what somebody else has left.
-    func goOn(_ content: WKUserContentController) {
+    /// Before the account's page is made: a sign-out that was cut off goes on. Whoever signed in since is not touched, and does
+    /// not get what somebody else has left. Without a page, as the pages without an account are shown: all but what only a
+    /// page can clear, which waits for the next one.
+    func goOn(_ content: WKUserContentController?) {
         guard clearing.isUnderWay else {
-            guard let other = account.leftover else { return }
+            guard let content, let other = account.leftover else { return }
             let prepared = clearing.prepare(content)
             clearedTurn = account.turn
             Task {
@@ -91,13 +111,16 @@ import WebKit
             return
         }
         let isHalf = !clearing.isSignedOut, turn = clearing.turn
+        // The mark stays when the keychain cannot be read or written yet, and the next start tries again. The person is still
+        // signed in until then, and what they type meanwhile is not to go with the rest: nothing is cleared now, and no text
+        // that the server does not have is cleared then.
+        if isHalf, (try? account.signOut()) == nil { return clearing.spareText() }
         // Whoever signed in since may have typed something.
-        let stored = clearing.stored == .everything && !isHalf && account.isSignedIn ? .butUnsent : clearing.stored
-        let prepared = clearing.prepare(content, stored)
+        let stored = clearing.stored == .everything && !isHalf && !account.isSurelySignedOut ? .butUnsent : clearing.stored
+        let prepared = content.flatMap { clearing.prepare($0, stored) }
         clearing.clearFiles()
         if isHalf {
-            // The mark stays when the keychain cannot be read yet, and the next start tries again.
-            guard (try? account.signOut()) != nil else { return }
+            signedOut()
             scheme.cookies.isToBeEmptied = true
         }
         Task {
@@ -105,17 +128,22 @@ import WebKit
             await scheme.cookies.isKept()
             if isHalf { clearing.signedOut() }
             _ = await clearing.clearStored(stored, keepsTab: false)
-            if await clearing.isDone(prepared) { clearing.end(of: turn) }
+            if content != nil, await clearing.isDone(prepared) { clearing.end(of: turn) }
         }
     }
+
+    /// A sign-out that is under way is over, also one that failed.
+    func hasLeft() async { if let signingOut { _ = try? await signingOut.value } }
 
     /// At the start of the app, and whenever it comes to the front.
     func wake() {
         Task {
             await account.revokeWaiting()
             _ = await settled()
+            keeper?.follow()
             await scheme.cookies.ready()
             planRenewal()
+            await askApple()
         }
     }
 
@@ -200,7 +228,8 @@ import WebKit
             return Self.failed(refusal ?? "signin_expired")
         }
         if !now.isAdopted, let session = scheme.cookies.session,
-           case .failure(let no) = await take(.init(of: now, session: session, isPages: true, turn: account.turn)) { return no.reply }
+           case .failure(let no) = await take(.init(of: now, session: session, apple: now.apple?.session == session.value ? now.apple?.who : nil,
+                                                   isPages: true, turn: account.turn)) { return no.reply }
         guard begun?.secret == now.secret else { return Self.failed("signin_expired") }
         // Asked for again when this fails: the page keeps the session of the sign-in until it has the other.
         let turn = account.turn
@@ -218,17 +247,40 @@ import WebKit
         if clearedTurn != account.turn, account.leftover != nil { scheme.person += 1 }
         await scheme.cookies.replaceSession(session)
         let turn = account.turn
-        if account.user == nil, let token = try? await account.token(),
+        if account.user == nil || keeper != nil && (try? account.kept.device())?.userName == nil, let token = try? await account.token(),
            let answer = try? await server.get("/api/session", headers: Self.bearer(token)), answer.status == 200,
-           let user = answer.read(Whose.self)?.user?.id, account.turn == turn { account.identify(user) }
+           let user = answer.read(Whose.self)?.user, account.turn == turn { account.identify(user.id, user.name) }
         if account.turn == turn, clearedTurn != turn, let other = account.leftover {
             clearedTurn = turn
             clearing.clearFiles()
             // Else the next start clears it.
             if await clearing.clearStored(keepsTab: true) { clearing.whenWritten { [account] in account.cleared(other) } }
         }
+        keeper?.follow()
         planRenewal()
+        noteLink()
     }
+
+    /// Asked for once, after a sign-in in Apple's sheet. Nobody waits for it: without it any link to Apple counts.
+    private func noteLink() {
+        guard !isAskingApple, let mine = account.apple, mine.link == nil else { return }
+        let turn = account.turn
+        Task {
+            guard let link = await links()?.first(where: { $0.slug == mine.provider && $0.signin }) else { return }
+            account.note(link: link.id, of: mine, turn: turn)
+        }
+    }
+
+    /// For the engine: never with a credential that may be of no use by now, as its refusal would look like the end of the
+    /// sign-in, and that is acted on.
+    func tokenForEngine(of person: String, fresh: Bool) async -> Engine.Token {
+        guard await settled() else { return .none }
+        let answer = await account.tokenForEngine(of: person, after: fresh ? given : nil)
+        if case .token(let token) = answer { given = token }
+        if case .ended = answer, taking != nil || lost != nil { return .none }
+        return answer
+    }
+    private var given: String?
 
     private struct Unfinished: Error { let reply: Reply }
 
@@ -275,7 +327,7 @@ import WebKit
                 account.refuse(tokens)
                 return .failure(.init(reply: Self.failed("signin_expired")))
             }
-            do { try account.adopt(id: device.id, name: device.name, tokens) } catch {
+            do { try account.adopt(id: device.id, name: device.name, tokens, apple: ending.apple) } catch {
                 lost = ending
                 return .failure(.init(reply: Self.failed(nil)))
             }
@@ -312,21 +364,24 @@ import WebKit
         return await task.value
     }
 
+    /// No sign-in is being finished: the page is not in the middle of one.
+    var isFinished: Bool { finishing == nil && !isBetween }
+
     /// The page is in a sign-in that is not finished: what is in its cookies is not this account's. Also when the server has
     /// forgotten the sign-in, until the page has another session.
-    private var isBetween: Bool { scheme.signInSession != nil && scheme.signInSession == scheme.cookies.session?.value }
+    var isBetween: Bool { scheme.signInSession != nil && scheme.signInSession == scheme.cookies.session?.value }
     /// And the sign-in can still go on.
     private var isEntering: Bool { isBetween && scheme.attempt?.session == scheme.signInSession }
 
     private func renewOnce() async -> Answer {
         for _ in 0..<2 {
             guard await settled() else { return .offline }
-            guard !isEntering, leaving == nil else { return .ended }
+            guard !isEntering, !isLeaving else { return .ended }
             let turn = account.turn
             var trouble = Account.Trouble.offline
             do {
                 let cookie = try await account.session()
-                guard !isEntering, leaving == nil else { return .ended }
+                guard !isEntering, !isLeaving else { return .ended }
                 if account.turn == turn {
                     await show(cookie)
                     return account.turn == turn ? .ok : .ended
@@ -366,16 +421,68 @@ import WebKit
     /// `account.signOut`. In a sign-in that is not finished it ends that alone, and takes nothing of what is stored.
     /// `keep`: text stays that no server has, and the page's storage with it. Without it none is there, or none is wanted.
     /// A page that does not say has not asked.
-    func signOut(keep: Bool? = nil) async throws {
-        if let leaving { return try await leaving.value }
+    /// `changes`: what becomes of those in the kept spaces that the server does not have. It is refused while there are some
+    /// that nobody was asked about, and nothing has happened then.
+    func signOut(keep: Bool? = nil, changes: EngineKeeper.Changes? = nil) async throws {
+        if let signingOut { return try await signingOut.value }
         going?.cancel()
-        sheet.close()
+        closeSheets()
         let task = Task {
-            defer { leaving = nil }
-            if isBetween { await leaveSignIn() } else { try await leave(keep.map { $0 ? .nothing : .everything } ?? .butUnsent) }
+            defer {
+                signingOut = nil
+                isLeaving = false
+            }
+            if isBetween {
+                isLeaving = true
+                return await leaveSignIn()
+            }
+            let turn = account.turn
+            try await keeper?.leave(changes)
+            guard account.turn == turn else { throw EngineKeeper.Refusal.failed }
+            isLeaving = true
+            try await leave(keep.map { $0 ? .nothing : .everything } ?? .butUnsent)
         }
-        leaving = task
+        signingOut = task
         try await task.value
+    }
+
+    /// The system's notice.
+    func appleTells() { Task { await askApple() } }
+
+    /// Apple says that the person allows the app no more, as they said in the settings of their Apple Account. The device is then
+    /// signed out as by the person, but text that no server has stays. Asked when Apple tells it, and whenever the app comes to
+    /// the front: it is not told while it does not run.
+    func askApple() async {
+        guard !isAskingApple, isAtRest, let mine = account.apple else { return }
+        isAskingApple = true
+        defer { isAskingApple = false }
+        // Its link may be noted meanwhile.
+        func isStill() -> Bool { isAtRest && account.apple?.user == mine.user && account.apple?.provider == mine.provider }
+        guard await apple.isRevoked(mine.user), isStill() else { return }
+        // The server may know it by now, and have ended the sign-in. Without its answer it is asked the next time.
+        let answer = await renew()
+        guard answer != .offline, isStill() else { return }
+        if answer == .ok {
+            guard let all = await links(), isStill() else { return }
+            let link = account.apple?.link
+            let isThere = all.contains { $0.slug == mine.provider && $0.signin && (link == nil || $0.id == link) }
+            // The person removed Apple in PetalBook, whose server then told Apple. They sign in some other way now, which may
+            // be another Apple Account.
+            guard isThere else { return account.forgetApple() }
+        }
+        try? await signOut()
+    }
+
+    /// No sign-in or sign-out is under way.
+    private var isAtRest: Bool {
+        going == nil && signingOut == nil && finishing == nil && taking == nil && !isBetween && (begun.map { $0.until <= .now } ?? true)
+    }
+
+    /// Nil: the server did not say.
+    private func links() async -> [Links.Link]? {
+        guard let session = scheme.cookies.session,
+              let answer = try? await server.get("/api/account/links", headers: ["Cookie": "\(session.name)=\(session.value)"]), answer.status == 200 else { return nil }
+        return answer.read(Links.self)?.links
     }
 
     private func leaveSignIn() async {
@@ -395,6 +502,7 @@ import WebKit
             clearing.giveUp()
             throw error
         }
+        signedOut()
         wait?.cancel()
         drop()
         scheme.person += 1
@@ -437,13 +545,20 @@ import WebKit
         var address, invite, link, tenant: String?
         /// The person who is signed in proves who they are.
         var isAgain = false
+        /// The server takes the answer of Apple's own sheet for it.
+        var isNative = false
+    }
+
+    private func closeSheets() {
+        sheet.close()
+        apple.close()
     }
 
     /// `signin.external` and `account.reauthenticate`. A new one ends the one before.
     func go(_ way: Way) async -> Reply {
         let before = going
         before?.cancel()
-        sheet.close()
+        closeSheets()
         let task = Task { () -> Reply in
             _ = await before?.value
             return Task.isCancelled ? Self.canceled : await goOnce(way)
@@ -481,50 +596,79 @@ import WebKit
             if case .failure(let failure) = first { return Self.failed(failure.code) }
             return Self.failed(nil)
         }
-        let request = ProviderRequest(server: server, attempt: attempt.id, provider: way.provider, address: way.address, invite: way.invite)
-        guard let address = request.url else { return Self.failed(nil) }
-        let end = await sheet.show(address, callback: request.callback, for: sheetLimit)
-        if Task.isCancelled { return Self.canceled }
         // The server may have forgotten the attempt, and what it shows then looks like any page the person closes. The next
         // way in begins another, unless somebody is already in this one.
         func giveUp(evenEntered: Bool = false) {
             if !ofDevice, begun?.secret == attempt.secret, evenEntered || scheme.attempt?.session == nil { drop() }
         }
-        let code: String
-        switch end {
-        case .closed:
-            giveUp()
-            return Self.canceled
-        case .notOpened: return Self.failed(nil)
-        case .late:
-            giveUp()
-            return Self.failed("expired")
-        case .back(let url):
-            switch request.read(url) {
-            case .failure(let failure):
-                if failure.code == "expired" { giveUp(evenEntered: true) }
-                return Self.failed(failure.code)
-            case .success(let given): code = given
+        var given: AppleAnswer?
+        if way.isNative, way.tenant == nil {
+            let end = await apple.show(nonce: AppleAnswer.nonce(attempt.secret), for: sheetLimit)
+            if Task.isCancelled { return Self.canceled }
+            switch end {
+            case .closed:
+                giveUp()
+                return Self.canceled
+            case .late:
+                giveUp()
+                return Self.failed("expired")
+            // Nothing was sent yet: Apple's page in the other sheet asks the same.
+            case .notOpened: break
+            case .back(var answer):
+                answer.name = account.appleName(answer.name, of: answer.user)
+                given = answer
+            }
+        }
+        let path: String, body: [String: String]
+        if let given {
+            path = "/api/app/signin/apple"
+            body = ["provider": way.provider, "identityToken": given.token, "code": given.code, "name": given.name, "invite": way.invite].compactMapValues { $0 }
+        } else {
+            let request = ProviderRequest(server: server, attempt: attempt.id, provider: way.provider, address: way.address, invite: way.invite)
+            guard let address = request.url else { return Self.failed(nil) }
+            let end = await sheet.show(address, callback: request.callback, for: sheetLimit)
+            if Task.isCancelled { return Self.canceled }
+            switch end {
+            case .closed:
+                giveUp()
+                return Self.canceled
+            case .notOpened: return Self.failed(nil)
+            case .late:
+                giveUp()
+                return Self.failed("expired")
+            case .back(let url):
+                switch request.read(url) {
+                case .failure(let failure):
+                    if failure.code == "expired" { giveUp(evenEntered: true) }
+                    return Self.failed(failure.code)
+                case .success(let code):
+                    path = "/api/app/signin/code"
+                    body = ["code": code, "verifier": request.verifier]
+                }
             }
         }
         // Another one began meanwhile, or the person signed out.
         guard ofDevice || begun?.secret == attempt.secret else { return Self.failed("expired") }
-        guard let answer = try? await server.post("/api/app/signin/code", json: ["code": code, "verifier": request.verifier],
-                                                  headers: [AppScheme.signInHeader: attempt.secret]) else { return Task.isCancelled ? Self.canceled : Self.failed(nil) }
-        guard leaving == nil, !Task.isCancelled else { return Self.canceled }
+        guard let answer = try? await server.post(path, json: body, headers: [AppScheme.signInHeader: attempt.secret]) else {
+            return Task.isCancelled ? Self.canceled : Self.failed(nil)
+        }
+        guard !isLeaving, !Task.isCancelled else { return Self.canceled }
         guard answer.status == 204 else {
             let code = answer.error == "signin_failed" ? answer.read(Failed.self)?.code : Self.failure(answer).code
             guard code == "signin_expired" else { return Self.failed(code) }
             giveUp(evenEntered: true)
             return Self.failed("expired")
         }
+        if let given { account.forgetAppleName(of: given.user) }
         if way.link != nil || way.tenant != nil { return ["result": "signedIn"] }
         guard let cookie = answer.cookies.first(where: Account.isSession) else { return Self.failed(nil) }
-        return way.isAgain ? await proved(attempt, cookie, turn) : await entered(attempt, cookie)
+        let who = given.map { Credentials.Apple(provider: way.provider, user: $0.user) }
+        return way.isAgain ? await proved(attempt, cookie, who, turn) : await entered(attempt, cookie, who)
     }
 
-    private func entered(_ attempt: Begun, _ cookie: HTTPCookie) async -> Reply {
+    private func entered(_ attempt: Begun, _ cookie: HTTPCookie, _ who: Credentials.Apple?) async -> Reply {
         guard begun?.secret == attempt.secret else { return Self.failed("expired") }
+        begun?.apple = who.map { (session: cookie.value, who: $0) }
         scheme.attempt = .init(secret: attempt.secret, session: cookie.value)
         scheme.signInSession = cookie.value
         await scheme.cookies.replaceSession(cookie)
@@ -532,12 +676,12 @@ import WebKit
     }
 
     /// The same person on the same device. The page keeps its session until there is the new one.
-    private func proved(_ attempt: Begun, _ cookie: HTTPCookie, _ turn: Int) async -> Reply {
-        if case .failure(let no) = await take(.init(of: attempt, session: cookie, isPages: false, turn: turn)) {
+    private func proved(_ attempt: Begun, _ cookie: HTTPCookie, _ who: Credentials.Apple?, _ turn: Int) async -> Reply {
+        if case .failure(let no) = await take(.init(of: attempt, session: cookie, apple: who, isPages: false, turn: turn)) {
             return Self.failed(no.reply["code"] ?? (no.reply["needs"] != nil ? "signin_unfinished" : nil))
         }
         let turn = account.turn
-        guard let session = try? await account.session(), leaving == nil, account.turn == turn else { return Task.isCancelled ? Self.canceled : Self.failed(nil) }
+        guard let session = try? await account.session(), !isLeaving, account.turn == turn else { return Task.isCancelled ? Self.canceled : Self.failed(nil) }
         await show(session)
         return ["result": "signedIn"]
     }

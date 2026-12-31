@@ -18,9 +18,9 @@ import WebKit
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         if case .prompt(let text) = kind { alert.addTextField { $0.text = text } }
         if case .alert = kind {} else {
-            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in self.answer(nil) })
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: Words.bundle), style: .cancel) { _ in self.answer(nil) })
         }
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak alert] _ in
+        alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: Words.bundle), style: .default) { [weak alert] _ in
             self.answer(alert?.textFields?.first?.text ?? "")
         })
         self.alert = alert
@@ -31,6 +31,9 @@ import WebKit
         guard let reply else { return }
         Task { @MainActor in reply(nil) }
     }
+
+    /// How long a window in which nothing can be shown is waited for.
+    static var limit = Duration.seconds(10)
 
     /// The page that asked is gone.
     func cancel() {
@@ -47,7 +50,7 @@ import WebKit
 
     /// In the window of the page, over whatever is open there. Nothing can be shown over what is just coming or going.
     private func show(_ alert: UIAlertController, over web: UIView) async {
-        let limit = ContinuousClock.now + .seconds(10)
+        let limit = ContinuousClock.now + Self.limit
         while isOpen, ContinuousClock.now < limit, let root = web.window?.rootViewController {
             var top = root
             while let next = top.presentedViewController { top = next }

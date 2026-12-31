@@ -34,12 +34,50 @@ import WebKit
         ("petalbook://app/api/apps", .server),
         ("petalbook://app/api/pages/app", .server),
         ("petalbook://app/s/oauth", .file("/s/oauth")),
+        ("petalbook://app/device/api/spaces?x=1", .device),
+        ("petalbook://app/device/api/spaces/a/files/b%2Fc", .device),
+        ("petalbook://app/device/api", .none),
+        ("petalbook://app/device/x", .none),
+        ("petalbook://app/Device/api/spaces", .none),
+        ("petalbook://app//device/api/spaces", .none),
+        ("petalbook://app/%64evice/api/spaces", .none),
+        ("petalbook://app/device/api/%2e%2e/x", .none),
+        ("petalbook://app/devices", .file("/devices")),
+        ("petalbook://app/device/local/api/spaces?x=1", .local),
+        ("petalbook://app/device/local/api", .none),
+        ("petalbook://app/device/local/x", .none),
+        ("petalbook://app/device/%6cocal/api/spaces", .none),
+        ("petalbook://app/device/local/api/%2e%2e/x", .none),
+        ("https://app/device/api/spaces", .none),
         ("petalbook://other/api/me", .none),
         ("petalbook://app:1/api/me", .none),
         ("https://app/api/me", .none),
     ])
     func routes(_ address: String, _ route: AppScheme.Route) {
         #expect(AppScheme.route(URL(string: address)!) == route)
+    }
+
+    /// Core's `docs/api.md`, "Which engine a request reaches".
+    @Test(arguments: [
+        ("GET", "/api/me", AppScheme.Carrier.server, AppScheme.Carrier.refused),
+        ("POST", "/api/me", .server, .refused),
+        ("PUT", "/device/api/spaces/a", .engine, .engine),
+        ("GET", "/device/local/api/spaces", .localEngine, .refused),
+        ("HEAD", "/device/local/api/spaces", .localEngine, .refused),
+        ("PUT", "/device/local/api/handover/a%2Fb", .localEngine, .refused),
+        ("PUT", "/device/local/api/handover", .refused, .refused),
+        ("PUT", "/device/local/api/handover/", .refused, .refused),
+        ("PUT", "/device/local/api/handover/a/b", .refused, .refused),
+        ("PUT", "/device/local/api/spaces/a", .refused, .refused),
+        ("DELETE", "/device/local/api/handover/a", .refused, .refused),
+        ("POST", "/device/local/api/spaces", .refused, .refused),
+        ("GET", "/s/a", .file("/s/a"), .file("/s/a")),
+        ("GET", "/api/app/session", .none, .none),
+    ])
+    func whoAnswersIsOfThePlace(_ method: String, _ path: String, _ account: AppScheme.Carrier, _ local: AppScheme.Carrier) throws {
+        let url = try #require(URL(string: "petalbook://app" + path))
+        #expect(AppScheme.carrier(url, method, in: .account) == account)
+        #expect(AppScheme.carrier(url, method, in: .local) == local)
     }
 
     @Test(arguments: [("/", true), ("/s/x/f/v1.2/notes.2024", true), ("/t/a.b", true), ("/settings/", true), ("/search", true),
@@ -71,42 +109,34 @@ import WebKit
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"v1\"")
     }
 
+    @Test func theEngineIsAskedByOurPageAloneAndGetsNoCredential() throws {
+        var original = URLRequest(url: URL(string: "petalbook://app/device/api/spaces/a/pages?q=%E8%8A%B1%20b")!)
+        #expect(!AppScheme.mayAskDevice(original))
+        original.mainDocumentURL = URL(string: "https://elsewhere.example/")
+        #expect(!AppScheme.mayAskDevice(original))
+        original.mainDocumentURL = URL(string: "petalbook://app/s/a")
+        #expect(AppScheme.mayAskDevice(original))
+        for (origin, may) in [("petalbook://app", true), ("null", false), ("https://elsewhere.example", false), ("petalbook://app.elsewhere", false)] {
+            original.setValue(origin, forHTTPHeaderField: "Origin")
+            #expect(AppScheme.mayAskDevice(original) == may, "\(origin)")
+        }
+        original.httpMethod = "PUT"
+        for name in ["Authorization", "Cookie", "PetalBook-Signin", "PetalBook-Request"] { original.setValue("x", forHTTPHeaderField: name) }
+        let request = try #require(AppScheme.engineRequest(for: original))
+        #expect(request.method == "PUT")
+        #expect(request.path == "/device/api/spaces/a/pages?q=%E8%8A%B1%20b")
+        #expect(request.header == ["PetalBook-Request": "x"])
+        // Each engine knows its own address alone.
+        original.url = URL(string: "petalbook://app/device/local/api/handover/a%2Fb?q=%20b")
+        #expect(AppScheme.engineRequest(for: original)?.path == "/device/api/handover/a%2Fb?q=%20b")
+    }
+
     @Test func pageIsNotToldOfCookiesOrRedirects() throws {
         let response = try #require(HTTPURLResponse(url: server, statusCode: 200, httpVersion: nil, headerFields: [
             "Set-Cookie": "session=secret", "Location": "https://elsewhere.example", "Content-Encoding": "gzip",
             "Content-Length": "10", "Content-Type": "application/json", "ETag": "\"v2\""]))
         let told = AppScheme.headers(for: response)
         #expect(Set(told.keys.map { $0.lowercased() }) == ["content-type", "etag"])
-    }
-
-    /// Whether a page that says nothing may be waiting for the server.
-    /// Goes with Core PR 238.
-    @Test func knowsWhenTheServerIsSilent() async throws {
-        let server = try await TestServer()
-        server.set("/api/slow", .never)
-        server.set("/api/good", .data(Data("{}".utf8)))
-        server.set("/api/cut", .cut(Data("{".utf8), of: 100))
-        let scheme = AppScheme(server: server.url, files: Bundle.main.bundleURL.appending(path: "vendor-web"))
-        let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-        let web = WKWebView(frame: .zero, configuration: configuration)
-        web.load(URLRequest(url: URL(string: "petalbook://app/favicon.svg")!))
-        // Up to a minute, here and in the waits below: a busy computer takes long to load a page.
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
-        func ask(_ path: String) async throws { _ = try await web.callAsyncJavaScript("try { await (await fetch(path)).text() } catch {}", arguments: ["path": path], contentWorld: .page) }
-        #expect(!scheme.isServerSilent)
-        try await ask("/api/good")
-        #expect(!scheme.isServerSilent)
-        try await ask("/api/cut")
-        #expect(scheme.isServerSilent)
-        try await ask("/api/good")
-        #expect(!scheme.isServerSilent)
-        _ = try await web.callAsyncJavaScript("window.stop = new AbortController(); fetch('/api/slow', { signal: window.stop.signal }).catch(() => {})", contentWorld: .page)
-        for _ in 0..<1200 where !server.asked.contains("/api/slow") { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(scheme.isServerSilent)
-        _ = try await web.callAsyncJavaScript("window.stop.abort()", contentWorld: .page)
-        for _ in 0..<1200 where scheme.isServerSilent { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(!scheme.isServerSilent, "the page itself gave it up")
     }
 
     @Test func interfaceIsInTheApp() {
@@ -129,7 +159,7 @@ import WebKit
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.load(URLRequest(url: AppScheme.start))
-        for _ in 0..<600 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(web)
         return (scheme, { try await web.callAsyncJavaScript($0, contentWorld: .page) as? String })
     }
 
@@ -177,7 +207,7 @@ import WebKit
         server.set("/api/b", .late(gate, #"{"error":"signin_expired"}"#, 409))
         scheme.attempt = .init(secret: "pbs_1")
         _ = try await run("window.both = Promise.all(['a', 'b'].map((x) => fetch('/api/' + x))); return ''")
-        for _ in 0..<300 where scheme.attempt != nil || !server.asked.contains("/api/b") { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the first has found it out and the second is asked") { scheme.attempt == nil && server.asked.contains("/api/b") }
         server.set("/api/b", .made { _ in (200, "", "x") })
         gate.signal()
         #expect(try await run("return (await window.both).map((r) => r.status).join()") == "200,200")

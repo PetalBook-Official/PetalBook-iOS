@@ -11,17 +11,20 @@ import WebKit
     private let root = UIViewController()
 
     init() async throws {
+        // Longer than `eventually` waits: a question must not be given up because the machine is slow.
+        WebQuestion.limit = .seconds(600)
         // Nothing listens on this port: only what a test puts into the page is there.
-        page = WebPageModel(origin: Origin("http://localhost:9")!, openExternal: { _ in })
+        page = WebPageModel(origin: Origin("http://localhost:9")!, configuration: .asksNobody, openExternal: { _ in })
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window = UIWindow(windowScene: scene)
         window.rootViewController = root
         window.isHidden = false
-        for _ in 0..<200 where !page.failed { try await Task.sleep(for: .milliseconds(50)) }
+        try await until("the first load fails") { page.failed }
         try await show()
     }
 
     isolated deinit {
+        WebQuestion.limit = .seconds(10)
         window.isHidden = true
         window.rootViewController = nil
     }
@@ -35,8 +38,7 @@ import WebKit
     }
 
     private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
-        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
-        try #require(done(), what, sourceLocation: place)
+        try await eventually(what, at: place) { done() }
     }
 
     /// What the page's script came to. Nil while it waits.
@@ -73,7 +75,7 @@ import WebKit
             let alert = try await asked()
             #expect(alert.title == nil)
             #expect(alert.message == "Leave without saving?")
-            #expect(alert.actions.map(\.title) == [String(localized: "Cancel"), String(localized: "OK")])
+            #expect(alert.actions.map(\.title) == [String(localized: "Cancel", bundle: Words.bundle), String(localized: "OK", bundle: Words.bundle)])
             #expect(alert.actions.map(\.style) == [.cancel, .default])
             #expect(script.result == nil)
             await press(index, of: alert)
@@ -86,7 +88,7 @@ import WebKit
         let script = run("alert('Saved.')")
         let alert = try await asked()
         #expect(alert.message == "Saved.")
-        #expect(alert.actions.map(\.title) == [String(localized: "OK")])
+        #expect(alert.actions.map(\.title) == [String(localized: "OK", bundle: Words.bundle)])
         await press(0, of: alert)
         try await until("the page goes on") { script.result != nil }
         #expect(script.result == "undefined")
@@ -159,12 +161,14 @@ import WebKit
         for wait in [0, 40, 200] {
             let script = run("confirm('Leave?')")
             try await until("it is asked") { page.question != nil }
+            // Taken back at different moments of its coming.
             try await Task.sleep(for: .milliseconds(wait))
             page.question?.cancel()
             try await until("the page has its answer") { script.result != nil }
             #expect(script.result == "false")
+            // One that was still on its way has come by now, and must go too.
             try await Task.sleep(for: .seconds(1))
-            #expect(top === root)
+            try await until("no question stays") { top === root }
         }
     }
 
@@ -200,11 +204,12 @@ import WebKit
         try Data("a".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         page.kept(file)
+        // Time for the file to try while the question is up.
         try await Task.sleep(for: .milliseconds(500))
         await press(1, of: try #require(host.presentedViewController as? UIAlertController))
         try await until("the page has its answer") { script.result != nil }
         #expect(script.result == "true")
-        try await until("the file is offered") { host.presentedViewController != nil }
+        try await until("the file is offered") { host.presentedViewController?.isBeingPresented == false }
         #expect(!(host.presentedViewController is UIAlertController))
         await withCheckedContinuation { done in host.dismiss(animated: false) { done.resume() } }
     }
@@ -226,5 +231,15 @@ import WebKit
             #expect(script.result == "true")
             if opens { await withCheckedContinuation { done in root.dismiss(animated: false) { done.resume() } } }
         }
+    }
+}
+
+extension WKWebViewConfiguration {
+    /// Asks nobody whether an address is a known fraud. WebKit shows a page's question only once it has that answer,
+    /// which a slow machine gets after the test, and WebKit seems to end the app when the page has gone by then.
+    @MainActor static var asksNobody: WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+        return configuration
     }
 }

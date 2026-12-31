@@ -54,10 +54,10 @@ import WebKit
         window.rootViewController = shell
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
-        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(shell.page.webView)
         #expect(window.backgroundColor == shell.view.backgroundColor)
-        // Long, so that it is the page that is waited for.
-        shell.pictureLimit = .seconds(60)
+        // Longer than `eventually` waits, so that it is the page that takes it away.
+        shell.pictureLimit = .seconds(600)
         let turn = Turn(), size = shell.view.bounds.size, turned = CGSize(width: size.height, height: size.width)
         shell.viewWillTransition(to: CGSize(width: size.width / 2, height: size.height), with: turn)
         #expect(shell.picture == nil, "made narrower, not turned")
@@ -67,16 +67,16 @@ import WebKit
         #expect(try #require(order.firstIndex(of: picture)) == #require(order.firstIndex(of: shell.page.webView)) + 1)
         #expect(!picture.isUserInteractionEnabled)
         turn.begin()
-        for _ in 0..<200 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the picture has gone") { shell.picture == nil }
         #expect(shell.picture == nil && picture.superview == nil)
 
         // The system does not say that it turns, and then the app leaves the screen.
+        // Short: the limit itself is what takes the picture away here.
         shell.pictureLimit = .milliseconds(100)
         shell.viewWillTransition(to: turned, with: Turn())
         #expect(shell.picture != nil)
-        for _ in 0..<100 where shell.picture != nil { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(shell.picture == nil)
-        shell.pictureLimit = .seconds(60)
+        try await eventually("the picture has gone by itself") { shell.picture == nil }
+        shell.pictureLimit = .seconds(600)
         shell.viewWillTransition(to: turned, with: Turn())
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         #expect(shell.picture == nil)
@@ -100,15 +100,14 @@ import WebKit
         weak let old = shell.page.webView
         var ready = 0
         shell.bridge.ready = { ready += 1 }
-        for _ in 0..<1200 where shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(shell.page.webView)
         func say(_ web: WKWebView) async throws -> String? {
             try await web.callAsyncJavaScript("try { await petalbookShell.call('app.ready'); return 'heard' } catch (e) { return e.code }", contentWorld: .page) as? String
         }
         #expect(try await say(shell.page.webView) == "heard")
         // It went to another page of its own: a way back that must not be left.
         _ = try await shell.page.webView.callAsyncJavaScript("history.pushState(null, '', '/moved')", contentWorld: .page)
-        for _ in 0..<1200 where !shell.page.webView.canGoBack { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(shell.page.webView.canGoBack)
+        try await eventually("the page can go back") { shell.page.webView.canGoBack }
         do {
             let before = shell.page.webView
             shell.page.startOver(at: AppScheme.start)
@@ -118,22 +117,20 @@ import WebKit
         let new = shell.page.webView
         shell.view.layoutIfNeeded()
         #expect(new !== old && new.superview === shell.view && new.frame.width == 400 && !new.canGoBack)
-        #expect(shell.view.subviews.last === shell.tabBar && shell.tabBar.isHidden)
-        for _ in 0..<1200 where new.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(shell.view.subviews.suffix(2).elementsEqual([shell.tabBar, shell.opening], by: ===) && shell.tabBar.isHidden)
+        try await pageLoaded(new)
         #expect(try await say(new) == "heard")
         // Its colors are followed, not those of the one before: as for an interface that does not say them itself.
-        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the web has said its colors") { shell.hasColors }
         shell.forgetColors()
-        for _ in 0..<1200 where shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the page's color is no longer followed") { !shell.followsColor }
         let reads = shell.colorReads
         _ = try await new.callAsyncJavaScript("""
             document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove())
             document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: '#fdf6e3' }))
             """, contentWorld: .page)
-        for _ in 0..<1200 where shell.colorReads == reads { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(shell.colorReads > reads)
-        for _ in 0..<1200 where old != nil { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(old == nil)
+        try await eventually("the page's color is read") { shell.colorReads > reads }
+        try await eventually("the web view of before is gone") { old == nil }
     }
 
     /// The page's color is read for a moment after a change, not all the time: an open app that does nothing must rest.
@@ -145,28 +142,26 @@ import WebKit
         window.rootViewController = shell
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
-        for _ in 0..<1200 where shell.page.webView.isLoading || shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the page is there and its color is no longer followed") { !shell.page.webView.isLoading && !shell.followsColor }
         try #require(!shell.followsColor && shell.colorReads > 0)
         // From here as an interface that does not say its colors: one that does is not read at all.
-        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the web has said its colors") { shell.hasColors }
         shell.forgetColors()
         let reads = shell.colorReads
+        // Time in which nothing must be read: on a slow machine there is only less of it.
         try await Task.sleep(for: .seconds(5))
         #expect(shell.colorReads == reads)
         // A change of the look, and of nothing else.
         shell.overrideUserInterfaceStyle = shell.traitCollection.userInterfaceStyle == .dark ? .light : .dark
-        for _ in 0..<1200 where shell.colorReads == reads { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(shell.colorReads > reads)
-        for _ in 0..<1200 where shell.followsColor { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(!shell.followsColor)
+        try await eventually("the new look's color is read") { shell.colorReads > reads }
+        try await eventually("the page's color is no longer followed") { !shell.followsColor }
         // The web alone says so with `theme-color`.
         let before = shell.colorReads
         _ = try await shell.page.webView.callAsyncJavaScript("""
             document.querySelectorAll('meta[name=theme-color]').forEach((m) => m.remove())
             document.head.append(Object.assign(document.createElement('meta'), { name: 'theme-color', content: '#fdf6e3' }))
             """, contentWorld: .page)
-        for _ in 0..<1200 where shell.colorReads == before { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(shell.colorReads > before)
+        try await eventually("the color of theme-color is read") { shell.colorReads > before }
     }
 
     @Test func theEntriesAreCores() {
@@ -223,14 +218,15 @@ import WebKit
         #expect(shell.tabBar.selectedItem === items[4])
 
         // A slow page is not one that stays where it is.
+        let pressed = ContinuousClock.now
         shell.tabBar.selectedItem = items[0]
         shell.tabBar(shell.tabBar, didSelect: items[0])
+        // Less than the five seconds that the shell waits for the web. A machine that slept past them proves nothing here.
         try await Task.sleep(for: .seconds(2))
-        #expect(shell.tabBar.selectedItem === items[0], "went back before the page could answer")
+        #expect(shell.tabBar.selectedItem === items[0] || ContinuousClock.now >= pressed + .seconds(5), "went back before the page could answer")
         shell.set(NavBar(active: "me", visible: true, unread: 121, canCreate: false))
-        #expect(shell.tabBar.selectedItem === items[0], "went back because the count changed")
-        for _ in 0..<1200 where shell.tabBar.selectedItem !== items[4] { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(shell.tabBar.selectedItem === items[4], "kept an entry the web did not go to")
+        #expect(shell.tabBar.selectedItem === items[0] || ContinuousClock.now >= pressed + .seconds(5), "went back because the count changed")
+        try await eventually("the bar leaves an entry the web did not go to") { shell.tabBar.selectedItem === items[4] }
 
         shell.view.frame.size.width = 800
         shell.view.layoutIfNeeded()
@@ -240,6 +236,108 @@ import WebKit
         #expect(!shell.tabBar.isHidden)
         shell.documentStarts()
         #expect(shell.tabBar.isHidden)
+    }
+
+    /// The bar beside the search: it was seen to slide away and back with every keyboard.
+    @Test func theBarHoldsStillUnderTheKeyboard() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let shell = Shell.make()
+        shell.page.webView.loadHTMLString("", baseURL: nil)
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        try #require(shell.view.bounds.width < ShellRules.wide && !shell.hasSideBars)
+        shell.set(NavBar(active: "search", visible: true))
+        // Other tests post keyboards of their own meanwhile.
+        NotificationCenter.default.removeObserver(shell)
+        let bar = shell.tabBar, screen = window.screen.bounds
+        func keyboard(_ height: CGFloat) {
+            // As the system does it: within the keyboard's animation.
+            UIView.animate(withDuration: 0.2) {
+                shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                    UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: screen.height - height, width: screen.width, height: 330),
+                    UIResponder.keyboardAnimationDurationUserInfoKey: 0.2]))
+            }
+        }
+        func fades() -> Bool { bar.layer.animationKeys()?.contains { $0.hasPrefix("opacity") } == true }
+        for _ in 0..<2 {
+            keyboard(330)
+            #expect(!bar.isHidden && bar.transform == .identity && bar.alpha == 1, "it goes before it is covered")
+            try await eventually("the bar under the keyboard is not drawn") { bar.alpha == 0 }
+            await #expect(throws: ChoiceMenu.Failure.self) { try await shell.choose([], at: "new") }
+            keyboard(0)
+            #expect(!bar.isHidden && bar.transform == .identity && bar.alpha == 1 && !fades(), "it is not back before the keyboard goes")
+        }
+        // Gone again before it had covered the bar.
+        keyboard(330)
+        keyboard(0)
+        // Longer than the keyboard takes: a bar still to be hidden would be by now.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(bar.alpha == 1)
+        // The strip of a keyboard on the desk leaves a piece of the bar.
+        keyboard(60)
+        #expect(bar.transform != .identity)
+        keyboard(0)
+        #expect(bar.transform == .identity)
+    }
+
+    @Test(arguments: [(CGRect(x: 0, y: 740, width: 400, height: 60), ShellRules.Cover.part), (CGRect(x: 0, y: 500, width: 400, height: 300), .whole),
+                      (CGRect(x: 0, y: 710, width: 400, height: 90), .whole), (CGRect(x: 40, y: 300, width: 320, height: 260), .none),
+                      (CGRect(x: 420, y: 600, width: 320, height: 260), .none), (CGRect(x: 0, y: 800, width: 400, height: 300), .none), (CGRect.zero, .none)])
+    func whatAKeyboardCoversOfTheBar(_ keyboard: CGRect, _ cover: ShellRules.Cover) {
+        #expect(ShellRules.cover(keyboard, over: CGRect(x: 0, y: 717, width: 400, height: 83)) == cover)
+    }
+
+    /// Beside a long title the system made the others narrower, and New was not in the middle.
+    @Test(arguments: [320, 375, 402, 440, 600] as [CGFloat], [["Home", "Search", "New", "Activity", "Me"], ["首页", "搜索", "新建", "通知", "我"]])
+    func theEntriesAreEvenlyApart(_ width: CGFloat, _ titles: [String]) async throws {
+        guard #available(iOS 26, *) else { return }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let bar = UITabBar()
+        bar.traitOverrides.horizontalSizeClass = .compact
+        bar.itemPositioning = .fill
+        bar.items = ShellRules.evenTitles(titles, in: width).enumerated().map { index, title in
+            let item = UITabBarItem(title: title.text, image: UIImage(systemName: "house"), tag: index)
+            if title.size != 10 {
+                for state in [UIControl.State.normal, .selected] {
+                    item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: title.size, weight: .semibold)], for: state)
+                }
+            }
+            return item
+        }
+        window.rootViewController?.view.addSubview(bar)
+        bar.frame = CGRect(x: 0, y: 200, width: width, height: 83)
+        bar.layoutIfNeeded()
+        let middles = try #require(bar.items).map { try #require($0.frame(in: bar)).midX }
+        #expect(abs(middles[2] - width / 2) < 1, "\(middles)")
+        let gaps = zip(middles.dropFirst(), middles).map { $0 - $1 }
+        #expect(gaps.max()! - gaps.min()! < 1, "\(gaps)")
+        func labels(_ view: UIView) -> [UILabel] { [view as? UILabel].compactMap(\.self) + view.subviews.flatMap(labels) }
+        // The capsule of an entry (its frame) stays clear of the words beside it.
+        let frames = try #require(bar.items).map { $0.frame(in: bar)! }
+        let words = zip(titles, ShellRules.evenTitles(titles, in: width)).map { name, title in
+            (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: title.size, weight: .semibold)]).width
+        }
+        for index in frames.indices.dropLast() {
+            #expect(frames[index + 1].minX > frames[index].midX + words[index] / 2, "\(titles[index + 1]) over \(titles[index]): \(frames) \(words)")
+            #expect(frames[index].maxX < frames[index + 1].midX - words[index + 1] / 2, "\(titles[index]) over \(titles[index + 1]): \(frames) \(words)")
+        }
+        for label in labels(bar) { #expect(label.bounds.width > label.intrinsicContentSize.width - 1.5, "cut: \(label.text ?? "") \(label.bounds.width)") }
+    }
+
+    @Test func theTitleIsReadWithoutItsSpaces() throws {
+        let shell = Shell.make()
+        shell.loadViewIfNeeded()
+        #expect(try #require(shell.tabBar.items).map(\.accessibilityLabel) == NavEntry.all.map(\.title))
+        let even = ShellRules.evenTitles(["Me", "Activity"], in: 440)
+        #expect(even[1] == .init(text: "Activity") && even[0].text.trimmingCharacters(in: .whitespaces) == "Me" && even[0].text.count > 10)
+        #expect(ShellRules.evenTitles(["Home", "Search", "New", "Notifications", "Me"], in: 320)[3].size < 8)
     }
 
     @Test func theInterfaceCanTellATestBuild() throws {
@@ -345,8 +443,10 @@ import WebKit
         shell.loadViewIfNeeded()
         shell.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
-        try await Task.sleep(for: .seconds(1))
+        // A new document closes every layer: so this one is gone once the page has said that it started.
+        shell.layersOpen = true
+        try await pageLoaded(web)
+        try await eventually("the page has said that it started") { !shell.layersOpen }
         _ = try await web.callAsyncJavaScript("""
             window.backs = []
             petalbookShell.on('nav.back', (p) => window.backs.push(`${p.n} ${p.began}`))
@@ -368,7 +468,7 @@ import WebKit
         let shell = Shell.make()
         shell.loadViewIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         let answer = try await web.callAsyncJavaScript("""
             const s = window.petalbookShell
             const code = await s.call('files.read').catch((e) => e.code)
@@ -420,12 +520,13 @@ import WebKit
         defer { window.isHidden = true }
         window.layoutIfNeeded()
         let web = shell.page.webView
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         let screen = window.screen.bounds
         func keyboard(_ height: CGFloat, y: CGFloat? = nil, curve: Int = 7, duration: TimeInterval = 0.3833) {
-            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
                 UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y ?? screen.height - height, width: screen.width, height: height),
-                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve])
+                UIResponder.keyboardAnimationDurationUserInfoKey: duration, UIResponder.keyboardAnimationCurveUserInfoKey: curve]))
         }
         func heard() async throws -> [String]? {
             try await web.callAsyncJavaScript("return window.heard", contentWorld: .page) as? [String]
@@ -447,7 +548,7 @@ import WebKit
         #expect(try await heard() == ["330 \(own)", "380 \(own)", "0 \(own)", "330 \(own)", "0 \(own)", "330 383 0,0,0.58,1", "0 \(own)"])
         // When the system said it, not when the page heard it: here the page is busy meanwhile.
         _ = try await web.callAsyncJavaScript("petalbookShell.on('keyboard', (k) => { if (k.height) window.late = [k.began, Date.now()] })", contentWorld: .page)
-        web.evaluateJavaScript("{ const until = Date.now() + 80; while (Date.now() < until); }", completionHandler: nil)
+        web.evaluateJavaScript("{ const until = Date.now() + 500; while (Date.now() < until); }", completionHandler: nil)
         let before = Int(Date.now.timeIntervalSince1970 * 1000)
         keyboard(330)
         let after = Int(Date.now.timeIntervalSince1970 * 1000)
@@ -462,11 +563,14 @@ import WebKit
         _ = try await web.callAsyncJavaScript("window.heard.length = 0", contentWorld: .page)
         keyboard(0, y: screen.height, duration: 0)
         keyboard(330, duration: 0)
+        // Longer than the shell holds such an end back: it would have been told by now.
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await heard() == [])
         keyboard(224, duration: 0)
         // Gone for good, with nothing that moves.
         keyboard(0, y: screen.height, duration: 0)
+        try await eventually("the end of the keyboard is told") { (try await heard()?.count ?? 0) >= 2 }
+        // Nothing more may be told.
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await heard()?.map { $0.split(separator: " ").prefix(2).joined(separator: " ") } == ["224 0", "0 0"])
     }
@@ -501,6 +605,30 @@ import WebKit
         }
     }
 
+    /// Left alone, the system asks at every shake, on any page.
+    @Test func aShakeOffersToUndoOnlyWhileTheKeyboardIsThere() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let app = UIApplication.shared
+        app.applicationSupportsShakeToEdit = true // As the system has it.
+        let shell = Shell.make()
+        window.rootViewController = shell
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        #expect(!app.applicationSupportsShakeToEdit)
+        let screen = window.screen.bounds
+        func keyboard(_ height: CGFloat, y: CGFloat) {
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: y, width: screen.width, height: height)]))
+        }
+        keyboard(330, y: screen.height - 330)
+        #expect(app.applicationSupportsShakeToEdit)
+        keyboard(330, y: screen.height)
+        #expect(!app.applicationSupportsShakeToEdit)
+    }
+
     /// The system moves the page up as the keyboard comes. Not one that says that it brings the text into view itself.
     @Test func aPageThatAsksForItIsHeldStillOverTheKeyboard() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -511,16 +639,16 @@ import WebKit
         defer { window.isHidden = true }
         window.layoutIfNeeded()
         let web = shell.page.webView, scroll = web.scrollView, screen = window.screen.bounds
-        for _ in 0..<1200 where web.isLoading || web.url == nil { try await Task.sleep(for: .milliseconds(100)) }
+        try await pageLoaded(web)
         func keyboard(_ up: Bool) {
-            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            // Not posted: the shells of the tests that run meanwhile would hear it too.
+            shell.keyboardMoves(Notification(name: UIResponder.keyboardWillChangeFrameNotification, userInfo: [
                 UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: up ? screen.height - 330 : screen.height, width: screen.width, height: 330),
-                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7])
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.3833, UIResponder.keyboardAnimationCurveUserInfoKey: 7]))
         }
         func still(_ on: Bool) async throws {
             _ = try await web.callAsyncJavaScript("document.documentElement.toggleAttribute('data-page-still', on)", arguments: ["on": on], contentWorld: .page)
-            for _ in 0..<50 where shell.pageIsStill != on { try await Task.sleep(for: .milliseconds(20)) }
-            #expect(shell.pageIsStill == on)
+            try await eventually("the shell knows whether the page holds still") { shell.pageIsStill == on }
         }
         func moved() -> CGFloat {
             scroll.contentOffset = CGPoint(x: 0, y: 40)
@@ -531,6 +659,8 @@ import WebKit
         keyboard(true)
         #expect(moved() == 40)
         try await still(true)
+        // The shell hears the simulator's keyboard too, which another test may have put away while this one waited.
+        keyboard(true)
         #expect(moved() == 0)
         keyboard(false)
         #expect(moved() == 40)

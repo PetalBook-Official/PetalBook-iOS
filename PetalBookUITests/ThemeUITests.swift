@@ -22,7 +22,7 @@ import XCTest
         try XCTSkipIf(isWide, "no bar of the app's in a wide window")
         app.systemBar.buttons["Me"].tap()
         for palette in grounds {
-            app.webViews.buttons["Settings"].tap()
+            openSettings()
             let preferences = app.webViews.links.matching(NSPredicate(format: "label BEGINSWITH 'Preferences'")).firstMatch
             XCTAssertTrue(preferences.waitForExistence(timeout: 15))
             preferences.tap()
@@ -43,19 +43,26 @@ import XCTest
             }
         }
         // Kept: the next start is in them, before the page says anything.
-        app.webViews.buttons["Settings"].tap()
+        openSettings()
         app.webViews.links.matching(NSPredicate(format: "label BEGINSWITH 'Preferences'")).firstMatch.tap()
         choose("Gruvbox")
         choose("Dark")
         XCTAssertTrue(wait(for: 0x282828))
         app.terminate()
         app.launch()
-        XCTAssertTrue(wait(for: 0x282828, seconds: 1), "started in \(String(strip(), radix: 16))")
+        // The picture of the start is first, for as long as it takes; no ground of another look is seen after it.
+        let deadline = Date.now.addingTimeInterval(20)
+        var seen = strip()
+        while !isNear(seen, 0x282828), Date.now < deadline {
+            XCTAssertTrue(grounds.allSatisfy { !isNear(seen, $0.light) && !isNear(seen, $0.dark) }, "started in \(String(seen, radix: 16))")
+            seen = strip()
+        }
+        XCTAssertTrue(isNear(seen, 0x282828), "started in \(String(seen, radix: 16))")
         shot("started-again")
         XCTAssertTrue(app.systemBar.buttons["Me"].waitForExistence(timeout: 30))
         shot("started-again-loaded")
         app.systemBar.buttons["Me"].tap()
-        app.webViews.buttons["Settings"].tap()
+        openSettings()
         app.webViews.links.matching(NSPredicate(format: "label BEGINSWITH 'Preferences'")).firstMatch.tap()
         choose("Default")
         choose("Match system")
@@ -132,6 +139,15 @@ import XCTest
             }
         }
         XCTFail("the preferences did not appear")
+    }
+
+    /// Light and dark are at the end of Me, and the way to the settings is far above, under the clock by then.
+    private func openSettings() {
+        let settings = app.webViews.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "no way to the settings")
+        for _ in 0..<5 where settings.frame.minY < 100 { app.webViews.firstMatch.swipeDown() }
+        XCTAssertGreaterThanOrEqual(settings.frame.minY, 100, "the settings stayed under the clock")
+        settings.tap()
     }
 
     /// One of a set of choices: a palette, or light and dark.

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds Core's web app and puts it where the app takes it from: scripts/web.sh <path to Core>
+# For an official build alone: VITE_PETALBOOK_OFFICIAL=1 scripts/web.sh <path to Core>. It is not set here.
 set -eu
 core=$(cd "${1:?usage: scripts/web.sh <path to Core>}" && pwd)
 here=$(cd "$(dirname "$0")/.." && pwd)

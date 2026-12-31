@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -8,18 +9,23 @@ import WebKit
     /// the page asks for the whole window.
     @Test func webViewStartsBelowTheStatusBar() async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = try #require(scene.windows.first)
+        // A window of its own, with what the app shows in one: as the host of the tests the app opens no place.
+        let window = UIWindow(windowScene: scene), shell = Shell.make()
+        window.rootViewController = UIHostingController(rootView: ShellView(page: shell.page, controller: shell))
+        window.isHidden = false
+        defer { window.isHidden = true }
         func find(_ view: UIView) -> EditorWebView? {
             (view as? EditorWebView) ?? view.subviews.lazy.compactMap(find).first
         }
         var found: EditorWebView?
-        for _ in 0..<50 where found == nil {
+        try await eventually("the window has the web view") {
             found = find(window)
-            if found == nil { try await Task.sleep(for: .milliseconds(100)) }
+            return found != nil
         }
         let webView = try #require(found)
-        for _ in 0..<600 where webView.isLoading || webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
-        try await Task.sleep(for: .seconds(1))
+        try await pageLoaded(webView)
+        // By then the web has asked for the whole window, if it does, and the shell has heard it.
+        try await eventually("the page has something to show") { shell.pageIsShown }
         let whole = try await webView.evaluateJavaScript("document.documentElement.hasAttribute('data-edges')") as? Bool
         window.layoutIfNeeded()
         let frame = webView.convert(webView.bounds, to: window)

@@ -47,6 +47,13 @@ import WebKit
 
     func signedOut() { try? Data([1, stored.rawValue]).write(to: mark, options: [.atomic, .noFileProtection]) }
 
+    /// From now on the sign-out that is under way takes no text that the server does not have.
+    func spareText() {
+        guard stored == .everything else { return }
+        // Where that cannot be written, as on a full disk, the sign-out is forgotten rather than take it.
+        do { try Data([0, Stored.butUnsent.rawValue]).write(to: mark, options: [.atomic, .noFileProtection]) } catch { giveUp() }
+    }
+
     func giveUp() { try? FileManager.default.removeItem(at: mark) }
 
     /// WebKit writes what a page stores some time after it: the mark stays until then.
@@ -67,6 +74,7 @@ import WebKit
 
     /// Core's web keeps typed text that was not sent under these names. A draft the server has confirmed says so. The same
     /// is in the Android app, `signout.js`.
+    /// What is asked once on a device, a person's id and a mark, stays whoever signs out (Core's apps.md §7.2).
     /// `once`: runs with every page that is loaded, and clears only before the first. That it did is kept where no later
     /// clearing, reload or other web view takes it away.
     static func script(_ stored: Stored = .butUnsent, keepsTab: Bool, once: String? = nil) -> String {
@@ -76,8 +84,9 @@ import WebKit
           \(once.map { "if (localStorage.getItem('app.cleared') === '\($0)') return" } ?? "")
           const isUnsent = (key, value) => {
             if (key === 'app.cleared') return true
+            if (/^pb\\.(keep-asked|onboarding)\\./.test(key)) return true
             \(stored == .everything ? "return false" : "")
-            if (/^pb\\.(source|capture|template-draft)\\./.test(key)) return true
+            if (/^pb\\.(source|capture|template-draft|todo-out|note-sent|shared)\\./.test(key)) return true
             if (!/^pb\\.draft\\d*\\./.test(key)) return false
             try { return typeof JSON.parse(value).confirmed !== 'string' } catch { return true }
           }
@@ -131,9 +140,15 @@ import WebKit
     private static let caches: Set = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache,
                                       WKWebsiteDataTypeOfflineWebApplicationCache]
 
+    /// The files there were as the account's page went. While the pages without an account are shown, what comes is theirs.
+    private var filesOfAccount: Set<String>?
+    func pageGoes() { filesOfAccount = Set((try? FileManager.default.contentsOfDirectory(atPath: temporary.path(percentEncoded: false))) ?? []) }
+    func pageComes() { filesOfAccount = nil }
+
     /// Files that were fetched, shown or sent.
     func clearFiles() {
-        for file in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? [] {
+        for file in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
+        where filesOfAccount?.contains(file.lastPathComponent) != false {
             try? FileManager.default.removeItem(at: file)
         }
     }

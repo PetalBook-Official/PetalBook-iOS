@@ -10,8 +10,16 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
-		<string>Page</string>
+		<string>Launch</string>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+	<key>PBPushGroup</key>
+	<string>$(AppIdentifierPrefix)app.petalbook.push</string>
+	<key>PBEngineWrites</key>
+	<string>$(ENGINE_WRITES)</string>
 	<key>PBInterfaceUpdates</key>
 	<string>$(INTERFACE_UPDATES)</string>
 	<key>PBInterfaceKey</key>

@@ -27,7 +27,13 @@ what is decided and what is open for phones.
 
 How the shell behaves, the iPad layout and what review asks for:
 [`docs/shell.md`](docs/shell.md). The build for testers:
-[`docs/test-build.md`](docs/test-build.md).
+[`docs/test-build.md`](docs/test-build.md). Releases: [`docs/release.md`](docs/release.md). Sign in with Apple:
+[`docs/apple-sign-in.md`](docs/apple-sign-in.md).
+
+## Building
+
+`scripts/web.sh <path to Core>` puts the web interface in, and `scripts/engine.sh` the engine
+([`docs/engine.md`](docs/engine.md)); both once before the app is built.
 
 ## What comes next
 

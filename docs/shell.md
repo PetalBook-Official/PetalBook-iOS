@@ -29,7 +29,8 @@ The app contains Core's complete web interface and opens it at
 carries the requests, because iOS allows no handler for `https`:
 
 - `/api/…` goes to the official server.
-- `/device/api/…` goes to the engine, once the phone has one.
+- `/device/api/…` goes to the engine of the place that is shown, where the build has one
+  ([`engine.md`](engine.md)).
 - Everything else is a file of the interface.
 
 For safety:
@@ -84,7 +85,18 @@ app works fully without updates, and they can be turned off for iOS.
   the cookies, what the page stored, caches, and files that were fetched or wait to be
   kept. Of text that no server has the page asks first: when some stays
   (`keep: true`) the page's storage is left as it is, else all of it goes. Without a connection the token waits, for nothing
-  else, until it can be revoked. A sign-out that is cut off goes on at the next start.
+  else, until it can be revoked. A sign-out that is cut off goes on at the next start;
+  where it cannot go on yet, text that no server has is kept.
+- **Where spaces are kept on the device**, signing out also says what becomes of the
+  changes in them that are not sent (`changes`). `discard` deletes only what the person
+  was shown: anything else is answered `unsent`, and nothing is deleted. The app lists
+  `account.signOut.everything`: `everything: true`, beside `discard` alone, is for a
+  person who was told that nothing can be shown, and also deletes an account whose
+  database is damaged. It holds for that one call and is never noted. What a newer version of
+  the app wrote is the exception: no sign-out deletes it, this one neither, and it is answered
+  `newer` (docs/engine.md). A person who chose
+  to delete is signed out even when the engine fails for another reason, and the app
+  deletes what is left later, as `discard`.
 - **When somebody else signs in**, what the person before left in the page is cleared in
   the same way, also when the app was ended in between. What the page could not clear is
   cleared at the next start.
@@ -97,12 +109,116 @@ app works fully without updates, and they can be turned off for iOS.
 - **Apple:** test builds use Apple's web page in the system's sheet, the App Store
   version Apple's native sheet.
 
+## The opening
+
+At a cold start the mark opens on the brand's magenta and stands until the page says
+`app.shown` (Core's `docs/design/apps.md` §7.10; `PetalBook/Opening.swift`).
+
+![A cold start in light, dark and on an iPad](opening/starts.png)
+
+[Recording](opening/cold-start.mp4)
+
+- The system's launch screen before it has the same ground and no mark.
+- It goes by itself ten seconds after the start, and when the app's own message
+  "The page could not be loaded." comes. A page whose process ends is loaded again,
+  and the mark waits for that load, within the same ten seconds. At the limit nothing
+  is waited for, not even the end of the mark's own motion.
+- The system's log has each step at debug level, in the categories `opening` and
+  `places`. Lines that all come late mean that the main thread was busy.
+- An interface that never says `app.shown` is covered for those ten seconds: the Core
+  in `vendor-web` must have it.
+- The launch screen's color is a second entry in the assets, `Launch`. The system shows
+  its numbers as if they were Display P3, so with `#be185d` in both the ground changed
+  visibly at the first frame. **To verify** on real devices: all of this was measured in
+  simulators with iOS 27.3. A start by the test runner on an iPad in landscape showed the
+  numbers unchanged.
+- In light mode the clock turns dark for about 0.1 s as the launch screen goes, and white
+  again. The app's own status bar style does not change that.
+
 ## First launch
 
 Welcome and sign-in are one view, from Core ([request 22](core-requests.md)).
 There is nothing to choose or type about the server. A small link, "Use on this
 device without an account", comes only once the phone has an engine, and so does
 the question whether to keep the personal space on the device.
+
+## Two places
+
+The pages with an account and those on this device alone are two places
+(Core's `docs/design/apps.md` §6.8; `PetalBook/Places.swift`), where the build has the
+engine.
+
+- **One page at a time.** Each place has a web storage of its own, so a sign-out clears
+  nothing of the other. In the place without an account nothing is sent to a server, and
+  the interface is told of no call that has to do with an account.
+- **From one to the other** the opening's ground comes over the page, and the next page
+  begins under the opening as at a cold start. A place that cannot be opened leaves the
+  page as it is.
+- **The account goes on** while the other place is shown: its sign-in is renewed, and its
+  engine sends what waits.
+- **The next start begins in the place that was used last.** If its pages cannot be opened
+  then, the account's page comes.
+
+## Reminders
+
+The page hands over the whole list of its place (`reminders.set`, Core's
+`docs/design/apps.md` §7.2; `PetalBook/Reminders.swift`), and the system shows the
+notices, also when the app does not run.
+
+- **The 60 soonest of both places** are given to the system, which keeps 64. The rest
+  follows with the next list, or when the app comes to the front.
+- **The lists** are in `Library/Application Support/Reminders`, in no backup. A sign-out
+  deletes the account's.
+- **A notice** has the to-do's title and the name of its space, as the page sends them.
+  A locked screen shows them as the person's setting for previews says.
+- **Permission** is asked once: after a time was set, or, for [pushed notices](#pushed-notices), when the account's page is up.
+- **A tap** opens the to-do's place at its page, also when it starts the app.
+
+## Pushed notices
+
+The server has Apple bring notices to an app that is closed (Core's `docs/api.md`, "Push", and `docs/design/apps.md` §7.2;
+`PetalBook/Pushing.swift`, the extension in `PetalBookNotices/`, what both use in `PetalBookPush/`).
+
+- **Apple carries no words of the person's.** A notice has a sentence for its group; who and what are sealed for this device. The
+  extension opens them and puts them in. Whatever goes wrong leaves the notice as it came.
+- **The keys** are made for each sign-in, on the device, in a keychain group that the app shares with the extension and that holds
+  nothing else. A sign-out destroys them and takes the pushed notices away, without a network.
+- **The extension** has no engine, no interface, no server address and no right to the app's own keychain group
+  (`scripts/check-archive.py` checks this).
+- **A silent push** takes away what was read on another device.
+- **With the account's page in front,** nothing is shown, and the page is told.
+- **No to-do comes twice:** `reminders.set` says the server's time of the list (`asOf`), the app tells the server from when on it
+  has no reminder of its own, and the server pushes from then on.
+
+| Call or event | What |
+|---|---|
+| `push.state` | `state`: `on`, `off`, `unasked` or `unavailable` (the server has no key for Apple's service, or the build is not signed for push) |
+| `push.enable` | Asks, where the system's question was never answered, and registers. The same answer |
+| `notices.keep` | `unread`: up to 100 ids. Pushed notices that are shown and not among them are taken away; those of the last minute stay, and one without an id goes only when nothing is unread |
+| `notices.changed` (event) | A push has come with the app in front: the page reads its notices again |
+
+The page never sees the device's address or a key. All four are offered in the account's place only, and there in
+every build, with `nav.open`, which a tap on a notice needs. A build without `reminders.set` says no `asOf`, so the server pushes every to-do.
+
+## Sending to another app
+
+A link, a text or files go through the system's share sheet (`share.open`, Core's
+`docs/design/apps.md` §7.11; `PetalBook/SendOut.swift`). The page says what, the app
+shows the sheet, and the page never learns what was chosen.
+
+- **Where the window shows a sheet at a place**, as a wide one of an iPad does, it
+  points at what was pressed. A narrow window has it from the bottom.
+- **Files are fetched by the app**, with the page's session, from the server or from
+  the engine of the place. Their content does not pass through the page. At most 20
+  files and 100 MB together, and all of them or none.
+- **Only addresses of the place** are fetched: a file of a space, a file of a page
+  shared on its own, or the export of one page. Anything else is refused.
+- **What was fetched stays** after the sheet closes, as the other app may still read
+  it. It goes a day later, at the next start, or at a sign-out.
+- **It ends with its page:** another document, the other place or a sign-out before
+  the sheet is up, and no sheet comes.
+- **Not made:** `share.open.pdf`, so the page offers no PDF here, and receiving from
+  other apps.
 
 ## Without a connection
 
@@ -127,7 +243,7 @@ without Git.
 
 ## Navigation
 
-- **Bottom bar (iPhone):** Home, Search, New (quick capture), Notifications, Me.
+- **Bottom bar (iPhone):** Home, Search, New (quick capture), Activity, Me.
   Calendar and to-dos open from Home, so a new feature does not change the bar.
 - **Closed iPhone Duo:** the same entries in the system's own bar at the side, under the
   clock. When the web hides it, it goes at once; it fades in when it returns.
@@ -138,8 +254,9 @@ without Git.
 - **No native top bar.** Above the web's own top bar and its editing bar it made three
   rows and showed the title twice.
 - **Each tab keeps its place** when another tab is opened.
-- **While writing,** the bottom bar gives way to the editor's bar above the
-  keyboard. The bar at the side gives way only to a keyboard that covers it.
+- **With the keyboard up,** the bottom bar holds still and the keyboard lies over it. It
+  goes only when a low keyboard would leave a piece of it. The bar at the side gives way
+  only to a keyboard that covers it.
 - **One navigation only:** inside the app the web hides its own bottom bar, its sidebar
   button and its bell.
 - **Loading, no connection and errors** are Core's views, never an empty web view.
@@ -152,6 +269,9 @@ without Git.
   app. A page's text keeps a readable width. Narrower: the iPhone layout.
 - Changing the size keeps the page, the place in it and unsaved text.
 - Hardware keyboard shortcuts, the pointer, and drag and drop of files work.
+- The page is told whether a keyboard is connected (`keyboard.hardware`, Core's
+  `docs/design/apps.md` §7.8; `PetalBook/DeskKeyboard.swift`, by `GCKeyboard`), so that its
+  bar with the tools comes at once, on an iPhone too.
 - Checked at full screen, half and one third, in both orientations, on the
   smallest and the largest iPad.
 

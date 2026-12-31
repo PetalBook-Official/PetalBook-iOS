@@ -54,8 +54,8 @@ import WebKit
     private let status = CGRect(x: 807, y: 0, width: 144, height: 82)
 
     private func insets(_ size: CGSize, _ safe: UIEdgeInsets, top: CGFloat, bottom: CGFloat, shared: Bool = true,
-                        reserved: [CGRect] = []) -> ShellInsets {
-        ShellRules.insets(shared: shared, size: size, safe: safe, top: top, bottom: bottom, reserved: reserved)
+                        reserved: [CGRect] = [], beside: UIEdgeInsets? = nil) -> ShellInsets {
+        ShellRules.insets(shared: shared, size: size, safe: safe, top: top, bottom: bottom, reserved: reserved, beside: beside)
     }
 
     @Test func notSharedOnlyTheBottomIsCovered() {
@@ -64,8 +64,10 @@ import WebKit
     }
 
     @Test func sharedAFlatStatusGivesARowAndACorner() {
-        #expect(insets(open, flat, top: 82, bottom: 34, reserved: [status])
-                == ShellInsets(top: 82, bottom: 34, row: .init(top: 20, height: 56, right: 144), corner: 26))
+        // As an open Duo says it, iOS 27.3.
+        let beside = UIEdgeInsets(top: 82, left: 16, bottom: 34, right: 16)
+        #expect(insets(open, flat, top: 82, bottom: 34, reserved: [status], beside: beside)
+                == ShellInsets(top: 82, bottom: 34, row: .init(top: 20, height: 56, right: 144), corner: 16))
         // Upright too.
         let upright = CGSize(width: 669, height: 951)
         #expect(insets(upright, flat, top: 82, bottom: 83, reserved: [CGRect(x: 525, y: 0, width: 144, height: 82)]).row?.right == 144)
@@ -83,6 +85,53 @@ import WebKit
                 == ShellInsets(top: 62, bottom: 83))
         // What is left of the status beside the page, a moment after the safe area lay it flat.
         #expect(insets(open, flat, top: 82, bottom: 34, reserved: [CGRect(x: 867, y: 0, width: 84, height: 124)]) == ShellInsets(top: 82, bottom: 34))
+    }
+
+    @Test func roundCornersOfNoDevice() {
+        // Very round, at one side more than at the other, square, and not said at all.
+        for (beside, corner) in [(UIEdgeInsets(top: 82, left: 90, bottom: 34, right: 90), 90), (UIEdgeInsets(top: 82, left: 0, bottom: 34, right: 40.2), 41),
+                                 (flat, 0), (nil, 0)] as [(UIEdgeInsets?, CGFloat)] {
+            #expect(insets(open, flat, top: 82, bottom: 34, reserved: [status], beside: beside).corner == corner)
+        }
+        // What is covered at a side anyway counts once.
+        let covered = UIEdgeInsets(top: 82, left: 50, bottom: 34, right: 0)
+        #expect(insets(open, covered, top: 82, bottom: 34, reserved: [status], beside: UIEdgeInsets(top: 82, left: 50, bottom: 34, right: 12)).corner == 12)
+        // Without a row the bar begins below the corners.
+        #expect(insets(open, flat, top: 82, bottom: 34, beside: UIEdgeInsets(top: 82, left: 90, bottom: 34, right: 90)) == ShellInsets(top: 82, bottom: 34))
+    }
+
+    /// The row is inside of what the status takes, or there is none.
+    @Test(arguments: [2, 40, 55.6, 56, 60, 110] as [CGFloat]) func aFlatStatusOfAnyHeight(height: CGFloat) throws {
+        let all = insets(open, UIEdgeInsets(top: height, left: 0, bottom: 0, right: 0), top: height, bottom: 0,
+                         reserved: [CGRect(x: 751, y: 0, width: 200, height: height)])
+        #expect((all.row != nil) == (height > 55.5))
+        guard let row = all.row else { return }
+        #expect(row.top >= 0 && row.top + row.height <= all.top && row.height == 56 && row.right == 200)
+    }
+
+    /// Of no device: nothing at the top or very much, one side alone, a strip as wide as none is.
+    @Test(arguments: [0, 16, 62, 110] as [CGFloat], [UIEdgeInsets.zero, UIEdgeInsets(top: 0, left: 130, bottom: 0, right: 0), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 37)])
+    func madeUpWindows(top: CGFloat, sides: UIEdgeInsets) {
+        for size in [CGSize(width: 320, height: 480), CGSize(width: 700, height: 300), CGSize(width: 1400, height: 500)] {
+            var safe = sides
+            safe.top = top
+            let side = ShellRules.side(size, safe: safe, edge: nil), narrow = size.width < ShellRules.wide
+            #expect(side?.width == (narrow && sides != .zero ? sides.left + sides.right : nil))
+            let web = ShellRules.webFrame(size, top: top, side: side, shared: false)
+            #expect(web.minY == top && web.maxY == size.height)
+            #expect(web.minX == (narrow ? sides.left : 0) && web.maxX == size.width - (narrow ? sides.right : 0))
+            #expect(insets(size, safe, top: top, bottom: 0) == ShellInsets(top: top, right: sides.right, left: sides.left))
+            // The system's bar, where it asks for one: in what is covered at that side, and nowhere else.
+            for edge in [ScreenSide.left, .right] {
+                let covered = edge == .left ? sides.left : sides.right
+                let strip = ShellRules.strip(size, safe: safe, edge: edge)
+                #expect(strip?.width == (narrow && covered > 0 ? covered : nil))
+                if let strip {
+                    let entry = CGRect(x: strip.midX - 10, y: 100, width: 20, height: 40), menu = ShellRules.menuEdge(at: entry, strip: strip)
+                    #expect(!menu.intersects(strip) && menu.minX >= 0 && menu.maxX <= size.width && menu.midY == entry.midY)
+                }
+            }
+        }
     }
 
     /// Measured on an iPad Pro, iPadOS 27.2.1: a small window, one that touches the status, and full screen.
@@ -151,17 +200,18 @@ import WebKit
         let page = try await FakePage()
         defer { page.close() }
         let shell = page.shell, web = shell.page.webView
-        try await page.barAppeared()
         #expect(try await page.listen() == "1")
         let before = try #require(try await page.heard().last)
         #expect(before["top"] as? Int == 0 && before["row"] == nil)
         let top = shell.view.safeAreaInsets.top
         #expect(web.frame.minY >= top)
+        // By the system, at the side or for the round corners.
+        let covered = web.frame != shell.view.bounds
 
         try await page.share(true)
         var events = try await page.heard()
         #expect(web.frame == shell.view.bounds)
-        #expect(events.count == (top > 0 || shell.view.safeAreaInsets.right > 0 ? 2 : 1), "one event for the change: \(events)")
+        #expect(events.count == (covered ? 2 : 1), "one event for the change: \(events)")
         #expect((events.last?["top"] as? Int ?? -1) >= Int(top))
         try await page.share(true)
         #expect(try await page.heard().count == events.count, "nothing changed")
@@ -172,9 +222,7 @@ import WebKit
         #expect(events.last?["top"] as? Int == 0 && events.last?["row"] == nil)
 
         try await page.share(true)
-        web.reload()
-        try await Task.sleep(for: .milliseconds(200))
-        try await page.loaded()
+        try await page.reload()
         #expect(web.frame.minY >= top)
         #expect(try await page.listen() == "1")
         #expect(try await page.heard().last?["top"] as? Int == 0)
@@ -187,6 +235,10 @@ import WebKit
         let web = page.shell.page.webView
         #expect(try await page.js("return document.querySelector('meta[name=viewport]').content")?.contains("viewport-fit=cover") == true)
         func check(_ when: Comment) async throws {
+            try await eventually("the page is as high as its view, \(when.rawValue)") {
+                abs((Double(try await page.js("return String(window.innerHeight)") ?? "") ?? -1) - web.frame.height) <= 1
+            }
+            // Time for WebKit to add an inset of its own, which it must not.
             try await Task.sleep(for: .seconds(1))
             #expect(web.scrollView.adjustedContentInset.bottom == 0, when)
             let height = try #require(Double(try await page.js("return String(window.innerHeight)") ?? ""))
@@ -208,29 +260,31 @@ import WebKit
         shell.additionalSafeAreaInsets.right = 84
         page.window.layoutIfNeeded()
         try await page.share(true)
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
+        let start = ContinuousClock.now
         page.window.frame.size.height -= 100
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
+        // The second step comes while the shell still waits after the first.
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.right = 91
         page.window.layoutIfNeeded()
+        // A machine that slept past the shell's half second has had the first step told on its own.
+        let inTime = ContinuousClock.now < start + .milliseconds(500)
         var count = 2
         switch meanwhile {
         // Not by the page: on a busy machine its call can take longer than the shell waits for the window.
         case "shared again meanwhile": shell.share(true)
         case "given up meanwhile": shell.share(false)
         case "reloaded meanwhile":
-            shell.page.webView.reload()
-            try await Task.sleep(for: .milliseconds(100))
-            try await page.loaded()
+            try await page.reload()
             #expect(try await page.listen() == "1")
             count = 1
         default: break
         }
         let events = try await page.heard()
-        #expect(events.count == count, "\(events)")
+        #expect(events.count == count || !inTime && count == 2 && events.count == 3, "\(events)")
         #expect(events.last.map { $0 as NSDictionary } == shell.insets.payload as NSDictionary)
     }
 
@@ -256,18 +310,22 @@ import WebKit
         shell.additionalSafeAreaInsets.right = 84
         try await page.share(true)
         shell.set(NavBar(visible: true))
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
+        let start = ContinuousClock.now
         shell.systemEdge = { _ in .right }
         shell.view.setNeedsLayout()
         page.window.layoutIfNeeded()
+        // The new size comes while the shell still waits after the edge.
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
+        // A machine that slept past the shell's half second has had the edge told on its own.
+        let inTime = ContinuousClock.now < start + .milliseconds(500)
         let system = try #require(shell.systemBar)
         #expect(shell.tabBar.isHidden && !system.layer.isHidden, "the system's bar in place of ours")
         let events = try await page.heard()
-        #expect(events.count == 2, "\(events)")
+        #expect(events.count == 2 || !inTime && events.count == 3, "\(events)")
         shell.systemEdge = { _ in nil }
         shell.view.setNeedsLayout()
         page.window.layoutIfNeeded()
@@ -285,7 +343,7 @@ import WebKit
         shell.additionalSafeAreaInsets.top = 82
         page.window.layoutIfNeeded()
         try await page.share(true)
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
@@ -388,7 +446,6 @@ import WebKit
         let page = try await FakePage()
         defer { page.close() }
         let shell = page.shell
-        try await page.barAppeared()
         func say(_ room: Bool) async throws -> CGFloat? {
             _ = try await page.js("await petalbookShell.call('nav.bar', { active: 'home', visible: false, unread: 0, canCreate: true, room: \(room) }); return 'ok'")
             return try await page.heard().last?["bottom"] as? CGFloat
@@ -448,6 +505,7 @@ import WebKit
         shell.set(NavBar(visible: false))
         #expect(system.layer.isHidden && system.isTabBarHidden && shell.tabBar.isHidden, "it goes at once")
         shell.set(NavBar(visible: true))
+        // Time for what was left of the hiding to come: it must not take the bar away again.
         try await Task.sleep(for: .seconds(1))
         #expect(!system.layer.isHidden && !system.isTabBarHidden && system.layer.alpha == 1 && shell.tabBar.isHidden)
         shell.documentStarts()
@@ -550,6 +608,11 @@ import WebKit
         // It has no entry there, so nothing moves.
         system.show(items, selected: items[5])
         #expect(system.viewControllers == tabs && system.selectedIndex == 4)
+        // Another language: the same entries with other names.
+        items[0].accessibilityLabel = "Anfang"
+        system.show(items, selected: items[0])
+        #expect(system.viewControllers?.first?.tabBarItem.title == "Anfang")
+        #expect(system.viewControllers == tabs)
     }
 
     /// As the system does it: it asks first.
@@ -673,14 +736,27 @@ import WebKit
     }
 
     func loaded() async throws {
-        for _ in 0..<1200 where shell.page.webView.isLoading || shell.page.webView.url == nil { try await Task.sleep(for: .milliseconds(50)) }
-        try await Task.sleep(for: .seconds(1))
+        // The web says it once for each document, when it has drawn what it starts with and asked for its bar, if it has one.
+        try await eventually("the page has something to show") { shell.pageIsShown }
+        try await pageLoaded(shell.page.webView)
+        // It takes the presses until it is gone.
+        shell.opening?.shown()
+        try await eventually("the opening is gone") { shell.opening == nil }
     }
 
-    /// The web asks for the bar some time after it has loaded, and that changes the insets once more.
-    func barAppeared() async throws {
-        for _ in 0..<200 where shell.tabBar.isHidden && shell.systemBar?.layer.isHidden != false {
-            try await Task.sleep(for: .milliseconds(50))
+    /// What the document before has said does not count for the new one.
+    func reload() async throws {
+        shell.page.webView.reload()
+        shell.pageIsShown = false
+        try await loaded()
+    }
+
+    /// Returns once the page has heard what the shell keeps clear now, also where the shell first waits for the window.
+    func told() async throws {
+        try await eventually("the page has heard what to keep clear") {
+            let last = try await js("let last = null; petalbookShell.on('insets', (i) => last = i)(); return JSON.stringify(last)")
+            let heard = try JSONSerialization.jsonObject(with: Data((last ?? "null").utf8), options: .fragmentsAllowed) as? NSDictionary
+            return heard == shell.insets.payload as NSDictionary
         }
     }
 
@@ -702,6 +778,8 @@ import WebKit
     }
 
     func heard() async throws -> [[String: Any]] {
+        try await told()
+        // Time for one more that must not come. What was sent already comes before the answer to the next script.
         try await Task.sleep(for: .seconds(1))
         let text = try #require(try await js("return JSON.stringify(window.heard)"))
         return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])

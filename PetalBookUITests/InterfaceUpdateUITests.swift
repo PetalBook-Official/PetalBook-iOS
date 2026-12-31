@@ -27,7 +27,7 @@ import XCTest
     }
 
     private func waitUntilAsked(_ what: String) async throws -> Bool {
-        // The interface in the package does not call `app.ready` yet: then the app asks after 25 seconds in front.
+        // The app asks at `app.ready`, or after 25 seconds in front without it.
         for _ in 0..<180 {
             if try await ask("/test/asked").contains(what) { return true }
             try await Task.sleep(for: .milliseconds(500))

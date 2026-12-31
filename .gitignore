@@ -15,3 +15,5 @@ build/*
 Config/Local.xcconfig
 # What the build fetches from a Core release.
 vendor-web/
+# The library of the engine: scripts/engine.sh builds it.
+vendor-engine/
