@@ -207,7 +207,7 @@ import WebKit
         server.set("/api/b", .late(gate, #"{"error":"signin_expired"}"#, 409))
         scheme.attempt = .init(secret: "pbs_1")
         _ = try await run("window.both = Promise.all(['a', 'b'].map((x) => fetch('/api/' + x))); return ''")
-        for _ in 0..<300 where scheme.attempt != nil || !server.asked.contains("/api/b") { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the first has found it out and the second is asked") { scheme.attempt == nil && server.asked.contains("/api/b") }
         server.set("/api/b", .made { _ in (200, "", "x") })
         gate.signal()
         #expect(try await run("return (await window.both).map((r) => r.status).join()") == "200,200")

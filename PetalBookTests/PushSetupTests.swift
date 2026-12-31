@@ -123,12 +123,7 @@ import UserNotifications
         }
         for (tag, sentence) in [("zh-CN", "待办提醒"), ("en-US", "To-do reminder")] {
             _ = try ShellBridge().answer("language.set", ["tag": tag])
-            var said: String?
-            for _ in 0..<200 where said != sentence {
-                try await Task.sleep(for: .milliseconds(10))
-                said = await registered()["reminders"]
-            }
-            #expect(said == sentence)
+            try await eventually("the categories are in that language") { await registered()["reminders"] == sentence }
         }
     }
 

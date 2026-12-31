@@ -352,6 +352,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
     private let topTap = TopTap()
     /// Over everything at a cold start, until the page has something to show.
     private(set) var opening: Opening?
+    var openingLimit = Duration.seconds(10)
     /// The page has said `app.shown`: from then on it hears `nav.open`.
     var pageIsShown = false
     private var pan: NSKeyValueObservation?
@@ -428,7 +429,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
             tabBar.standardAppearance = look
             tabBar.scrollEdgeAppearance = look
         }
-        let opening = Opening { [weak self] in self?.opening = nil }
+        let opening = Opening(limit: openingLimit) { [weak self] in self?.opening = nil }
         opening.frame = view.bounds
         view.addSubview(opening)
         self.opening = opening
@@ -1076,6 +1077,8 @@ final class ShellController: UIViewController, UITabBarDelegate {
 
     // MARK: Sending
 
+    /// How long a sheet that does not begin to come is waited for.
+    var sheetLimit = Duration.seconds(5)
     /// A test sees here what is given to the system.
     var makeSheet: ([Any]) -> UIActivityViewController = { UIActivityViewController(activityItems: $0, applicationActivities: nil) }
 
@@ -1103,7 +1106,7 @@ final class ShellController: UIViewController, UITabBarDelegate {
         try handingOver()
         root.present(sheet, animated: true)
         // The first sheet of a start can take seconds to come. One that the system refuses never does.
-        let limit = ContinuousClock.now + .seconds(5)
+        let limit = ContinuousClock.now + sheetLimit
         while sheet.presentingViewController == nil || sheet.isBeingPresented {
             guard sheet.presentingViewController != nil || ContinuousClock.now < limit else { throw ShellBridge.Refusal.failed }
             // Not `Task.sleep`, which does not wait once the task is given up.

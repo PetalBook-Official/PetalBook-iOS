@@ -113,15 +113,14 @@ extension EngineTests {
             }
         }
 
-        private func until(_ what: Comment, _ isSo: () -> Bool) async throws {
-            for _ in 0..<1500 where !isSo() { try await Task.sleep(for: .milliseconds(20)) }
-            try #require(isSo(), what)
+        private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ isSo: () -> Bool) async throws {
+            try await eventually(what, at: place) { isSo() }
         }
 
         /// The page in the web view of the place that is shown.
         private func page(_ places: Places) async throws -> WKWebView {
             let web = places.shell.page.webView
-            try await until("the page is loaded") { web.url != nil && !web.isLoading }
+            try await pageLoaded(web)
             return web
         }
 
@@ -209,7 +208,10 @@ extension EngineTests {
             // Also one that was still opening.
             let early = LocalKeeper(folder: device.folder)
             let opening = Task { _ = try await early.ready() }
-            while !early.isOpening { await Task.yield() }
+            // Not `eventually`: it is to be caught while still opening, which a pause could miss.
+            let end = ContinuousClock.now + .seconds(180)
+            while !early.isOpening, ContinuousClock.now < end { await Task.yield() }
+            try #require(early.isOpening, "not in time: the engine is opening")
             await early.close()
             let next = LocalKeeper(folder: device.folder)
             _ = try await next.ready()
@@ -315,12 +317,7 @@ extension EngineTests {
             _ = try first.bridge.answer("app.shown", [:])
             _ = try await run("window.led = ''; petalbookShell.on('nav.open', (to) => { window.led += to.path }); return ''", web)
             await places.follow("/todos", in: .account)
-            var led: String?
-            for _ in 0..<200 where led != "/todos" {
-                try await Task.sleep(for: .milliseconds(20))
-                led = try await run("return window.led", web)
-            }
-            #expect(led == "/todos")
+            try await eventually("the page is led there") { try await run("return window.led", web) == "/todos" }
             #expect(first.page.addressToRetry.path() == "/s/a")
             // A page that is loaded anew hears nothing yet.
             first.documentStarts()

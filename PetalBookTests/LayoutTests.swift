@@ -18,13 +18,14 @@ import WebKit
             (view as? EditorWebView) ?? view.subviews.lazy.compactMap(find).first
         }
         var found: EditorWebView?
-        for _ in 0..<50 where found == nil {
+        try await eventually("the window has the web view") {
             found = find(window)
-            if found == nil { try await Task.sleep(for: .milliseconds(100)) }
+            return found != nil
         }
         let webView = try #require(found)
         try await pageLoaded(webView)
-        try await Task.sleep(for: .seconds(1))
+        // By then the web has asked for the whole window, if it does, and the shell has heard it.
+        try await eventually("the page has something to show") { shell.pageIsShown }
         let whole = try await webView.evaluateJavaScript("document.documentElement.hasAttribute('data-edges')") as? Bool
         window.layoutIfNeeded()
         let frame = webView.convert(webView.bounds, to: window)

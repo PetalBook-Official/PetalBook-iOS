@@ -50,13 +50,6 @@ import WebKit
 }
 
 @MainActor @Suite(.serialized) struct PushPlacesTests {
-    private func until(_ isSo: () async -> Bool) async throws {
-        for _ in 0..<300 {
-            if await isSo() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
     /// 2. Another person over the sign-in, with no sign-out.
     @Test func theListOfTheOneBeforeIsNoLongerTheAccounts() async throws {
         let phone = try await Phone(), places = try phone.start(), account = places.account.signIn.account
@@ -69,20 +62,19 @@ import WebKit
         // The same person signs in anew.
         try account.adopt(id: "d1", name: "iPhone", tokens)
         account.identify("u1")
-        try await until { await count() == 1 }
+        try await eventually("the list is with the system") { await count() == 1 }
         #expect(await count() == 1 && places.reminders.reminds() != nil)
         // The same person as another device: it stays, once the server has said who it is.
         try account.adopt(id: "d2", name: "iPhone", tokens)
         #expect(places.reminders.reminds() == nil, "nobody knows yet whose it is")
-        try await until { await count() == 0 }
-        #expect(await count() == 0)
+        try await eventually("the list is held back") { await count() == 0 }
         account.identify("u1")
-        try await until { await count() == 1 }
+        try await eventually("the list is back") { await count() == 1 }
         #expect(await count() == 1 && places.reminders.reminds() != nil)
         // Another person.
         try account.adopt(id: "d3", name: "iPhone", tokens)
         account.identify("u2")
-        try await until { await count() == 0 }
+        try await eventually("the list is gone") { await count() == 0 }
         #expect(await count() == 0 && places.reminders.reminds() == nil && places.reminders.list(.account).isEmpty)
         await phone.clear(places)
     }
@@ -115,8 +107,7 @@ import WebKit
         places.shell.pageIsShown = true
         EngineNetwork.shared.set(isOnline: false, isMetered: false)
         EngineNetwork.shared.set(isOnline: true, isMetered: false)
-        try await until { await phone.world.notices.asked == 1 }
-        #expect(await phone.world.notices.asked == 1)
+        try await eventually("the question is asked") { await phone.world.notices.asked == 1 }
         await phone.clear(places)
     }
 
@@ -126,15 +117,15 @@ import WebKit
         phone.server.set("/api/app/push", .made { _ in (500, "", "") })
         let places = try phone.start()
         func puts() -> Int { phone.server.asked.filter { $0 == "/api/app/push" }.count }
-        try await until { puts() > 0 }
+        try await eventually("the server is asked") { puts() > 0 }
+        // Lets the looks of the start end, so that what is sent after this is for the network's return.
         try await Task.sleep(for: .milliseconds(200))
         let before = puts()
         #expect(before > 0)
         phone.server.set("/api/app/push", .made { _ in (204, "", "") })
         EngineNetwork.shared.set(isOnline: false, isMetered: false)
         EngineNetwork.shared.set(isOnline: true, isMetered: false)
-        try await until { puts() > before }
-        #expect(puts() > before)
+        try await eventually("it is asked again") { puts() > before }
         await phone.clear(places)
     }
 

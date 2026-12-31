@@ -14,16 +14,22 @@ import WebKit
 
     init() async throws {
         var scene: UIWindowScene?
-        for _ in 0..<100 where scene == nil {
+        try await eventually("a scene is in front") {
             scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
-            if scene == nil { try await Task.sleep(for: .milliseconds(100)) }
+            return scene != nil
         }
         window = UIWindow(windowScene: try #require(scene))
         // Not the real page: it would say its own of the bar.
-        shell.page.webView.loadHTMLString("", baseURL: nil)
+        let web = shell.page.webView
         window.rootViewController = shell
         window.isHidden = false
         window.layoutIfNeeded()
+        web.loadHTMLString("<title>menu</title>", baseURL: shell.page.addressToRetry)
+        try await pageLoaded(web) { web.title == "menu" }
+        // What the new document told the app is heard once a later word is answered: it must not come after the bar is set.
+        _ = try await web.callAsyncJavaScript("try { await window.petalbookShell?.call('shell.info') } catch {}; return true", contentWorld: .page)
+        // However long the system takes for a menu on this machine.
+        shell.choices.limit = .seconds(60)
         shell.set(NavBar(active: "home", visible: true, unread: 0, canCreate: true))
     }
 
@@ -34,14 +40,17 @@ import WebKit
         }
     }
 
-    private func opened(_ first: String = "Page") async throws {
-        for _ in 0..<200 where !(shell.choices.isOpen && shell.choices.menu?.children.first?.title == first) { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(shell.choices.isOpen)
+    private func opened(_ first: String = "Page", at place: SourceLocation = #_sourceLocation) async throws {
+        try await eventually("the menu of \(first) is open", at: place) { shell.choices.isOpen && shell.choices.menu?.children.first?.title == first }
+    }
+
+    private func gone(at place: SourceLocation = #_sourceLocation) async throws {
+        try await eventually("the menu has gone", at: place) { !shell.choices.isOpen && !shell.choices.isGoing }
     }
 
     private func close() async throws {
         shell.choices.dismiss()
-        try await Task.sleep(for: .seconds(1))
+        try await gone()
         window.isHidden = true
     }
 
@@ -70,8 +79,13 @@ import WebKit
         #expect(button.frame == .zero)
         // At the side the system lays its bar out a moment later.
         try await Task.sleep(for: .milliseconds(500))
-        let new = try #require(shell.place(ofEntry: 2)), asked = ask()
-        while button.frame == .zero { await Task.yield() }
+        let asked = ask()
+        // Not `eventually`: the look must come before the next frame is drawn.
+        let end = ContinuousClock.now + .seconds(180)
+        while button.frame == .zero, ContinuousClock.now < end { await Task.yield() }
+        try #require(button.frame != .zero, "not in time: the button is placed")
+        // Of the same layout as the button, however late the system was with it.
+        let new = try #require(shell.place(ofEntry: 2))
         // Over the bar at the bottom, beside one at the side.
         #expect(!button.frame.intersects(new) && (abs(button.frame.midX - new.midX) < 1 || abs(button.frame.midY - new.midY) < 1), "\(button.frame) \(new)")
         #expect(button.layer.presentation()?.frame == button.frame)
@@ -121,15 +135,17 @@ import WebKit
             #expect(await first.value == "none")
             // Heard while the menu is still on its way out, not once it has gone. However long either takes on this machine.
             #expect(shell.choices.isGoing)
+            // The next one is asked for at different moments of that way.
             try await Task.sleep(for: .milliseconds(wait))
             let second = ask([["id": "other", "label": "Other"]])
             try await opened("Other")
+            // The end of the one before is not to take this one with it.
             try await Task.sleep(for: .seconds(2))
             #expect(shell.choices.isOpen, "gone with the one before, \(wait) ms")
             press(0)
             #expect(await second.value == "other")
             shell.choices.dismiss()
-            try await Task.sleep(for: .seconds(2))
+            try await gone()
         }
         try await close()
     }
@@ -142,8 +158,7 @@ import WebKit
             try await opened()
             goes()
             #expect(await asked.value == "none")
-            for _ in 0..<200 where shell.choices.isOpen { try await Task.sleep(for: .milliseconds(20)) }
-            #expect(!shell.choices.isOpen)
+            try await eventually("the menu is closed") { !shell.choices.isOpen }
         }
         try await close()
     }
@@ -187,7 +202,6 @@ import WebKit
         guard isNarrow else { return }
         let web = shell.page.webView
         window.makeKey()
-        for _ in 0..<200 where web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
         _ = try await web.callAsyncJavaScript("document.body.innerHTML = '<textarea></textarea>'", contentWorld: .page)
         let shown = Flag()
         let watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [shown] _ in
@@ -200,8 +214,7 @@ import WebKit
         #expect(await asked.value == "page")
         // As the page does it: later, when it has drawn the field.
         _ = try await web.callAsyncJavaScript("setTimeout(() => document.querySelector('textarea').focus(), 60)", contentWorld: .page)
-        for _ in 0..<150 where !shown.isOn { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(shown.isOn)
+        try await eventually("the keyboard is coming") { shown.isOn }
         window.endEditing(true)
         try await close()
     }

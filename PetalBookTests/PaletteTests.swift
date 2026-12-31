@@ -94,7 +94,7 @@ import UIKit
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
         // The window takes the shell's ground as the shell appears.
-        for _ in 0..<200 where window.backgroundColor == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the window has the shell's ground") { window.backgroundColor != nil }
         func seen(_ style: UIUserInterfaceStyle) -> [String] {
             let count = shell.tabBar.items?[3]
             return [shell.view.backgroundColor, window.backgroundColor, shell.page.webView.backgroundColor, shell.tabBar.tintColor, count?.badgeColor,
@@ -149,10 +149,10 @@ import UIKit
         window.rootViewController = shell
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
-        for _ in 0..<200 where window.backgroundColor == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the window has the shell's ground") { window.backgroundColor != nil }
         // The real interface says its own colors as it starts: after that, only what is said here.
-        for _ in 0..<1200 where !shell.hasColors { try await Task.sleep(for: .milliseconds(50)) }
-        for _ in 0..<40 where shell.view.layer.animation(forKey: "backgroundColor") != nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the web has said its colors") { shell.hasColors }
+        try await eventually("the change of colors is over") { shell.view.layer.animation(forKey: "backgroundColor") == nil }
         let nord = try #require(AppPalette(Self.nord)), other = try #require(AppPalette(["light": Self.nord["dark"]!, "dark": Self.nord["light"]!]))
         let style = window.traitCollection.userInterfaceStyle
         func ground(_ palette: AppPalette) -> String { style == .dark ? palette.dark.ground : palette.light.ground }

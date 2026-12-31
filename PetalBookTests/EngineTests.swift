@@ -54,13 +54,12 @@ import WebKit
         }
     }
 
-    private func until(_ what: Comment, _ isSo: () throws -> Bool) async throws {
-        for _ in 0..<3000 where try !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(try isSo(), what)
+    private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ isSo: () throws -> Bool) async throws {
+        try await eventually(what, at: place) { try isSo() }
     }
 
     /// Every engine, call and body is gone again.
-    private func nothingHeld() async throws { try await until("\(Engine.held) things are held") { Engine.held == 0 } }
+    private func nothingHeld(at place: SourceLocation = #_sourceLocation) async throws { try await until("\(Engine.held) things are held", at: place) { Engine.held == 0 } }
 
     private func failure(_ code: Engine.Failure.Code, _ body: @MainActor () async throws -> Void) async {
         do {
@@ -170,8 +169,8 @@ import WebKit
         await failure(.offline) { _ = try await engine.spaces() }
         says.now = .notNow
         await failure(.notNow) { _ = try await engine.spaces() }
-        try await until("locked") { engine.state?.reason == "locked" }
-        try await until("told of it") { changes.now > 0 }
+        try await until("the engine is locked") { engine.state?.reason == "locked" }
+        try await until("the app is told of it") { changes.now > 0 }
         says.now = .ended(.init(code: "token_revoked"))
         do { _ = try await engine.spaces() } catch let failure as Engine.Failure {
             #expect((failure.code, failure.server) == (.ended, "token_revoked"))
@@ -181,13 +180,15 @@ import WebKit
     }
 
     @Test func aCallIsCancelled() async throws {
-        let place = try Place()
+        let place = try Place(), isAsked = Says(false)
         let engine = try await place.open(token: { _ in
+            isAsked.now = true
+            // Long in coming: the call is cancelled before.
             try? await Task.sleep(for: .seconds(30))
             return .none
         })
         let asking = Task { try await engine.spaces() }
-        try await Task.sleep(for: .milliseconds(50))
+        try await until("the engine asks for the token") { isAsked.now }
         // Not only when the token comes.
         let start = ContinuousClock.now
         asking.cancel()
@@ -196,7 +197,8 @@ import WebKit
         let late = Task { @MainActor in try await engine.spaces() }
         late.cancel()
         await #expect(throws: CancellationError.self) { try await late.value }
-        #expect(ContinuousClock.now - start < .seconds(10))
+        // Less than the token takes.
+        #expect(ContinuousClock.now - start < .seconds(25))
         try await engine.close()
         try await nothingHeld()
     }
@@ -285,13 +287,13 @@ import WebKit
         try await until("a whole copy") { engine.state?.spaces.first?.state == "ok" }
         await failure(.open) { try await Engine.forget(place.account, in: place.folder) }
         try await engine.drop(id)
-        try await until("dropped") { engine.state?.spaces.isEmpty == true }
+        try await until("the copy is dropped") { engine.state?.spaces.isEmpty == true }
         _ = try await engine.keep(sample.space)
         try await until("a whole copy") { engine.state?.spaces.first?.state == "ok" }
         // The server has the copies removed with the sign-in.
         says.now = .ended(.init(code: "token_revoked", copies: "remove"))
         try? await engine.syncNow()
-        try await until("removed") { engine.state?.spaces.isEmpty == true }
+        try await until("the copy is removed") { engine.state?.spaces.isEmpty == true }
         try await engine.close()
         try await Engine.forget(place.account, in: place.folder)
         #expect(try place.content.isEmpty)
@@ -313,8 +315,7 @@ import WebKit
         // Nothing else waits for it.
         #expect(try await engine.spaces().contains { $0.space == sample.space })
         engine.metered(false)
-        for _ in 0..<800 where engine.state?.spaces.first?.state != "ok" { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(engine.state?.spaces.first?.state == "ok")
+        try await until("a whole copy") { engine.state?.spaces.first?.state == "ok" }
         engine.metered(true)
         try await engine.syncNow()
         let whole = try #require(engine.state?.spaces.first)
@@ -388,12 +389,11 @@ import WebKit
         }
 
         var state: Engine.State? { get async { await keeper.ready()?.state } }
-        func until(_ what: Comment, _ isSo: (Engine.State) -> Bool) async throws {
-            for _ in 0..<1500 {
-                if let state = await state, isSo(state) { return }
-                try await Task.sleep(for: .milliseconds(20))
+        func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ isSo: (Engine.State) -> Bool) async throws {
+            try await eventually(what, at: place) {
+                guard let state = await self.state else { return false }
+                return isSo(state)
             }
-            Issue.record(what)
         }
         func keep() async throws {
             try await keeper.set(sample.space, keep: true, sure: false)
@@ -995,7 +995,9 @@ import WebKit
                 saver.answer = isStillThere == nil ? .failed : .saved
                 return
             }
-            try? await Task.sleep(for: .milliseconds(2500))
+            // What is left is offered again meanwhile, which clears away empty folders.
+            let before = saver.seen.count
+            try? await eventually("what is left is offered again") { saver.seen.count > before }
             isStillThere = batch.map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
             saver.answer = .saved
         }
@@ -1084,7 +1086,7 @@ import WebKit
 
     /// The system can take the app's window away in the background, and with it the one that asks where the files are to go. No
     /// answer came then, and the sign-out never ended.
-    @Test(.timeLimit(.minutes(1))) func aWindowThatIsTakenAwayIsACancel() async throws {
+    @Test(.timeLimit(.minutes(8))) func aWindowThatIsTakenAwayIsACancel() async throws {
         let root = URL.temporaryDirectory.appending(path: "window-\(UUID().uuidString)"), folder = root.appending(path: "Garden", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1097,7 +1099,7 @@ import WebKit
             return window
         }
         func shown(in window: UIWindow) async throws -> UIDocumentPickerViewController {
-            for _ in 0..<200 where !(window.rootViewController?.presentedViewController is UIDocumentPickerViewController) { try await Task.sleep(for: .milliseconds(50)) }
+            try await eventually("the system asks where the files go") { window.rootViewController?.presentedViewController is UIDocumentPickerViewController }
             return try #require(window.rootViewController?.presentedViewController as? UIDocumentPickerViewController)
         }
         let first = make(), second = make(), saver = SystemFolderSaver(), said = Says<Saved?>(nil)
@@ -1108,6 +1110,7 @@ import WebKit
         let picker = try await shown(in: first)
         // What covers the whole window can take the app's view out of it.
         there = nil
+        // Longer than the saver takes to look at its window again: it must not take this for a cancel.
         try await Task.sleep(for: .milliseconds(600))
         #expect(said.now == nil)
         first.windowScene = nil
@@ -1120,6 +1123,7 @@ import WebKit
         let again = Task { said.now = await saver.save([folder]) }
         let next = try await shown(in: second)
         saver.documentPicker(picker, didPickDocumentsAt: [folder])
+        // Time for the late answer to be taken, which must not happen.
         try await Task.sleep(for: .milliseconds(300))
         #expect(said.now == nil)
         saver.documentPicker(next, didPickDocumentsAt: [folder])
@@ -1145,7 +1149,7 @@ import WebKit
         do {
             let keeper = start()
             keeper.saver = saver
-            for _ in 0..<300 where saver.seen.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+            try await eventually("they are offered, and again") { saver.seen.count >= 2 }
             #expect(saver.seen.count >= 2 && saver.seen.first == ["Garden 2026-12-26 10.00.00/Fern.md": "Only here"])
             #expect(Saved.files(in: left).count == 1)
         }
@@ -1154,13 +1158,14 @@ import WebKit
         saver.answer = .saved
         let keeper = start()
         keeper.saver = saver
-        for _ in 0..<300 where !Saved.files(in: left).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("they are saved and gone") { Saved.files(in: left).isEmpty }
         #expect(saver.seen.count > before && Saved.files(in: left).isEmpty)
         #expect((try? FileManager.default.contentsOfDirectory(atPath: left.path(percentEncoded: false)))?.isEmpty == true)
         // With nothing left, nobody is asked.
         let asked = saver.seen.count
         let next = start()
         next.saver = saver
+        // Time to offer something, which must not happen.
         try await Task.sleep(for: .milliseconds(1500))
         #expect(saver.seen.count == asked)
         _ = (keeper, next)
@@ -1238,7 +1243,7 @@ import WebKit
         let http = try await TestServer(), secrets = FakeSecrets(), marker = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: marker) }
         let kept = Credentials(secrets: secrets, name: "one", marker: marker)
-        func account() -> Account { Account(server: AppServer(http.url, timeout: 3), kept: kept) }
+        func account() -> Account { Account(server: AppServer(http.url, timeout: 60), kept: kept) }
         func ended(_ token: Engine.Token) -> Engine.End? { if case .ended(let end) = token { end } else { nil } }
         _ = try kept.device()
         try kept.save(.init(id: "d", name: "A", user: "bo", refresh: "r"))

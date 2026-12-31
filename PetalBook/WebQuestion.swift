@@ -32,6 +32,9 @@ import WebKit
         Task { @MainActor in reply(nil) }
     }
 
+    /// How long a window in which nothing can be shown is waited for.
+    static var limit = Duration.seconds(10)
+
     /// The page that asked is gone.
     func cancel() {
         guard isOpen else { return }
@@ -47,7 +50,7 @@ import WebKit
 
     /// In the window of the page, over whatever is open there. Nothing can be shown over what is just coming or going.
     private func show(_ alert: UIAlertController, over web: UIView) async {
-        let limit = ContinuousClock.now + .seconds(10)
+        let limit = ContinuousClock.now + Self.limit
         while isOpen, ContinuousClock.now < limit, let root = web.window?.rootViewController {
             var top = root
             while let next = top.presentedViewController { top = next }

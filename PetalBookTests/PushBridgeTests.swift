@@ -37,9 +37,9 @@ import WebKit
         #expect(!places.isAccountUp && !places.tellsOfNews())
         #expect(AppDelegate.isPageUp?() == false)
         world.store.keys = .make()
-        for _ in 0..<200 where world.store.keys != nil {
+        try await eventually("the keys that were left are destroyed") {
             places.look()
-            try await Task.sleep(for: .milliseconds(10))
+            return world.store.keys == nil
         }
         // Nobody is signed in: keys that were left are destroyed.
         #expect(world.store.keys == nil && world.server.asked.isEmpty)

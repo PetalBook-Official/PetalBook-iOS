@@ -52,7 +52,9 @@ import WebKit
         try await pageLoaded(web)
         _ = try await web.callAsyncJavaScript("await fetch('/api/hello')", contentWorld: .page)
         let answer = try await web.callAsyncJavaScript(script, contentWorld: .page) as? String
-        try await Task.sleep(for: .milliseconds(300))
+        // The next start of this server is signed in only once the web's store has the cookie.
+        let store = ServerData(server: server.url).web.httpCookieStore
+        try await eventually("the cookie is kept") { await store.allCookies().contains { $0.name == "session" } }
         return answer
     }
 

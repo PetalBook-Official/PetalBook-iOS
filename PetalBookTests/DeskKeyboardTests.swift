@@ -26,8 +26,8 @@ import WebKit
         /// The page is there, and was not listened to before.
         func listen() async throws {
             // A call may fail while the document is replaced.
-            for _ in 0..<1200 where (try? await run("return !!window.petalbookShell && !window.heard")) as? Bool != true {
-                try await Task.sleep(for: .milliseconds(100))
+            try await eventually("the page is there, and not yet listened to") {
+                (try? await run("return !!window.petalbookShell && !window.heard")) as? Bool == true
             }
             _ = try await run("""
                 window.heard = []
@@ -38,9 +38,7 @@ import WebKit
         }
         /// What was heard once it is at least that much, and a little later: nothing more may follow.
         func heard(_ count: Int) async throws -> [String]? {
-            for _ in 0..<200 where (try await run("return window.heard.length") as? Int ?? 0) < count {
-                try await Task.sleep(for: .milliseconds(50))
-            }
+            try await eventually("\(count) words are heard") { (try await run("return window.heard.length") as? Int ?? 0) >= count }
             try await Task.sleep(for: .milliseconds(300))
             return try await run("return window.heard") as? [String]
         }
@@ -76,7 +74,7 @@ import WebKit
         #expect(try await run("return window.moves") as? [Int] == [])
         shell.bridge.setKeyboard(KeyboardMove(CGRect(x: 0, y: 500, width: 400, height: 300), over: CGRect(x: 0, y: 0, width: 400, height: 800),
                                               in: CGRect(x: 0, y: 0, width: 400, height: 800), duration: 0.25, curve: 7, began: .now))
-        for _ in 0..<200 where (try await run("return window.moves.length") as? Int) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the keyboard on the screen is told of") { (try await run("return window.moves.length") as? Int ?? 0) > 0 }
         #expect(try await run("return window.moves") as? [Int] == [300])
 
         // A new document hears what there is now, also where it is what the last one heard.

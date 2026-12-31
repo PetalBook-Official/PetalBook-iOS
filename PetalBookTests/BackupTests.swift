@@ -50,7 +50,7 @@ import WebKit
             let store = data.web
             let cookie = try #require(HTTPCookie(properties: [.name: "kept", .value: "1", .domain: "backup.example", .path: "/", .expires: Date(timeIntervalSinceNow: 3600)]))
             await store.httpCookieStore.setCookie(cookie)
-            for _ in 0..<500 where folders().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            try await eventually("WebKit has made the store's folder") { !folders().isEmpty }
             let folder = try #require(folders().first)
             #expect(try !isOut(folder))
             // As at a start of the app.
@@ -58,6 +58,7 @@ import WebKit
             #expect(try isOut(folder))
             await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
             await store.httpCookieStore.setCookie(cookie)
+            // Time for WebKit to write the store anew, which must not take the word from the folder.
             try await Task.sleep(for: .seconds(1))
             #expect(try isOut(folder))
         }

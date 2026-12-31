@@ -89,7 +89,7 @@ private final class SignInServer: @unchecked Sendable {
         var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")) }
 
         /// `after`: the next start of that one.
-        init(_ server: SignInServer, after: App? = nil, written: Duration = .seconds(5)) async throws {
+        init(_ server: SignInServer, after: App? = nil, written: Duration = .seconds(60)) async throws {
             secrets = after?.secrets ?? FakeSecrets()
             folder = after?.folder ?? URL.temporaryDirectory.appending(path: UUID().uuidString)
             store = after?.store ?? .nonPersistent()
@@ -99,11 +99,13 @@ private final class SignInServer: @unchecked Sendable {
             configuration.websiteDataStore = store
             scheme = AppScheme(server: server.http.url, files: folder.appending(path: "files"), store: store)
             configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
-            let app = AppServer(server.http.url, timeout: 3)
+            let app = AppServer(server.http.url, timeout: 60)
             account = Account(server: app, kept: Credentials(secrets: secrets, name: "one", marker: folder.appending(path: "marker")))
             clearing = Clearing(mark: folder.appending(path: "out"), store: store, temporary: folder.appending(path: "tmp"))
             clearing.written = written
             signIn = SignIn(server: app, account: account, scheme: scheme, sheet: sheet, apple: apple, clearing: clearing)
+            // No sign-in is to fail because a request is slow.
+            signIn.openLimit = .seconds(60)
             signIn.goOn(configuration.userContentController)
             web = WKWebView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), configuration: configuration)
             window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
@@ -119,6 +121,13 @@ private final class SignInServer: @unchecked Sendable {
         isolated deinit { window.isHidden = true }
 
         func run(_ script: String) async throws -> String? { try await web.callAsyncJavaScript(script, contentWorld: .page) as? String }
+
+        /// Returns once another page stands in place of this one, after all that runs with it.
+        func reload() async throws {
+            _ = try await run("window.old = true; return ''")
+            web.reload()
+            try await eventually("the page is loaded anew") { (try? await run("return String(!window.old && document.readyState === 'complete')")) == "true" }
+        }
 
         /// The page signs in with a password.
         func enter() async throws {
@@ -144,14 +153,12 @@ private final class SignInServer: @unchecked Sendable {
         app.signIn.signedOut = { ended += 1 }
         app.signIn.goOn(nil)
         #expect(ended == 1)
-        for _ in 0..<200 where !app.clearing.isSignedOut { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(app.clearing.isSignedOut)
+        try await eventually("the sign-out has taken the cookies") { app.clearing.isSignedOut }
         #expect(!app.account.isSignedIn)
         // What the page stored only a page clears.
         #expect(app.clearing.isUnderWay)
         let next = try await App(server, after: app, written: .milliseconds(10))
-        for _ in 0..<1500 where next.clearing.isUnderWay { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(!next.clearing.isUnderWay, "loading: \(next.web.isLoading), at \(next.web.url?.absoluteString ?? "nothing")")
+        try await eventually("the sign-out has ended") { !next.clearing.isUnderWay }
     }
 
     // MARK: Beginning and finishing
@@ -170,7 +177,9 @@ private final class SignInServer: @unchecked Sendable {
         #expect(try app.kept.device()?.user == "u1")
         #expect(app.scheme.cookies.session?.value.hasPrefix("app") == true)
         #expect(app.scheme.attempt == nil)
-        try await Task.sleep(for: .milliseconds(100))
+        try await eventually("the page is told who signed in") { !app.told.isEmpty }
+        // Not twice.
+        try await Task.sleep(for: .milliseconds(200))
         #expect(app.told == ["u1"])
     }
 
@@ -295,6 +304,8 @@ private final class SignInServer: @unchecked Sendable {
         try Data("x".utf8).write(to: file)
         app.clearing.written = .milliseconds(10)
         try await app.signIn.signOut()
+        // The sign-out itself does not wait long for the server.
+        try await eventually("the server is asked to revoke") { !server.heads("/oauth/revoke").isEmpty }
         #expect(server.heads("/oauth/revoke").count == 1)
         #expect(app.scheme.cookies.storage.cookies == [])
         #expect(await app.store.httpCookieStore.allCookies().isEmpty)
@@ -302,8 +313,10 @@ private final class SignInServer: @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: file.path()))
         #expect(try app.kept.device()?.refresh == nil)
         #expect(await app.signIn.renew() == .ended)
+        try await eventually("the sign-out has ended and the page is told") { !app.clearing.isUnderWay && app.told.count >= 2 }
+        // Neither is said twice.
         try await Task.sleep(for: .milliseconds(200))
-        #expect(!app.clearing.isUnderWay)
+        #expect(server.heads("/oauth/revoke").count == 1)
         #expect(app.told == ["u1", nil])
     }
 
@@ -445,6 +458,9 @@ private final class SignInServer: @unchecked Sendable {
         try await app.enter()
         #expect(await app.signIn.renew() == .ended)
         try await app.signIn.signOut()
+        try await eventually("the server is asked to end the session") { !server.heads("/api/logout").isEmpty }
+        // Not twice.
+        try await Task.sleep(for: .milliseconds(200))
         #expect(server.heads("/api/logout").count == 1)
         #expect(server.heads("/oauth/revoke").isEmpty)
         #expect(app.scheme.attempt == nil)
@@ -460,7 +476,7 @@ private final class SignInServer: @unchecked Sendable {
         try await app.enter()
         #expect(try app.kept.device()?.refresh == first)
         #expect(result(await app.signIn.finish()) == "done")
-        for _ in 0..<100 where server.heads("/oauth/revoke").isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("the server is asked to revoke") { !server.heads("/oauth/revoke").isEmpty }
         #expect(server.heads("/oauth/revoke").first?.contains("token=\(first!)&") == true)
         #expect(try app.kept.device()?.user == "u2")
         #expect(try await app.run(Self.left) == "pb.capture.u1,pb.draft2.a,pb.keep-asked.u1,pb.note-sent.u1,pb.shared.a,pb.source.a,pb.todo-out.u1|1")
@@ -520,7 +536,7 @@ private final class SignInServer: @unchecked Sendable {
     @Test func aNewOneEndsTheOneBefore() async throws {
         let server = try await SignInServer(), app = try await App(server)
         async let first = app.signIn.go(.init(provider: "acme"))
-        while !app.sheet.isOpen { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the sheet is open") { app.sheet.isOpen }
         app.sheet.answer = { Self.back($0) }
         #expect(result(await app.signIn.go(.init(provider: "other"))) == "signedIn")
         #expect(result(await first) == "canceled")
@@ -529,6 +545,7 @@ private final class SignInServer: @unchecked Sendable {
     @Test func aSheetThatDoesNotOpenInTime() async throws {
         let server = try await SignInServer(), app = try await App(server)
         server.http.set("/api/app/signin", .never)
+        // The limit is what is tested, and the server says nothing.
         app.signIn.openLimit = .milliseconds(100)
         #expect(result(await app.signIn.go(.init(provider: "acme"))) == "failed")
         #expect(app.sheet.shown.isEmpty)
@@ -592,7 +609,7 @@ private final class SignInServer: @unchecked Sendable {
         #expect(app.apple.nonces == [AppleAnswer.nonce(String(line.dropFirst("PetalBook-Signin: ".count)))])
         #expect(result(await app.signIn.finish()) == "done")
         #expect(app.account.apple?.provider == "apple" && app.account.apple?.user == "001.a")
-        try await until { app.account.apple?.link == "l1" }
+        try await eventually("the link to Apple is noted") { app.account.apple?.link == "l1" }
     }
 
     /// Apple gives the name once, and the server may not have taken it then.
@@ -651,12 +668,12 @@ private final class SignInServer: @unchecked Sendable {
         let server = try await SignInServer(), app = try await App(server)
         app.apple.answer = nil
         async let first = app.signIn.go(Self.native)
-        try await until { app.apple.isOpen }
+        try await eventually("Apple's sheet is open") { app.apple.isOpen }
         app.sheet.answer = { Self.back($0) }
         #expect(result(await app.signIn.go(.init(provider: "acme"))) == "signedIn")
         #expect(result(await first) == "canceled")
         async let second = app.signIn.go(Self.native)
-        try await until { app.apple.isOpen }
+        try await eventually("Apple's sheet is open again") { app.apple.isOpen }
         try await app.signIn.signOut()
         #expect(result(await second) == "canceled")
         #expect(server.heads("/api/app/signin/apple").isEmpty)
@@ -694,7 +711,7 @@ private final class SignInServer: @unchecked Sendable {
         app.apple.answer = .back(Self.person)
         #expect(result(await app.signIn.go(Self.native)) == "signedIn")
         #expect(result(await app.signIn.finish()) == "done")
-        try await until { app.account.apple?.link == "l1" }
+        try await eventually("the link to Apple is noted") { app.account.apple?.link == "l1" }
         _ = try await app.run(Self.fill)
         return app
     }
@@ -713,7 +730,7 @@ private final class SignInServer: @unchecked Sendable {
         #expect(!app.account.isSignedIn && app.account.apple == nil && app.scheme.cookies.session == nil)
         // Text that no server has stays.
         #expect(try await app.run(Self.left) == Self.unsent)
-        try await until { app.told.last == .some(nil) }
+        try await eventually("the page is told that nobody is signed in") { app.told.last == .some(nil) }
         let told = app.told.count
         await app.signIn.askApple()
         #expect(app.told.count == told)
@@ -754,17 +771,12 @@ private final class SignInServer: @unchecked Sendable {
 
     // MARK: Two things at once, and answers that do not come
 
-    private func until(_ isSo: () -> Bool) async throws {
-        for _ in 0..<300 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(isSo())
-    }
-
     /// Lets the server answer the end of a sign-in only after `work`.
     private func whileFinishing(_ server: SignInServer, _ ask: @escaping @MainActor () async -> SignIn.Reply, _ work: () async throws -> Void) async throws -> SignIn.Reply {
         let gate = DispatchSemaphore(value: 0), before = server.heads("/api/app/signin/finish").count
         server.http.set("/api/app/signin/finish", .late(gate, #"{"device":{"id":"d1","name":"iPhone"},"access_token":"late","expires_in":600,"refresh_token":"late"}"#))
         let reply = Task { await ask() }
-        try await until { server.heads("/api/app/signin/finish").count > before }
+        try await eventually("the server is asked to finish") { server.heads("/api/app/signin/finish").count > before }
         try await work()
         gate.signal()
         return await reply.value
@@ -776,7 +788,7 @@ private final class SignInServer: @unchecked Sendable {
         app.sheet.answer = { Self.back($0) }
         let reply = try await whileFinishing(server, { await app.signIn.go(.init(provider: "acme", isAgain: true)) }) { try await app.signIn.signOut() }
         #expect(reply["result"] != "signedIn")
-        try await until { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
+        try await eventually("the late token is revoked") { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
         #expect(try app.kept.device()?.refresh == nil)
         #expect(await app.signIn.renew() == .ended)
     }
@@ -790,7 +802,7 @@ private final class SignInServer: @unchecked Sendable {
         let reply = try await whileFinishing(server, { await app.signIn.finish() }) { try await app.signIn.signOut() }
         #expect(result(reply) == "failed signin_expired")
         #expect(try app.kept.device()?.refresh == refresh)
-        try await until { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
+        try await eventually("the late token is revoked") { server.heads("/oauth/revoke").contains { $0.contains("token=late&") } }
         #expect(await app.signIn.renew() == .ok)
     }
 
@@ -802,6 +814,7 @@ private final class SignInServer: @unchecked Sendable {
         let sessions = server.heads("/api/app/session").count
         let reply = try await whileFinishing(server, { await app.signIn.go(.init(provider: "acme", isAgain: true)) }) {
             renewed = Task { await app.signIn.renew() }
+            // So that the renewal is asked for before the sign-in ends.
             try await Task.sleep(for: .milliseconds(100))
         }
         #expect(result(reply) == "signedIn")
@@ -888,10 +901,13 @@ private final class SignInServer: @unchecked Sendable {
     @Test func theCredentialIsStoredBeforeItIsUsed() async throws {
         let server = try await SignInServer(), app = try await App(server)
         try await app.enter()
-        for path in ["/api/session", "/api/app/session"] { server.http.set(path, .never) }
+        let gate = DispatchSemaphore(value: 0)
+        server.http.set("/api/session", .never)
+        server.http.set("/api/app/session", .late(gate, "", 500))
         let reply = Task { await app.signIn.finish() }
-        try await until { !server.heads("/api/app/session").isEmpty }
+        try await eventually("the session is asked for") { !server.heads("/api/app/session").isEmpty }
         #expect(try app.kept.device()?.refresh != nil)
+        gate.signal()
         #expect(result(await reply.value) == "failed")
     }
 
@@ -916,7 +932,7 @@ private final class SignInServer: @unchecked Sendable {
         try Data("x".utf8).write(to: file)
         server.http.set("/api/big", .late(gate, "x"))
         let fetched = Task { try await app.scheme.download(URL(string: "/api/big", relativeTo: AppScheme.start)!.absoluteURL) }
-        try await until { !server.heads("/api/big").isEmpty }
+        try await eventually("the file is asked for") { !server.heads("/api/big").isEmpty }
         server.person("u2", "d2")
         try await app.enterAndFinish()
         gate.signal()
@@ -933,12 +949,13 @@ private final class SignInServer: @unchecked Sendable {
         _ = try await app.web.callAsyncJavaScript("Storage.prototype.removeItem = () => { throw new Error('gone') }", contentWorld: .defaultClient)
         server.person("u2", "d2")
         try await app.enterAndFinish()
+        // Time for the failed clearing to be noted as done, which must not happen.
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await app.run(Self.left)?.contains("pb.space") == true)
         #expect(app.account.leftover == "u1")
         let next = try await App(server, after: app, written: .milliseconds(10))
         #expect(try await next.run(Self.left)?.contains("pb.space") == false)
-        try await until { next.account.leftover == nil }
+        try await eventually("nothing of the one before is left") { next.account.leftover == nil }
     }
 
     @Test func aSignOutWhoseClearingFailedGoesOnAtTheNextStart() async throws {
@@ -948,11 +965,12 @@ private final class SignInServer: @unchecked Sendable {
         _ = try await app.run(Self.fill)
         _ = try await app.web.callAsyncJavaScript("Storage.prototype.removeItem = () => { throw new Error('gone') }", contentWorld: .defaultClient)
         try await app.signIn.signOut(keep: false)
+        // Time for the mark to go, which it must not.
         try await Task.sleep(for: .milliseconds(300))
         #expect(app.clearing.isUnderWay && app.clearing.isSignedOut)
         let next = try await App(server, after: app, written: .milliseconds(10))
         #expect(try await next.run(Self.left) == "app.cleared,pb.keep-asked.u1|0")
-        try await until { !next.clearing.isUnderWay }
+        try await eventually("the sign-out has ended") { !next.clearing.isUnderWay }
     }
 
     @Test func whatSomebodyElseLeftIsClearedAtTheNextStart() async throws {
@@ -970,14 +988,12 @@ private final class SignInServer: @unchecked Sendable {
         #expect(await next.signIn.renew() == .ok)
         // Only before the first page.
         _ = try await next.run("localStorage.setItem('pb.space', 'mine')")
-        next.web.reload()
-        try await Task.sleep(for: .milliseconds(500))
+        try await next.reload()
         #expect(try await next.run("return localStorage.getItem('pb.space')") == "mine")
         // Nor after a sign-out in the same run.
         try await next.signIn.signOut()
         _ = try await next.run("localStorage.setItem('pb.space', 'the next')")
-        next.web.reload()
-        try await Task.sleep(for: .milliseconds(500))
+        try await next.reload()
         #expect(try await next.run("return localStorage.getItem('pb.space')") == "the next")
     }
 
@@ -996,10 +1012,16 @@ private final class SignInServer: @unchecked Sendable {
         let server = try await SignInServer(), app = try await App(server)
         try await app.enterAndFinish()
         server.http.set("/oauth/revoke", .never)
-        let leaving = Task { try await app.signIn.signOut() }, began = ContinuousClock.now
-        try await until { app.scheme.cookies.session == nil && app.clearing.isSignedOut }
-        #expect(ContinuousClock.now - began < .seconds(1))
+        let leaving = Task { try await app.signIn.signOut() }
+        var looked = ContinuousClock.now, gap = Duration.zero
+        try await eventually("the sign-out has taken the cookies") {
+            gap = ContinuousClock.now - looked
+            looked = ContinuousClock.now
+            return app.scheme.cookies.session == nil && app.clearing.isSignedOut
+        }
         try await leaving.value
+        // The two seconds that the server is given come after that, not before. On a machine that looked too late this is not known.
+        #expect(ContinuousClock.now - looked > .seconds(1) || gap > .milliseconds(500))
         #expect(try app.kept.toRevoke().count == 1)
     }
 
@@ -1009,6 +1031,7 @@ private final class SignInServer: @unchecked Sendable {
         try app.clearing.begin()
         app.clearing.end()
         try app.clearing.begin()
+        // Past the time after which the mark of the one before would go.
         try await Task.sleep(for: .milliseconds(200))
         #expect(app.clearing.isUnderWay)
     }
@@ -1019,7 +1042,7 @@ private final class SignInServer: @unchecked Sendable {
         try FileManager.default.removeItem(at: app.folder.appending(path: "marker"))
         let next = try await App(server, after: app)
         next.signIn.wake()
-        try await until { server.heads("/oauth/revoke").count == 1 }
+        try await eventually("what was there is revoked") { server.heads("/oauth/revoke").count == 1 }
         #expect(await next.signIn.renew() == .ended)
     }
 

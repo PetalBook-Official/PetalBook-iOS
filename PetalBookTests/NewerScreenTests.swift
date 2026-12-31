@@ -93,9 +93,8 @@ extension EngineTests {
             }
         }
 
-        private func until(_ what: Comment, _ isSo: () -> Bool, at: SourceLocation = #_sourceLocation) async throws {
-            for _ in 0..<750 where !isSo() { try await Task.sleep(for: .milliseconds(20)) }
-            try #require(isSo(), what, sourceLocation: at)
+        private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ isSo: () -> Bool) async throws {
+            try await eventually(what, at: place) { isSo() }
         }
 
         /// With a screen of its own, which is taken down also when the test fails.
@@ -251,10 +250,14 @@ extension EngineTests {
                 // Nothing happens before a yes.
                 try await press(String(localized: "Cancel", bundle: Words.bundle), screen)
                 try await until("the question is gone") { screen.alert == nil }
-                // SwiftUI is done with it a little after UIKit: until then a press asks nothing.
+                // A sign-out that did not wait for a yes would have happened by now.
                 try await Task.sleep(for: .seconds(1))
                 #expect(signIn.account.isSignedIn)
-                try await press(Self.signOut, screen)
+                // SwiftUI is done with the question a little after UIKit: until then a press asks nothing, so press until it asks.
+                try await until("the question comes again") {
+                    if screen.alert == nil { _ = screen.button(Self.signOut)?.accessibilityActivate() }
+                    return screen.alert != nil
+                }
                 try await press(Self.yes, screen)
                 try await until("signed out, and nothing more is said") { !signIn.account.isSignedIn && screen.places.shell.newer?.isSo == false }
                 try await until("the question is gone") { screen.alert == nil }

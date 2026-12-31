@@ -21,10 +21,16 @@ actor FakeNotices: Notices {
     }
 
     func standing() async -> Reminders.Standing { state }
+    /// The question stands until `answerQuestion`.
+    private var isHeld = false
+    func holdQuestion() { isHeld = true }
+    func answerQuestion() { isHeld = false }
+
     func ask() async {
         asked += 1
         // Whoever comes meanwhile waits.
         try? await Task.sleep(for: .milliseconds(50))
+        while isHeld { try? await Task.sleep(for: .milliseconds(10)) }
         state = answer
     }
     func pending() async -> [String: Notice] { waiting }
@@ -70,17 +76,20 @@ actor FakeNotices: Notices {
         let folder = URL.temporaryDirectory.appending(path: "r-\(UUID().uuidString)", directoryHint: .isDirectory), notices = FakeNotices()
         defer { try? FileManager.default.removeItem(at: folder) }
         let reminders = Reminders(folder: folder, notices: notices)
-        var turn = 1
-        reminders.turn = { turn }
+        var turn = 1, taken = 0
+        reminders.turn = { taken += 1; return turn }
         func item(_ id: String) -> Reminder { Reminder(id: id, at: .now + 3600, title: id, body: "", path: "/todos") }
         await notices.begin(.unasked)
+        await notices.holdQuestion()
         // The question of this one stands, and the next waits for it.
         let first = Task { try await reminders.set([item("a")], of: .account, asOf: "2027-01-15T08:00:00Z", asks: true) }
-        try await Task.sleep(for: .milliseconds(10))
+        try await eventually("the question stands") { await notices.asked == 1 }
+        let before = taken
         let second = Task { try await reminders.set([item("b")], of: .account, asOf: "2027-01-15T08:00:00Z", asks: false) }
-        try await Task.sleep(for: .milliseconds(10))
+        try await eventually("the second list waits for its turn") { taken > before }
         turn = 2
         reminders.hold("u1")
+        await notices.answerQuestion()
         _ = try await (first.value, second.value)
         #expect(reminders.list(.account).map(\.id) == ["a"])
         #expect(reminders.reminds() == nil)
@@ -239,10 +248,7 @@ actor FakeNotices: Notices {
         await notices.begin(.unasked)
         let reminders = Reminders(folder: folder, notices: notices, now: { start })
         let first = Task { try await reminders.set([one("a", 60)], of: .local, asks: true) }
-        for _ in 0..<200 {
-            if await notices.asked > 0 { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await eventually("the question stands") { await notices.asked > 0 }
         // While the question stands.
         #expect(try await reminders.set([one("b", 60)], of: .local, asks: false) == .on)
         #expect(try await first.value == .on)
@@ -360,10 +366,12 @@ actor FakeNotices: Notices {
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("<!doctype html><title>x</title>".utf8).write(to: folder.appending(path: "index.html"))
         let scheme = AppScheme(server: URL(string: "http://127.0.0.1:1")!, files: folder, place: .local)
-        var goesOn = false, asked = 0
+        var goesOn = false, asked = 0, returned = 0
         scheme.engine = {
             asked += 1
+            // Not `eventually`, which gives up at once in a task that was cancelled: these are to be held.
             while !goesOn { try? await Task.sleep(for: .milliseconds(10)) }
+            returned += 1
             return nil
         }
         let configuration = WKWebViewConfiguration()
@@ -371,21 +379,23 @@ actor FakeNotices: Notices {
         configuration.setURLSchemeHandler(scheme, forURLScheme: AppScheme.scheme)
         var web: WKWebView? = WKWebView(frame: .zero, configuration: configuration)
         web?.load(URLRequest(url: AppScheme.start))
-        for _ in 0..<600 where web?.isLoading != false || web?.url == nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await pageLoaded(try #require(web))
         let ask = "fetch('/device/api/a'); fetch('/device/api/b', { method: 'POST', body: 'x' }); return 0"
         _ = try await web?.callAsyncJavaScript(ask, contentWorld: .page)
-        for _ in 0..<500 where asked < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the engine is asked for both") { asked >= 2 }
         #expect(asked == 2 && scheme.waiting == 2)
         if let web { scheme.leave(web) }
         #expect(scheme.waiting == 0)
         // It may still ask, and is not answered.
         _ = try await web?.callAsyncJavaScript(ask, contentWorld: .page)
+        // Time for them to arrive, which must change nothing.
         try await Task.sleep(for: .milliseconds(200))
         #expect(asked == 2 && scheme.waiting == 0)
         web = nil
         // WebKit would end the app here if one of them were told.
         goesOn = true
-        try await Task.sleep(for: .milliseconds(300))
+        // Each goes on to its end once it has the engine's answer, with nothing to wait for.
+        try await eventually("both have their answer") { returned == 2 }
         #expect(scheme.waiting == 0)
     }
 }

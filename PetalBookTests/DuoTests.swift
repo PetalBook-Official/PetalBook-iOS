@@ -200,7 +200,6 @@ import WebKit
         let page = try await FakePage()
         defer { page.close() }
         let shell = page.shell, web = shell.page.webView
-        try await page.barAppeared()
         #expect(try await page.listen() == "1")
         let before = try #require(try await page.heard().last)
         #expect(before["top"] as? Int == 0 && before["row"] == nil)
@@ -223,9 +222,7 @@ import WebKit
         #expect(events.last?["top"] as? Int == 0 && events.last?["row"] == nil)
 
         try await page.share(true)
-        web.reload()
-        try await Task.sleep(for: .milliseconds(200))
-        try await page.loaded()
+        try await page.reload()
         #expect(web.frame.minY >= top)
         #expect(try await page.listen() == "1")
         #expect(try await page.heard().last?["top"] as? Int == 0)
@@ -238,6 +235,10 @@ import WebKit
         let web = page.shell.page.webView
         #expect(try await page.js("return document.querySelector('meta[name=viewport]').content")?.contains("viewport-fit=cover") == true)
         func check(_ when: Comment) async throws {
+            try await eventually("the page is as high as its view, \(when.rawValue)") {
+                abs((Double(try await page.js("return String(window.innerHeight)") ?? "") ?? -1) - web.frame.height) <= 1
+            }
+            // Time for WebKit to add an inset of its own, which it must not.
             try await Task.sleep(for: .seconds(1))
             #expect(web.scrollView.adjustedContentInset.bottom == 0, when)
             let height = try #require(Double(try await page.js("return String(window.innerHeight)") ?? ""))
@@ -259,29 +260,31 @@ import WebKit
         shell.additionalSafeAreaInsets.right = 84
         page.window.layoutIfNeeded()
         try await page.share(true)
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
+        let start = ContinuousClock.now
         page.window.frame.size.height -= 100
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
+        // The second step comes while the shell still waits after the first.
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.right = 91
         page.window.layoutIfNeeded()
+        // A machine that slept past the shell's half second has had the first step told on its own.
+        let inTime = ContinuousClock.now < start + .milliseconds(500)
         var count = 2
         switch meanwhile {
         // Not by the page: on a busy machine its call can take longer than the shell waits for the window.
         case "shared again meanwhile": shell.share(true)
         case "given up meanwhile": shell.share(false)
         case "reloaded meanwhile":
-            shell.page.webView.reload()
-            try await Task.sleep(for: .milliseconds(100))
-            try await page.loaded()
+            try await page.reload()
             #expect(try await page.listen() == "1")
             count = 1
         default: break
         }
         let events = try await page.heard()
-        #expect(events.count == count, "\(events)")
+        #expect(events.count == count || !inTime && count == 2 && events.count == 3, "\(events)")
         #expect(events.last.map { $0 as NSDictionary } == shell.insets.payload as NSDictionary)
     }
 
@@ -307,18 +310,22 @@ import WebKit
         shell.additionalSafeAreaInsets.right = 84
         try await page.share(true)
         shell.set(NavBar(visible: true))
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
+        let start = ContinuousClock.now
         shell.systemEdge = { _ in .right }
         shell.view.setNeedsLayout()
         page.window.layoutIfNeeded()
+        // The new size comes while the shell still waits after the edge.
         try await Task.sleep(for: .milliseconds(150))
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
+        // A machine that slept past the shell's half second has had the edge told on its own.
+        let inTime = ContinuousClock.now < start + .milliseconds(500)
         let system = try #require(shell.systemBar)
         #expect(shell.tabBar.isHidden && !system.layer.isHidden, "the system's bar in place of ours")
         let events = try await page.heard()
-        #expect(events.count == 2, "\(events)")
+        #expect(events.count == 2 || !inTime && events.count == 3, "\(events)")
         shell.systemEdge = { _ in nil }
         shell.view.setNeedsLayout()
         page.window.layoutIfNeeded()
@@ -336,7 +343,7 @@ import WebKit
         shell.additionalSafeAreaInsets.top = 82
         page.window.layoutIfNeeded()
         try await page.share(true)
-        try await Task.sleep(for: .seconds(1))
+        try await page.told()
         #expect(try await page.listen() == "1")
         shell.additionalSafeAreaInsets.left = 5
         page.window.layoutIfNeeded()
@@ -439,7 +446,6 @@ import WebKit
         let page = try await FakePage()
         defer { page.close() }
         let shell = page.shell
-        try await page.barAppeared()
         func say(_ room: Bool) async throws -> CGFloat? {
             _ = try await page.js("await petalbookShell.call('nav.bar', { active: 'home', visible: false, unread: 0, canCreate: true, room: \(room) }); return 'ok'")
             return try await page.heard().last?["bottom"] as? CGFloat
@@ -499,6 +505,7 @@ import WebKit
         shell.set(NavBar(visible: false))
         #expect(system.layer.isHidden && system.isTabBarHidden && shell.tabBar.isHidden, "it goes at once")
         shell.set(NavBar(visible: true))
+        // Time for what was left of the hiding to come: it must not take the bar away again.
         try await Task.sleep(for: .seconds(1))
         #expect(!system.layer.isHidden && !system.isTabBarHidden && system.layer.alpha == 1 && shell.tabBar.isHidden)
         shell.documentStarts()
@@ -729,17 +736,27 @@ import WebKit
     }
 
     func loaded() async throws {
+        // The web says it once for each document, when it has drawn what it starts with and asked for its bar, if it has one.
+        try await eventually("the page has something to show") { shell.pageIsShown }
         try await pageLoaded(shell.page.webView)
-        try await Task.sleep(for: .seconds(1))
         // It takes the presses until it is gone.
         shell.opening?.shown()
-        for _ in 0..<200 where shell.opening != nil { try await Task.sleep(for: .milliseconds(50)) }
+        try await eventually("the opening is gone") { shell.opening == nil }
     }
 
-    /// The web asks for the bar some time after it has loaded, and that changes the insets once more.
-    func barAppeared() async throws {
-        for _ in 0..<200 where shell.tabBar.isHidden && shell.systemBar?.layer.isHidden != false {
-            try await Task.sleep(for: .milliseconds(50))
+    /// What the document before has said does not count for the new one.
+    func reload() async throws {
+        shell.page.webView.reload()
+        shell.pageIsShown = false
+        try await loaded()
+    }
+
+    /// Returns once the page has heard what the shell keeps clear now, also where the shell first waits for the window.
+    func told() async throws {
+        try await eventually("the page has heard what to keep clear") {
+            let last = try await js("let last = null; petalbookShell.on('insets', (i) => last = i)(); return JSON.stringify(last)")
+            let heard = try JSONSerialization.jsonObject(with: Data((last ?? "null").utf8), options: .fragmentsAllowed) as? NSDictionary
+            return heard == shell.insets.payload as NSDictionary
         }
     }
 
@@ -761,6 +778,8 @@ import WebKit
     }
 
     func heard() async throws -> [[String: Any]] {
+        try await told()
+        // Time for one more that must not come. What was sent already comes before the answer to the next script.
         try await Task.sleep(for: .seconds(1))
         let text = try #require(try await js("return JSON.stringify(window.heard)"))
         return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])

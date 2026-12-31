@@ -59,9 +59,8 @@ import Testing
     private var fetched: Int { server.asked.filter { $0.hasSuffix(".zip") }.count }
     private var onDisk: Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: base.path(percentEncoded: false))) ?? []) }
 
-    private func until(_ what: Comment, _ done: () -> Bool) async throws {
-        for _ in 0..<1200 where !done() { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(done(), what)
+    private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
+        try await eventually(what, at: place) { done() }
     }
 
     private func archive(_ text: String = "new") -> Data {

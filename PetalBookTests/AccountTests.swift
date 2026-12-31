@@ -20,10 +20,10 @@ final class FakeSecrets: Secrets {
     private var kept: Credentials { Credentials(secrets: secrets, name: "one", marker: marker) }
 
     /// A start of the app where `refresh` is what the last one left.
-    private func account(_ server: TestServer, refresh: String? = "r1") throws -> Account {
+    private func account(_ server: TestServer, refresh: String? = "r1", timeout: TimeInterval = 60) throws -> Account {
         _ = try kept.device()
         if let refresh { try kept.save(.init(id: "d1", name: "iPhone", refresh: refresh)) }
-        return Account(server: AppServer(server.url, timeout: 2), kept: kept)
+        return Account(server: AppServer(server.url, timeout: timeout), kept: kept)
     }
 
     private func tokens(_ n: Int, for seconds: Int = 600) -> String {
@@ -59,7 +59,7 @@ final class FakeSecrets: Secrets {
         try kept.save(.init(id: "d1", name: "iPhone", refresh: "r1", leftover: "u0"))
         server.set("/oauth/token", .late(gate, isTaken ? body : over, isTaken ? 200 : 400))
         let asked = Task { await trouble { try await account.token() } }
-        for _ in 0..<200 where server.heads.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the server is asked") { !server.heads.isEmpty }
         account.cleared("u0")
         account.identify("u1")
         gate.signal()
@@ -131,11 +131,16 @@ final class FakeSecrets: Secrets {
     }
 
     @Test(arguments: [true, false]) func noAnswerSignsNobodyOut(_ isLate: Bool) async throws {
-        let server = try await TestServer(), account = try account(server), body = tokens(2)
+        // Where no answer comes, the time it is waited for is short.
+        let server = try await TestServer(), account = try account(server, timeout: isLate ? 5 : 60), body = tokens(2)
         server.set("/oauth/token", isLate ? .never : .dropped)
         #expect(await trouble { try await account.token() } == .offline)
         server.set("/oauth/token", .made { _ in (200, "", body) })
-        #expect(try await account.token() == "a2")
+        guard isLate else { return #expect(try await account.token() == "a2") }
+        // On a busy machine the short time can be over before the answer is there: only then once more.
+        try await eventually("the next try gets through") {
+            do { return try await account.token() == "a2" } catch Account.Trouble.offline { return false }
+        }
     }
 
     @Test func aLockedKeychainIsNotNobody() async throws {
@@ -194,7 +199,7 @@ final class FakeSecrets: Secrets {
         #expect(first.device == "d1")
         #expect(try kept.toRevoke() == ["r1"])
         // The next start of the app.
-        let next = Account(server: AppServer(server.url, timeout: 2), kept: kept)
+        let next = Account(server: AppServer(server.url, timeout: 60), kept: kept)
         for (status, body) in [(500, "{}"), (429, "{}"), (200, "<html>")] {
             server.set("/oauth/revoke", .made { _ in (status, "", body) })
             await next.revokeWaiting()

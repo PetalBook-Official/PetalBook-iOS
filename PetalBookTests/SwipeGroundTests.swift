@@ -98,12 +98,12 @@ import WebKit
         setup.setURLSchemeHandler(Pages(), forURLScheme: "pages")
         let web = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: setup)
         web.underPageBackgroundColor = .black
-        func until(_ path: String) async throws {
-            try await pageLoaded(web) { web.backForwardList.currentItem?.url.path() == path }
+        func until(_ path: String, at place: SourceLocation = #_sourceLocation) async throws {
+            try await pageLoaded(web, at: place) { web.backForwardList.currentItem?.url.path() == path }
         }
-        func push(_ path: String) async throws {
+        func push(_ path: String, at place: SourceLocation = #_sourceLocation) async throws {
             _ = try await web.evaluateJavaScript("history.pushState(null, '', '\(path)'); 1")
-            try await until(path)
+            try await until(path, at: place)
         }
         let picture = UIImage(systemName: "key")?.cgImage
         try #require(picture != nil)
@@ -154,13 +154,14 @@ import WebKit
         ground.attach(to: web)
         swipe.now = .began
         ground.swiped(swipe)
+        // Time for the second try, which would be the one to stop it.
         try await Task.sleep(for: .milliseconds(50))
         #expect(swipe.stops == 0, "only a white ground is at stake")
         ground.hides(theEntryOnTheScreen: true)
         _ = try await web.evaluateJavaScript("history.pushState(null, '', '/b'); 1")
-        for _ in 0..<200 where web.backForwardList.backItem == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("there is a page to go back to") { web.backForwardList.backItem != nil }
         ground.swiped(swipe)
-        try await Task.sleep(for: .milliseconds(50))
+        try await eventually("the swipe is given up") { swipe.stops > 0 }
         #expect(swipe.isEnabled && swipe.stops == 1)
     }
 

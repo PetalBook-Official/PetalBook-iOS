@@ -221,19 +221,21 @@ import WebKit
     init() async throws {
         server = try await TestServer()
         var scene: UIWindowScene?
-        for _ in 0..<100 where scene == nil {
+        try await eventually("a scene is in front") {
             scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
-            if scene == nil { try await Task.sleep(for: .milliseconds(100)) }
+            return scene != nil
         }
         window = UIWindow(windowScene: try #require(scene))
         shell = Shell.make(server: server.url)
-        shell.page.webView.loadHTMLString("<meta name=viewport content='width=device-width, initial-scale=1'><title>sent</title>", baseURL: nil)
+        shell.page.webView.loadHTMLString("<meta name=viewport content='width=device-width, initial-scale=1'><title>sent</title>", baseURL: shell.page.addressToRetry)
         window.rootViewController = shell
         window.isHidden = false
         window.layoutIfNeeded()
-        for _ in 0..<200 where shell.page.webView.title != "sent" || shell.page.webView.isLoading { try await Task.sleep(for: .milliseconds(20)) }
-        // The new document's word arrives a moment later, and ends what was asked before it.
-        try await Task.sleep(for: .milliseconds(300))
+        let web = shell.page.webView
+        try await pageLoaded(web) { web.title == "sent" }
+        // The new document's word ends what was asked before it. It has arrived once a later one is answered.
+        _ = try await web.callAsyncJavaScript("try { await window.petalbookShell?.call('shell.info') } catch {}; return true", contentWorld: .page)
+        shell.sheetLimit = .seconds(180)
         shell.makeSheet = { [unowned self] in
             items = $0
             return UIActivityViewController(activityItems: $0, applicationActivities: nil)
@@ -335,7 +337,7 @@ import WebKit
     @Test func aNewDocumentEndsWhatIsBeingFetched() async throws {
         server.set("/api/spaces/s/files/a", .never)
         let asked = Task { await share(["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]) }
-        for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("the server is asked") { !server.asked.isEmpty }
         shell.bridge.documentEnds()
         #expect(await asked.value == "failed")
         #expect(sheet == nil)
@@ -346,8 +348,9 @@ import WebKit
         shell.present(UIViewController(), animated: false)
         let asked = Task { await share(payload) }
         if payload["files"] != nil {
-            for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            try await eventually("the server is asked") { !server.asked.isEmpty }
         }
+        // Time to come to the wait for the dialog. The app gives that wait up by itself, with the same answer.
         try await Task.sleep(for: .milliseconds(300))
         await happens()
         await close()
@@ -384,7 +387,7 @@ import WebKit
     @Test func signingOutEndsWhatIsBeingFetched() async throws {
         server.set("/api/spaces/s/files/a", .never)
         let asked = Task { await share(["files": [["path": "/api/spaces/s/files/a", "name": "a"]]]) }
-        for _ in 0..<200 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("the server is asked") { !server.asked.isEmpty }
         shell.page.scheme?.person += 1
         #expect(await asked.value == "failed")
         #expect(sheet == nil)

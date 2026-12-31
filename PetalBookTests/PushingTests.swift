@@ -17,6 +17,8 @@ import Testing
 actor FakePushNotices: PushNotices {
     var state = Reminders.Standing.on, answer = Reminders.Standing.on
     var asked = 0
+    /// How often it was asked how notices stand: once in each look of these tests.
+    var looks = 0
     /// Runs while the system is asked how notices stand, once.
     private var during: (@MainActor @Sendable () -> Void)?
     func whileStanding(_ work: @escaping @MainActor @Sendable () -> Void) { during = work }
@@ -24,6 +26,7 @@ actor FakePushNotices: PushNotices {
     func set(_ standing: Reminders.Standing, answer: Reminders.Standing = .on) { (state, self.answer) = (standing, answer) }
     func show(_ all: [ShownPush]) { list = all }
     func standing() async -> Reminders.Standing {
+        looks += 1
         if let work = during {
             during = nil
             await work()
@@ -73,7 +76,11 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         addresses.app = app
         return app
     }
-    func settle() async { for _ in 0..<50 { await Task.yield() }; try? await Task.sleep(for: .milliseconds(30)) }
+    /// The address that iOS answers with at once brings a second look, after the one that asked for it. Waits until that one
+    /// has asked how notices stand: what is left of it then waits for nothing.
+    func addressLooked(at place: SourceLocation = #_sourceLocation) async throws {
+        try await eventually("the look that the address brought", at: place) { await notices.looks >= 2 }
+    }
 }
 
 @MainActor struct PushingTests {
@@ -98,7 +105,7 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         // Asked of iOS at every start.
         #expect(world.addresses.registered == 2)
         app.registered(Data([0x0f]))
-        await world.settle()
+        try await eventually("the new address is told") { !world.server.asked.isEmpty }
         #expect(world.server.asked.first?.body?["address"] == "0f")
         #expect(world.server.methods() == ["PUT"])
         world.reminds = .init(asOf: "2027-01-15T08:00:00.123Z", until: at(1_800_000_000))
@@ -162,7 +169,7 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         _ = try await reminders.set(account, of: .account, asOf: "2027-01-15T08:00:00Z", asks: false)
         world.reminds = reminders.reminds()
         await app.look()
-        await world.settle()
+        try await world.addressLooked()
         #expect(world.server.asked.last?.body?["asOf"] != nil && world.server.asked.last?.body?["until"] == nil, "told none")
         _ = try await reminders.set([Reminder(id: "l", at: start + 600, title: "l", body: "", path: "/todos")], of: .local, asks: false)
         world.reminds = reminders.reminds()
@@ -191,12 +198,12 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         #expect(world.server.methods() == ["PUT"])
     }
 
-    @Test func withoutAnAnswerItIsTriedAgain() async {
+    @Test func withoutAnAnswerItIsTriedAgain() async throws {
         let app = world.start()
         // The first one also brings the address.
         world.server.answer = { nil }
         await app.look()
-        await world.settle()
+        try await eventually("the address is told, also without an answer") { world.server.asked.count == 2 }
         _ = world.server.methods()
         for one in [nil, answer(500), answer(426), answer(429), answer(409, "other")] {
             world.server.answer = { one }
@@ -276,10 +283,11 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         .init(identifier: identifier, id: id, at: world.now.addingTimeInterval(-age))
     }
 
-    @Test func aSignOutDestroysTheKeysAtOnceAndWithoutANetwork() async {
+    @Test func aSignOutDestroysTheKeysAtOnceAndWithoutANetwork() async throws {
         world.reminds = .init(asOf: "2027-01-15T08:00:00Z", until: at(100))
         let app = world.start()
         await app.look()
+        try await world.addressLooked()
         _ = world.server.methods()
         await world.notices.show([shown("n1", "a")])
         world.server.answer = { nil }
@@ -287,8 +295,7 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         // Before anything else has run.
         #expect(world.store.keys == nil && world.addresses.unregistered == 1)
         #expect(app.until == nil && world.kept.state.of == nil && world.kept.state.told == nil)
-        await world.settle()
-        #expect(await world.notices.list.isEmpty)
+        try await eventually("the notices that are shown are taken away") { await world.notices.list.isEmpty }
         #expect(world.server.asked.isEmpty)
         world.who = .nobody
         await app.look()
@@ -318,11 +325,11 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         #expect(world.kept.state.of == nil && world.kept.state.told == nil && world.store.keys == nil)
     }
 
-    @Test func aSignInThatEndedElsewhereClearsAtTheNextLook() async {
+    @Test func aSignInThatEndedElsewhereClearsAtTheNextLook() async throws {
         let app = world.start()
         await app.look()
         // What the address brought is over, and the app has ended.
-        await world.settle()
+        try await world.addressLooked()
         world.who = .nobody
         await world.start().look()
         #expect(world.store.keys == nil)
@@ -378,11 +385,11 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
     }
 
     /// 1. Another person signs in over the sign-in while the system or the server is asked.
-    @Test func nothingOfTheOneBeforeIsSentOrKeptForTheOneNow() async {
+    @Test func nothingOfTheOneBeforeIsSentOrKeptForTheOneNow() async throws {
         var app = world.start()
         await app.look()
         // What the address brought is over.
-        await world.settle()
+        try await world.addressLooked()
         _ = world.server.methods()
         world.reminds = .init(asOf: "2027-01-15T08:00:00Z", until: at(100))
         await world.notices.whileStanding { self.world.who = .somebody(device: "d2", turn: 2) }
@@ -421,11 +428,11 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
     }
 
     /// 5. A phone that sends no `asOf` reminds of nothing of the account's itself.
-    @Test func registeredWithoutATimeOfTheListThePhoneLeavesAllToTheServer() async {
+    @Test func registeredWithoutATimeOfTheListThePhoneLeavesAllToTheServer() async throws {
         let app = world.start()
         world.server.answer = { nil }
         await app.look()
-        await world.settle()
+        try await eventually("the address is told, also without an answer") { world.server.asked.count == 2 }
         #expect(app.until == nil)
         world.server.answer = { self.answer(204) }
         await app.look()
@@ -508,7 +515,7 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         let kept = Credentials(secrets: FakeSecrets(), name: "one", marker: marker)
         _ = try kept.device()
         try kept.save(.init(id: "d1", name: "iPhone", refresh: "r1"))
-        let app = AppServer(server.url, timeout: 2), account = Account(server: app, kept: kept)
+        let app = AppServer(server.url, timeout: 60), account = Account(server: app, kept: kept)
         return (account, AccountPushServer(server: app, account: account))
     }
 
@@ -531,7 +538,7 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         server.set("/oauth/token", .made { _ in (200, "", body) })
         server.set("/api/app/push", .late(gate, "", 204))
         let asked = Task { await push.send("PUT", [:], turn: account.turn)?.status }
-        for _ in 0..<200 where !server.asked.contains("/api/app/push") { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the server is asked") { server.asked.contains("/api/app/push") }
         try account.signOut()
         gate.signal()
         #expect(await asked.value == nil)

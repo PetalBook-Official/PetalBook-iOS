@@ -71,8 +71,7 @@ import UIKit
             #expect(shell.tabBar.transform == (shown ? .identity : CGAffineTransform(translationX: covered ? -width / 3 : width, y: 0)))
             #expect(shell.tabBar.mask?.frame.maxX == (covered ? shown ? width : width / 3 : nil))
             #expect(shell.tabBar.isUserInteractionEnabled == shown)
-            try await Task.sleep(for: .milliseconds(900))
-            #expect(shell.tabBar.mask == nil && shell.tabBar.isHidden != shown)
+            try await eventually("the bar is where it was going") { (shell.tabBar.layer.animationKeys() ?? []).isEmpty && shell.tabBar.mask == nil && shell.tabBar.isHidden != shown }
             #expect(!shown || shell.tabBar.transform.isIdentity)
         }
     }
@@ -88,18 +87,20 @@ import UIKit
         defer { window.isHidden = true }
         guard window.bounds.width < ShellRules.wide else { return }
         func goes(_ shown: Bool, _ how: PageMotion.How? = nil) {
-            shell.pageMotion = how.map { PageMotion(how: $0, began: Date.now.timeIntervalSince1970 * 1000, duration: 2000) }
+            shell.pageMotion = how.map { PageMotion(how: $0, began: Date.now.timeIntervalSince1970 * 1000, duration: 20_000) }
             shell.set(NavBar(active: "home", visible: shown, unread: 0, canCreate: true))
         }
         goes(true)
-        try await Task.sleep(for: .milliseconds(100))
+        try await eventually("the bar is drawn") { shell.tabBar.layer.presentation() != nil }
         goes(false, .open)
-        let cut = try #require(shell.tabBar.mask)
-        try await Task.sleep(for: .milliseconds(300))
-        let width = shell.tabBar.bounds.width, edge = try #require(cut.layer.presentation()).frame.maxX
+        let cut = try #require(shell.tabBar.mask), width = shell.tabBar.bounds.width
+        // Slowed down far, so that even a slow machine finds the edge on its way.
+        try await eventually("the edge is well on its way") { (cut.layer.presentation()?.frame.maxX ?? width) < width - 40 }
+        let edge = try #require(cut.layer.presentation()).frame.maxX
         #expect(edge < width - 1 && edge > width / 3 + 1)
         goes(true, .back)
         #expect(shell.tabBar.mask === cut)
+        // A moment of the way back, in which a jump would be seen.
         try await Task.sleep(for: .milliseconds(50))
         #expect(try #require(cut.layer.presentation()).frame.maxX < width - 1, "it did not jump")
     }
@@ -118,11 +119,12 @@ import UIKit
         let window = UIWindow(windowScene: scene), box = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         window.isHidden = false
         window.addSubview(box)
-        try await Task.sleep(for: .milliseconds(200))
+        try await eventually("the box is drawn") { box.layer.presentation() != nil }
         let curve = [0.3, 0.35, 0.1, 1], ms = 2000.0, start = Date.now.timeIntervalSince1970 * 1000 - late * ms
         let animator = try #require(PageMotion(began: start, duration: ms, curve: curve).animator { box.transform.ty = 1000 })
         animator.startAnimation()
         for _ in 0..<8 {
+            // A look along the way. It is compared with the time at which it is taken, however late that is.
             try await Task.sleep(for: .milliseconds(150))
             let time = min(1, (Date.now.timeIntervalSince1970 * 1000 - start) / ms), place = Double(box.layer.presentation()?.transform.m42 ?? 0) / 1000
             #expect(abs(place - bezier(curve, time)) < 0.06, "at \(time)")

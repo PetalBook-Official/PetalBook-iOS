@@ -7,9 +7,8 @@ struct WebPageTests {
     // Nothing listens on this port, so every load fails at once.
     let origin = Origin("http://localhost:9")!
 
-    private func until(_ what: Comment, _ done: () -> Bool) async throws {
-        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(done(), what)
+    private func until(_ what: Comment, at place: SourceLocation = #_sourceLocation, _ done: () -> Bool) async throws {
+        try await eventually(what, at: place) { done() }
     }
 
     @Test func theSystemRowAboveTheKeyboardIsRemoved() {
@@ -29,6 +28,8 @@ struct WebPageTests {
     @Test func theFailureStaysUntilThereIsSomethingToShow() async throws {
         let page = WebPageModel(origin: origin)
         try await until("the first load fails") { page.failed }
+        // Longer than `eventually` waits: what ends a try here is the failure.
+        page.limits.load = .seconds(600)
         page.tryAgain()
         #expect(page.failed && page.isTrying)
         try await until("the second load fails") { !page.isTrying }
@@ -79,8 +80,8 @@ struct WebPageTests {
         let page = WebPageModel(origin: origin, openExternal: { opened.append($0) })
         try await until("the first load fails") { page.failed }
         page.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        page.webView.loadHTMLString("<p>a", baseURL: nil)
-        try await Task.sleep(for: .seconds(1))
+        page.webView.loadHTMLString("<title>opens</title><p>a", baseURL: origin.url)
+        try await pageLoaded(page.webView) { page.webView.title == "opens" }
         _ = try? await page.webView.evaluateJavaScript("window.open('https://example.org/b', '_blank', 'noopener'); 1")
         try await until("the address reaches the system") { !opened.isEmpty }
         #expect(opened.map(\.absoluteString) == ["https://example.org/b"])
