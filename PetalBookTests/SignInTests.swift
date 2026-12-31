@@ -953,7 +953,13 @@ private final class SignInServer: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await app.run(Self.left)?.contains("pb.space") == true)
         #expect(app.account.leftover == "u1")
+        let file = app.folder.appending(path: "tmp/x/report.pdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
         let next = try await App(server, after: app, written: .milliseconds(10))
+        #expect(!FileManager.default.fileExists(atPath: file.path()))
+        // What is still on its way is for the one before.
+        #expect(next.scheme.person == 1)
         #expect(try await next.run(Self.left)?.contains("pb.space") == false)
         try await eventually("nothing of the one before is left") { next.account.leftover == nil }
     }

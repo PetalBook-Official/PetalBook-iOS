@@ -24,6 +24,8 @@ enum PlaceKind: String, Sendable { case local, account }
     /// Where each was left.
     @ObservationIgnored private var left: [PlaceKind: URL] = [:]
     @ObservationIgnored private var isMoving = false
+    /// The files that a page gave wait here, not with the page.
+    @ObservationIgnored private lazy var offers = FileOffers(owner: self) { [weak self] in self?.shell.page.webView.window?.rootViewController }
 
     /// Begins in the place that was used last.
     init(server: URL = Origin.current.url, defaults: UserDefaults = .standard, folder: URL = LocalFolder.standard, localStore: WKWebsiteDataStore? = nil,
@@ -59,6 +61,8 @@ enum PlaceKind: String, Sendable { case local, account }
         if isLocal { account.goesOnWithoutPage() }
         shell = isLocal ? local.page() : account.page(hasPlaces: LocalKeeper.isOn)
         shell.bridge.places = self
+        shell.page.offers = offers
+        account.clearing.offers = offers
         account.scheme.localEngine = { [weak local] in LocalKeeper.isOn ? await local?.keeper.forAccount() : nil }
         account.window = { [weak self] in self?.shell.viewIfLoaded?.window }
         interface.watch([account.scheme, local.scheme]) { [weak self] in self?.shell }
@@ -197,6 +201,7 @@ enum PlaceKind: String, Sendable { case local, account }
             new = account.page(at: next, hasPlaces: true)
         }
         new.bridge.places = self
+        new.page.offers = offers
         shown = kind
         shell = new
         Self.log.debug("the move ends: \(kind.rawValue, privacy: .public)")

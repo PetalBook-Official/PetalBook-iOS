@@ -145,10 +145,16 @@ import WebKit
     func pageGoes() { filesOfAccount = Set((try? FileManager.default.contentsOfDirectory(atPath: temporary.path(percentEncoded: false))) ?? []) }
     func pageComes() { filesOfAccount = nil }
 
+    /// The files that wait to be offered, in whichever place.
+    weak var offers: FileOffers?
+
     /// Files that were fetched, shown or sent.
     func clearFiles() {
+        // Also one that came after the account's page went.
+        offers?.remove(of: .account)
+        let others = offers?.folders(of: .local) ?? []
         for file in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
-        where filesOfAccount?.contains(file.lastPathComponent) != false {
+        where filesOfAccount?.contains(file.lastPathComponent) != false && !others.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
     }

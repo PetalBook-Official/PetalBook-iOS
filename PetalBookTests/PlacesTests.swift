@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import WebKit
 @testable import PetalBook
@@ -102,14 +103,17 @@ extension EngineTests {
             let store = WKWebsiteDataStore.nonPersistent()
             let notices = FakeNotices()
             let kept = URL.temporaryDirectory.appending(path: "reminders-\(UUID().uuidString)", directoryHint: .isDirectory)
+            /// Of these places alone: a sign-out clears all of it.
+            let temporary = URL.temporaryDirectory.appending(path: "places-files-\(UUID().uuidString)", directoryHint: .isDirectory)
             var reminders: Reminders { Reminders(folder: kept, notices: notices) }
             var defaults: UserDefaults { UserDefaults(suiteName: name)! }
 
-            func start() -> Places { Places(server: URL(string: "http://127.0.0.1:1")!, defaults: defaults, folder: folder, localStore: store, reminders: reminders) }
+            func start() -> Places { Places(server: URL(string: "http://127.0.0.1:1")!, defaults: defaults, folder: folder, localStore: store, reminders: reminders, temporary: temporary) }
             func clear() {
                 UserDefaults.standard.removePersistentDomain(forName: name)
                 try? FileManager.default.removeItem(at: folder)
                 try? FileManager.default.removeItem(at: kept)
+                try? FileManager.default.removeItem(at: temporary)
             }
         }
 
@@ -169,6 +173,103 @@ extension EngineTests {
             // The account's page reads them, to copy them, and changes nothing there.
             #expect(try await run("return String((await fetch('/device/local/api/spaces')).status)", web) == "200")
             #expect(try await run("return String((await fetch('/device/local/api/spaces', { method: 'POST', body: '{}' })).status)", web) == "404")
+            await places.close()
+        }
+
+        /// The app's window with these places, and what is offered in it.
+        @MainActor private final class Screen {
+            let window: UIWindow
+            private let host: UIHostingController<PlaceView>
+
+            init(_ places: Places) throws {
+                host = UIHostingController(rootView: PlaceView(places: places))
+                window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+                window.rootViewController = host
+                window.isHidden = false
+            }
+
+            isolated deinit {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+
+            var picker: UIDocumentPickerViewController? {
+                guard let shown = host.presentedViewController as? UIDocumentPickerViewController, !shown.isBeingPresented, !shown.isBeingDismissed else { return nil }
+                return shown
+            }
+
+            func cancel(_ picker: UIDocumentPickerViewController) async {
+                await withCheckedContinuation { done in host.dismiss(animated: false) { done.resume() } }
+                picker.delegate?.documentPickerWasCancelled?(picker)
+            }
+        }
+
+        /// A file in a folder of its own, as the page gave it.
+        private func file(_ name: String, _ device: Device) throws -> URL {
+            let folder = device.temporary.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: name)
+            try Data(name.utf8).write(to: file)
+            return file
+        }
+
+        private func isThere(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+
+        private func go(_ places: Places, to kind: PlaceKind) async throws {
+            try await places.open(kind)
+            try await until("the other place is shown") { places.shown == kind }
+        }
+
+        /// One is asked about and one waits as the person goes to the other place: neither is lost with the page.
+        @Test(.enabled(if: LocalKeeper.isOn)) func whatWaitsIsStillOfferedInTheOtherPlace() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let places = device.start(), screen = try Screen(places)
+            try await until("the page is in the window") { places.shell.page.webView.window != nil }
+            for kind in [PlaceKind.local, .account] {
+                let files = try ["a", "b"].map { try file("\($0).txt", device) }
+                for file in files { places.shell.page.kept(file) }
+                try await until("the first is offered") { screen.picker != nil }
+                try await go(places, to: kind)
+                for file in files {
+                    try await until("\(file.lastPathComponent) is offered") { screen.picker != nil || !isThere(file) }
+                    try #require(isThere(file), "lost on the way to \(kind)")
+                    await screen.cancel(try #require(screen.picker))
+                    try await until("answered, it is removed") { !isThere(file) }
+                }
+                // Once.
+                try await Task.sleep(for: .seconds(1))
+                #expect(screen.picker == nil)
+            }
+            await places.close()
+        }
+
+        /// What a sign-out clears is not shown to whoever is next, wherever the app is; and the files of the device are not the account's.
+        @Test(.enabled(if: LocalKeeper.isOn)) func aSignOutTakesTheAccountsFilesThatWaitAndNoOthers() async throws {
+            let device = Device()
+            defer { device.clear() }
+            let places = device.start(), screen = try Screen(places)
+            try await until("the page is in the window") { places.shell.page.webView.window != nil }
+            let old = places.shell.page, early = try file("early.txt", device), late = try file("late.txt", device)
+            old.kept(early)
+            try await go(places, to: .local)
+            // Its download was still under way.
+            old.kept(late)
+            try await until("it is offered") { screen.picker != nil }
+            let first = try #require(screen.picker), own = try file("own.txt", device)
+            places.shell.page.kept(own)
+            places.account.clearing.clearFiles()
+            #expect(!isThere(early) && !isThere(late) && isThere(own))
+            try await until("the window for it goes, and that for the other file comes") { screen.picker.map { $0 !== first } == true }
+            // Also with the account's page shown.
+            try await go(places, to: .account)
+            places.account.clearing.clearFiles()
+            #expect(isThere(own))
+            try await until("it is offered") { screen.picker != nil }
+            await screen.cancel(try #require(screen.picker))
+            try await until("answered, it is removed") { !isThere(own) }
+            try await Task.sleep(for: .seconds(1))
+            #expect(screen.picker == nil)
             await places.close()
         }
 

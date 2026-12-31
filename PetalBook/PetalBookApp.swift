@@ -59,7 +59,7 @@ struct PetalBookApp: App {
 }
 
 /// The page of the place that is shown. Another place has another page, and nothing of the one before.
-private struct PlaceView: View {
+struct PlaceView: View {
     let places: Places
 
     var body: some View {
