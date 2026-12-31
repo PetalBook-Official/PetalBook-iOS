@@ -96,6 +96,8 @@ import XCTest
             throw XCTSkip("sign in first: node tools/engine/accept.mjs <simulator> read")
         }
         try await until("the copy") { try await self.unsent().hasSuffix(" 0") }
+        // The sign-in was a script's: until the page has once heard who it is, it opens nothing without a network.
+        try await until("the person") { try await self.page("return Object.keys(localStorage).some((k) => k.startsWith('pb.known.')) ? 1 : 0").contains("1") }
         _ = try await ask("network?on=0")
         let title = "By hand \(Int.random(in: 1000...9999))"
         try await page("""
