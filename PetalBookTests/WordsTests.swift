@@ -4,12 +4,46 @@ import UIKit
 @testable import PetalBook
 
 @MainActor @Suite(.serialized) struct WordsTests {
-    @Test(arguments: [("zh-CN", "zh-Hans"), ("zh-Hans-CN", "zh-Hans"), ("zh", "zh-Hans"), ("en-US", "en"), ("en-GB", "en")])
+    @Test(arguments: [("zh-CN", "zh-Hans"), ("zh-Hans-CN", "zh-Hans"), ("zh", "zh-Hans"), ("en-US", "en"), ("en-GB", "en"),
+                      ("zh-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh-MO", "zh-Hant"), ("zh-Hant", "zh-Hant"), ("zh-Hant-HK", "zh-Hant"),
+                      ("zh-SG", "zh-Hans"), ("zh-Hans-HK", "zh-Hans")])
     func theWebsLanguageIsKept(_ tag: String, _ own: String) throws {
         let defaults = try #require(UserDefaults(suiteName: "words"))
         defer { defaults.removePersistentDomain(forName: "words") }
         #expect(Words.use(tag, in: defaults))
         #expect(Words.localization(in: defaults) == own)
+    }
+
+    /// What the system gives the app where the person never chose a language in it.
+    @Test(arguments: [("zh-Hant-TW", "zh-Hant"), ("zh-Hant-HK", "zh-Hant"), ("zh-Hant-MO", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh-Hans-CN", "zh-Hans"), ("en-HK", "en")])
+    func theSystemsLanguageHasItsWords(_ tag: String, _ own: String) {
+        #expect(Bundle.preferredLocalizations(from: Bundle.main.localizations.filter { $0 != "Base" }, forPreferences: [tag]).first == own)
+    }
+
+    /// Every word there is in one of the app's languages is there in each, with the same places to fill.
+    @Test(arguments: ["Localizable", "InfoPlist"]) func eachLanguageHasEveryWord(_ table: String) throws {
+        func words(_ own: String) throws -> [String: String] {
+            let file = try #require(Bundle.main.url(forResource: table, withExtension: "strings", subdirectory: nil, localization: own))
+            return try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: String])
+        }
+        let simplified = try words("zh-Hans"), traditional = try words("zh-Hant")
+        #expect(!simplified.isEmpty && simplified.keys.sorted() == traditional.keys.sorted())
+        let places = /%(\d+\$)?(@|lld|ld|d)/
+        for (key, word) in traditional {
+            #expect(!word.trimmingCharacters(in: .whitespaces).isEmpty, "\(key)")
+            #expect(word.matches(of: places).map { String($0.output.0) } == (simplified[key] ?? "").matches(of: places).map { String($0.output.0) }, "\(key)")
+        }
+        // The words themselves, not the ones of the other Chinese once more.
+        #expect(traditional != simplified)
+    }
+
+    @Test func aNameOfTheBarIsTheNearestThereIs() {
+        let all = ["en-US": "Search", "zh-CN": "搜索", "zh-TW": "搜尋"], older = all.filter { $0.key != "zh-TW" }
+        #expect(NavEntry.title(all, in: "zh-Hant") == "搜尋")
+        #expect(NavEntry.title(older, in: "zh-Hant") == "搜索")
+        #expect(NavEntry.title(all, in: "zh-Hans") == "搜索")
+        #expect(NavEntry.title(all, in: "en") == "Search")
+        #expect(NavEntry.title([:], in: "zh-Hant") == nil)
     }
 
     @Test func withoutWordsInItTheSystemDecides() throws {

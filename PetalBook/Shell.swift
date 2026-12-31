@@ -34,8 +34,12 @@ struct NavEntry: Decodable {
         return ((try? JSONDecoder().decode([NavEntry].self, from: data)) ?? []).sorted { $0.order < $1.order }
     }
 
-    @MainActor var title: String {
-        label[Words.localization().hasPrefix("zh") ? "zh-CN" : "en-US"] ?? id
+    @MainActor var title: String { Self.title(label, in: Words.localization()) ?? id }
+
+    /// An interface that has no names in Traditional Chinese has them in Simplified.
+    static func title(_ label: [String: String], in own: String) -> String? {
+        let tags = own == "zh-Hant" ? ["zh-TW", "zh-CN"] : own.hasPrefix("zh") ? ["zh-CN"] : []
+        return (tags + ["en-US"]).lazy.compactMap { label[$0] }.first
     }
 }
 

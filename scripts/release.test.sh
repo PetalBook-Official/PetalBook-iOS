@@ -79,7 +79,7 @@ program() {
 program "$out/notices"
 # <server> <name> <writes> [more code]: the app of one configuration.
 build() {
-  rm -rf "$app"; mkdir -p "$app/vendor-web/assets" "$app/zh-Hans.lproj"
+  rm -rf "$app"; mkdir -p "$app/vendor-web/assets" "$app/zh-Hans.lproj" "$app/zh-Hant.lproj"
   touch "$app/vendor-web/index.html" "$app/Assets.car"
   echo plain > "$app/vendor-web/assets/index.js"
   program "$app/PetalBook" "const char *first = \"first\"; const char *server = \"$1\"; ${4-}"
@@ -98,6 +98,7 @@ build() {
     "NSExtension:NSExtensionPointIdentifier string com.apple.usernotifications.service"; do set_extension "Add :$entry"; done
   for key in NSCameraUsageDescription NSMicrophoneUsageDescription; do
     /usr/libexec/PlistBuddy -c "Add :$key string c" "$app/zh-Hans.lproj/InfoPlist.strings" >/dev/null
+    /usr/libexec/PlistBuddy -c "Add :$key string c" "$app/zh-Hant.lproj/InfoPlist.strings" >/dev/null
   done
 }
 release() { build https://web.petalbook.app PetalBook NO; }
@@ -149,6 +150,7 @@ release; set_plist "Set :UIBackgroundModes:0 audio"; bad "background modes are [
 release; set_plist "Delete :UIBackgroundModes"; bad "remote-notification is missing" release $all
 release; set_plist "Delete :NSCameraUsageDescription"; bad "differ from InfoPlist.xcstrings: NSCameraUsageDescription" release $all
 release; rm "$app/zh-Hans.lproj/InfoPlist.strings"; bad "missing in zh-Hans" release $all
+release; rm "$app/zh-Hant.lproj/InfoPlist.strings"; bad "missing in zh-Hant" release $all
 release; rm "$app/PrivacyInfo.xcprivacy"; bad "no privacy manifest" release $all
 release; plutil -replace NSPrivacyTracking -bool true "$app/PrivacyInfo.xcprivacy"; bad "declares tracking" release $all
 release; set_plist "Set :PBEngineWrites YES"; bad "PBEngineWrites is 'YES'" release $all
