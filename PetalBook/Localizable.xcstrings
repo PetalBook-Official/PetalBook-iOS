@@ -8,12 +8,24 @@
             "state": "translated",
             "value": "返回"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
         }
       }
     },
     "Cancel": {
       "localizations": {
         "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "取消"
@@ -28,6 +40,12 @@
             "state": "translated",
             "value": "正在加载"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入"
+          }
         }
       }
     },
@@ -38,12 +56,24 @@
             "state": "translated",
             "value": "此处不可用"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此處不可用"
+          }
         }
       }
     },
     "OK": {
       "localizations": {
         "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "好"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "好"
@@ -58,6 +88,12 @@
             "state": "translated",
             "value": "无法加载页面。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法載入頁面。"
+          }
         }
       }
     },
@@ -67,6 +103,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試"
           }
         }
       }
@@ -78,6 +120,12 @@
             "state": "translated",
             "value": "此设备上的内容由更新版本的应用保存。请更新应用后再打开。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置上的內容由較新版本的應用程式儲存。請更新應用程式後再開啟。"
+          }
         }
       }
     },
@@ -87,6 +135,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开此设备上的页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟此裝置上的頁面"
           }
         }
       }
@@ -98,6 +152,12 @@
             "state": "translated",
             "value": "前往账户"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往帳號"
+          }
         }
       }
     },
@@ -107,6 +167,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法打开。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法開啟。請重試。"
           }
         }
       }
@@ -118,6 +184,12 @@
             "state": "translated",
             "value": "无法打开：此设备上的空间不足。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法開啟：此裝置上的空間不足。"
+          }
         }
       }
     },
@@ -127,6 +199,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "退出登录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登出"
           }
         }
       }
@@ -138,6 +216,12 @@
             "state": "translated",
             "value": "也可以退出登录，这些内容会保留在此设备上。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "也可以登出，這些內容會保留在此裝置上。"
+          }
         }
       }
     },
@@ -148,6 +232,12 @@
             "state": "translated",
             "value": "保留内容并退出"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留內容並登出"
+          }
         }
       }
     },
@@ -157,6 +247,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "操作失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作失敗"
           }
         }
       }
