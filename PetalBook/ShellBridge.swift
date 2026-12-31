@@ -13,18 +13,22 @@ import WebKit
         var all = ["shell.info", "link.openExternal", "theme.set", "theme.colors", "language.set", "app.ready", "app.shown", "statusbar.share", "nav.layers", "share.open"]
         if place == .account { all += account + copies }
         if hasPlaces { all += ofPlaces + ofReminders }
+        // In every build: notices are pushed to it with places or without.
+        if place == .account { all += ofPush }
         if !NavEntry.all.isEmpty { all += ["nav.bar", "nav.page", "menu.choose"] }
         return all
     }
     nonisolated static func events(in place: PlaceKind, hasPlaces: Bool) -> [String] {
         var all = ["nav.select", "nav.back", "insets", "keyboard", "keyboard.hardware", "app.state"]
-        if hasPlaces { all.append("nav.open") }
+        if hasPlaces || place == .account { all.append("nav.open") }
         if place == .account { all.append("account.changed") }
+        if place == .account { all.append("notices.changed") }
         if place == .account, EngineKeeper.isOn { all.append("copies.changed") }
         return all
     }
     private static let ofPlaces = ["places.list", "places.open"]
     private static let ofReminders = ["reminders.set", "reminders.settings"]
+    private static let ofPush = ["push.state", "push.enable", "notices.keep"]
     /// Of the spaces kept on this device.
     private static let copies = EngineKeeper.isOn ? ["copies.set", "copies.export", "account.signOut.export", "account.signOut.everything", "account.signOut.leave"] : []
     private static let account = ["account.signIn", "account.renew", "account.reauthenticate", "account.signOut", "account.signOut.keep", "unsent.changed", "signin.external", "signin.finish"]
@@ -132,6 +136,7 @@ import WebKit
             }
             if Self.ofPlaces.contains(name) { return (["result": try await answerOfPlaces(name, payload)], nil) }
             if Self.ofReminders.contains(name) { return (["result": try await answerOfReminders(name, payload)], nil) }
+            if Self.ofPush.contains(name) { return (["result": try await answerOfPush(name, payload, places?.pushing)], nil) }
             if Self.copies.contains(name) { return (["result": try await answerOfCopies(name, payload)], nil) }
             return (["result": Self.account.contains(name) ? try await answerOfAccount(name, payload) : try answer(name, payload)], nil)
         } catch {
@@ -189,6 +194,7 @@ import WebKit
             if let shell { shell.set(palette) } else { Look.shared.take(palette) }
         case "language.set":
             guard let tag = payload["tag"] as? String, Words.use(tag) else { throw Refusal.denied }
+            PushCategories.register()
             shell?.nameEntries()
         case "statusbar.share":
             guard let on = Self.bool(payload["on"]) else { throw Refusal.denied }
@@ -203,6 +209,7 @@ import WebKit
             shell?.pageIsShown = true
             shell?.opening?.shown()
             shell?.page.hasSomethingToShow()
+            if place == .account { places?.look() }
         case Self.starts:
             starting = true
             sentKeyboard = 0
@@ -335,8 +342,31 @@ import WebKit
             return NSNull()
         }
         guard let list = Reminder.read(payload["items"]), payload["ask"] == nil || Self.bool(payload["ask"]) != nil else { throw Refusal.denied }
-        let notices = try await places.reminders.set(list, of: place, asks: Self.bool(payload["ask"]) == true)
+        // Of the account's list alone: the server says nothing of the local place's.
+        var asOf: String?
+        if place == .account, let value = payload["asOf"], !(value is NSNull) {
+            guard let text = Reminder.asOf(value) else { throw Refusal.denied }
+            asOf = text
+        }
+        let notices = try await places.reminders.set(list, of: place, asOf: asOf, asks: Self.bool(payload["ask"]) == true)
         return ["notices": notices.rawValue, "exact": true] as [String: Any]
+    }
+
+    /// The page never sees an address or a key.
+    func answerOfPush(_ name: String, _ payload: [String: Any], _ pushing: Pushing?) async throws -> Any {
+        guard place == .account else { throw Refusal.unsupported }
+        switch name {
+        case "push.state":
+            return ["state": await pushing?.state() ?? "unavailable"]
+        case "push.enable":
+            return ["state": await pushing?.enable() ?? "unavailable"]
+        case "notices.keep":
+            guard let unread = payload["unread"] as? [String], unread.count <= 100, unread.allSatisfy(Pushed.isID) else { throw Refusal.denied }
+            await pushing?.keep(Set(unread))
+            return NSNull()
+        default:
+            throw Refusal.unsupported
+        }
     }
 
     func answerOfCopies(_ name: String, _ payload: [String: Any]) async throws -> Any {

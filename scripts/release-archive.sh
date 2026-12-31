@@ -27,12 +27,7 @@ sh scripts/hide-server.sh xcodebuild archive -project PetalBook.xcodeproj -schem
   -archivePath "$archive" -derivedDataPath build/release -quiet \
   MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" CODE_SIGNING_ALLOWED=NO "$@"
 app="$archive/Products/Applications/PetalBook.app"
-[ ! -e "$app/PlugIns" ] && [ ! -e "$app/Extensions" ] || fail "the app holds extensions, which the scripts of a release cannot sign yet"
-# What the app asks of the system is in no unsigned app, and the export takes it from the signature that is there. So the app gets
-# one in nobody's name ("ad hoc"), which no iPhone and no store accepts.
-rights=$(mktemp)
-trap 'rm -f "$rights"' EXIT
-sed "s/\$(SERVER_HOST)/$host/" Config/PetalBook.entitlements > "$rights"
-codesign --force --sign - --entitlements "$rights" --generate-entitlement-der "$app"
+# In nobody's name, the extension and then the app: scripts/release-adhoc.sh says why.
+sh scripts/release-adhoc.sh "$app" "$host"
 python3 -I scripts/check-archive.py "$kind" "$archive" "$version" "$build"
 echo "Archived, and signed in nobody's name: $archive"

@@ -364,6 +364,9 @@ import WebKit
         return await task.value
     }
 
+    /// No sign-in is being finished: the page is not in the middle of one.
+    var isFinished: Bool { finishing == nil && !isBetween }
+
     /// The page is in a sign-in that is not finished: what is in its cookies is not this account's. Also when the server has
     /// forgotten the sign-in, until the page has another session.
     var isBetween: Bool { scheme.signInSession != nil && scheme.signInSession == scheme.cookies.session?.value }

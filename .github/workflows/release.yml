@@ -183,6 +183,7 @@ jobs:
           DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
           DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          PROVISIONING_PROFILE_NOTICES: ${{ secrets.PROVISIONING_PROFILE_NOTICES }}
           TEST_SERVER: ${{ secrets.TEST_SERVER }}
           ASC_KEY: ${{ secrets.ASC_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -191,7 +192,7 @@ jobs:
           missing=
           # A release does not look at the test server.
           [ "$PRERELEASE" = false ] || [ -n "$TEST_SERVER" ] || missing=" TEST_SERVER"
-          for name in DISTRIBUTION_CERTIFICATE DISTRIBUTION_CERTIFICATE_PASSWORD PROVISIONING_PROFILE ASC_KEY ASC_KEY_ID ASC_ISSUER_ID; do
+          for name in DISTRIBUTION_CERTIFICATE DISTRIBUTION_CERTIFICATE_PASSWORD PROVISIONING_PROFILE PROVISIONING_PROFILE_NOTICES ASC_KEY ASC_KEY_ID ASC_ISSUER_ID; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::Nothing was signed or uploaded. The environment \"release\" has no secret:$missing. See docs/release.md, then run this job again."; exit 1; }
@@ -238,6 +239,7 @@ jobs:
           DISTRIBUTION_CERTIFICATE: ${{ secrets.DISTRIBUTION_CERTIFICATE }}
           DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.DISTRIBUTION_CERTIFICATE_PASSWORD }}
           PROVISIONING_PROFILE: ${{ secrets.PROVISIONING_PROFILE }}
+          PROVISIONING_PROFILE_NOTICES: ${{ secrets.PROVISIONING_PROFILE_NOTICES }}
           TESTERS_SERVER: ${{ secrets.TEST_SERVER }}
           VERSION: ${{ steps.version.outputs.version }}
           BUILD: ${{ steps.files.outputs.build }}

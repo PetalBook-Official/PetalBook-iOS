@@ -9,6 +9,7 @@ testflight, test
 --store   it has to be signed for the App Store. Without it a missing or another signature is only said
 
 What the app may hold comes from this repository: Config/, PetalBook/PrivacyInfo.xcprivacy and PetalBook/InfoPlist.xcstrings.
+What the app and its extension for notices may ask of the system, and which keychain group each has, is written here.
 Everything that is wrong is said, not only the first thing. It changes nothing.
 """
 import json
@@ -23,6 +24,17 @@ ROOT = Path(__file__).resolve().parent.parent
 # Written here as well as in build/server.json and Config/Base.xcconfig: whoever changes the server changes it here too.
 OFFICIAL = 'https://web.petalbook.app'
 BUNDLE = 'app.petalbook.ios'
+# The one extension: it puts into a pushed notice who and what, which were sealed for this device.
+EXTENSION = 'app.petalbook.ios.push'
+EXTENSION_PATH = 'PlugIns/PetalBookNotices.appex'
+EXTENSION_POINT = 'com.apple.usernotifications.service'
+# The keychain group of the keys for notices: all that the extension may read. The app's own group, named as the app, holds the
+# sign-in. It stands first, as an item that names no group goes to the first.
+PUSH_GROUP = 'app.petalbook.push'
+# Comes before a group in a signature and in Info.plist: the team's prefix, or nothing where no team signed.
+PREFIX = r'([A-Z0-9]+\.)?'
+# Of the engine, which only the app has: a Go program or library has both.
+ENGINE_MARKS = [b'runtime.goexit', b'petalbook.app/core']
 # What a build has to be, on purpose apart from Config/: a change there stops here until it is made here too.
 # `spaces`: the engine keeps spaces on the device (ENGINE_WRITES).
 EXPECTED = {
@@ -30,13 +42,14 @@ EXPECTED = {
     'testflight': {'name': 'PetalBook', 'spaces': 'YES'},
     'test': {'name': 'PetalBook Test', 'spaces': 'YES'},
 }
-# What the app may ask of the system. No App Group (com.apple.security.application-groups) and no push (aps-environment) yet.
-RIGHTS = {'com.apple.developer.applesignin': 'Sign in with Apple', 'com.apple.developer.associated-domains': 'associated domains'}
+# What the app may ask of the system. No App Group (com.apple.security.application-groups).
+RIGHTS = {'com.apple.developer.applesignin': 'Sign in with Apple', 'com.apple.developer.associated-domains': 'associated domains',
+          'aps-environment': 'push', 'keychain-access-groups': 'keychain groups'}
 # Names that are in a Debug build alone: the inspectable web view, the menu of the icon and the drivers of tests.
 DEBUG_MARKS = [b'setInspectable:', b'DebugActions', b'DebugDriver', b'DebugEdgeTouch', b'PBUploadPassword', b'PBDevOrigin']
 DEBUG_KEYS = ['PBDevOrigin', 'NSAppTransportSecurity', 'NSLocalNetworkUsageDescription']
 # In every signature, whatever the app asks for.
-SIGNERS_OWN = {'application-identifier', 'com.apple.developer.team-identifier', 'get-task-allow', 'beta-reports-active', 'keychain-access-groups'}
+SIGNERS_OWN = {'application-identifier', 'com.apple.developer.team-identifier', 'get-task-allow', 'beta-reports-active'}
 
 problems = []
 
@@ -86,6 +99,7 @@ def check_info(app, info, kind, given):
     modes = plist(ROOT / 'Config' / 'Info-Release.plist').get('UIBackgroundModes', [])
     has = info.get('UIBackgroundModes', [])
     expect(sorted(has) == sorted(modes), f'background modes: {", ".join(has) or "none"}', f'background modes are {has}, and Config/Info-Release.plist has {modes}')
+    expect('remote-notification' in has, 'hears the silent notices', 'the background mode remote-notification is missing')
 
 
 def check_icon(app, info):
@@ -151,41 +165,114 @@ def check_server(app, kind, server, binary):
               'note: the interface has no defaults of the official server: its Core is older than cda91c67, or VITE_PETALBOOK_OFFICIAL=1 was not set')
 
 
-def check_signature(app, server, store):
-    host = re.sub(r':\d+$', '', server[len('https://'):])
-    wanted = plist(ROOT / 'Config' / 'PetalBook.entitlements')
-    wanted = json.loads(json.dumps(wanted).replace('$(SERVER_HOST)', host).replace('$(PRODUCT_BUNDLE_IDENTIFIER)', BUNDLE))
-    expect(set(wanted) == set(RIGHTS), 'Config/PetalBook.entitlements asks for ' + ' and '.join(RIGHTS.values()) + ', and for nothing else',
-           f'Config/PetalBook.entitlements and RIGHTS in this script differ: {", ".join(sorted(set(wanted) ^ set(RIGHTS)))}')
+def rights_of(code):
+    said = run('codesign', '-d', '--entitlements', '-', '--xml', str(code)).stdout
+    return plistlib.loads(said) if said else {}
 
-    said = run('codesign', '-dvv', str(app))
+
+def check_code(code, what, store):
+    said = run('codesign', '-dvv', str(code))
     if said.returncode != 0:
-        return wrong('it is not signed') if store else print('note: it is not signed, so what it asks of the system was not checked')
+        wrong(f'{what} is not signed')
+        return None
     text = said.stderr.decode()
     distribution = '\nAuthority=Apple Distribution: ' in text
     if store:
-        expect(distribution, 'signed for distribution', 'it is not signed for distribution')
+        expect(distribution, f'{what} is signed for distribution', f'{what} is not signed for distribution')
     else:
-        print('note: signed ' + ('for distribution' if distribution else "in nobody's name (ad hoc)" if 'Signature=adhoc' in text else 'for development'))
-    expect(run('codesign', '--verify', '--strict', str(app)).returncode == 0, 'the signature is whole', 'the signature is broken')
-    rights = run('codesign', '-d', '--entitlements', '-', '--xml', str(app)).stdout
-    rights = plistlib.loads(rights) if rights else {}
-    for key, value in wanted.items():
-        name = RIGHTS.get(key, key)
-        has = rights.get(key)
-        expect(has == value, f'signed for {name}', f'the signature lacks {name}, or has another value (not shown)')
+        print(f'note: {what} is signed ' + ('for distribution' if distribution else "in nobody's name (ad hoc)" if 'Signature=adhoc' in text else 'for development'))
+    expect(run('codesign', '--verify', '--strict', str(code)).returncode == 0, f'the signature of {what} is whole', f'the signature of {what} is broken')
+    rights = rights_of(code)
+    if store:
+        expect(not rights.get('get-task-allow'), f'no debugger can be attached to {what}', f'{what} is signed for development (get-task-allow)')
+    return rights
+
+
+def check_prefix(rights, identifier, what, store):
+    """The prefix of the team in a signature: by its application identifier, or else by its first keychain group."""
+    named = rights.get('application-identifier')
+    if named is not None:
+        found = re.fullmatch(PREFIX + re.escape(identifier), str(named))
+        expect(found, f'{what} is signed as {identifier}', f'{what} is signed with another application identifier than {identifier} (not shown)')
+    else:
+        expect(not store, f'{what} is signed without an application identifier', f'the signature of {what} names no application identifier')
+        groups = rights.get('keychain-access-groups') or ['']
+        found = re.fullmatch(PREFIX + re.escape(BUNDLE), str(groups[0]))
+    return (found[1] or '') if found else ''
+
+
+def check_signature(app, server, store, kind, info):
+    host = re.sub(r':\d+$', '', server[len('https://'):])
+    wanted = plist(ROOT / 'Config' / 'PetalBook.entitlements')
+    expect(set(wanted) == set(RIGHTS), 'Config/PetalBook.entitlements asks for ' + ', '.join(RIGHTS.values()) + ', and for nothing else',
+           f'Config/PetalBook.entitlements and RIGHTS in this script differ: {", ".join(sorted(set(wanted) ^ set(RIGHTS)))}')
+    wanted = json.loads(json.dumps(wanted).replace('$(SERVER_HOST)', host).replace('$(PRODUCT_BUNDLE_IDENTIFIER)', BUNDLE))
+    part = app / EXTENSION_PATH
+    own = plist(part / 'Info.plist') if (part / 'Info.plist').is_file() else {}
+    groups_said = [str(info.get('PBPushGroup')), str(own.get('PBPushGroup'))]
+
+    if run('codesign', '-dvv', str(app)).returncode != 0:
+        expect(re.fullmatch(PREFIX + re.escape(PUSH_GROUP), groups_said[0]) and groups_said[0] == groups_said[1],
+               'PBPushGroup is the group for notices, in the app and in its extension', 'PBPushGroup is not the group for notices, or not the same in the app and in its extension')
+        return wrong('it is not signed') if store else print('note: it is not signed, so what it asks of the system was not checked')
+    rights = check_code(app, 'the app', store)
+    prefix = check_prefix(rights, BUNDLE, 'the app', store)
+    if store:
+        expect(prefix, "the keychain groups have the team's prefix", "the keychain groups lack the team's prefix")
+    for key in ('com.apple.developer.applesignin', 'com.apple.developer.associated-domains'):
+        name = RIGHTS[key]
+        expect(key in wanted and rights.get(key) == wanted[key], f'signed for {name}', f'the signature lacks {name}, or has another value (not shown)')
+    # A signature for development gets Apple's other service, whatever the configuration says.
+    development = not store and (kind == 'test' or bool(rights.get('get-task-allow')))
+    service = rights.get('aps-environment')
+    expect(service in (['production', 'development'] if development else ['production']), f'signed for push: {service}',
+           'aps-environment is not ' + ('production or development' if development else 'production'))
+    expect(rights.get('keychain-access-groups') == [prefix + BUNDLE, prefix + PUSH_GROUP], 'keychain groups: its own first, then the one for notices',
+           'the keychain groups of the app are not its own first, then the one for notices, and no other (not shown)')
     more = sorted(set(rights) - set(RIGHTS) - SIGNERS_OWN)
     expect(not more, 'signed for nothing else', f'the signature asks for more than this version may: {", ".join(more)}')
-    if store:
-        expect(not rights.get('get-task-allow'), 'no debugger can be attached', 'it is signed for development (get-task-allow)')
+    expect(groups_said == [prefix + PUSH_GROUP] * 2, 'PBPushGroup is the group for notices, in the app and in its extension',
+           'PBPushGroup is not the group for notices, in the app or in its extension (not shown)')
+
+    if not part.is_dir():
+        return
+    rights = check_code(part, 'the extension', store)
+    if rights is None:
+        return
+    check_prefix(rights, EXTENSION, 'the extension', store)
+    groups = rights.get('keychain-access-groups')
+    expect(prefix + BUNDLE not in (groups or []), "the extension has no right to the app's own keychain group", "the extension may read the app's own keychain group")
+    expect(groups == [prefix + PUSH_GROUP], 'the extension has the keychain group for notices alone', 'the extension does not have the keychain group for notices alone (not shown)')
+    more = sorted(set(rights) - {'keychain-access-groups'} - SIGNERS_OWN)
+    expect(not more, 'the extension is signed for nothing else', f'the extension asks for more than it may: {", ".join(more)}')
 
 
-def check_extensions(app, info):
-    for part in sorted(app.glob('PlugIns/*.appex')) + sorted(app.glob('Extensions/*.appex')):
-        own = plist(part / 'Info.plist')
-        same = all(own.get(key) == info.get(key) for key in ('CFBundleShortVersionString', 'CFBundleVersion'))
-        expect(same and own.get('CFBundleIdentifier', '').startswith(BUNDLE + '.'), f'extension {part.name}: same version', f'extension {part.name}: another version, or an identifier that is not under {BUNDLE}')
-        print(f'note: what {part.name} asks of the system is not checked')
+def check_extension(app, info, server):
+    found = sorted(str(p.relative_to(app)) for p in app.rglob('*.appex'))
+    expect(found == [EXTENSION_PATH], f'one extension: {EXTENSION_PATH}', f'it has to hold exactly one extension, {EXTENSION_PATH}, and holds {", ".join(found) or "none"}')
+    part = app / EXTENSION_PATH
+    if not (part / 'Info.plist').is_file():
+        return b''
+    own = plist(part / 'Info.plist')
+    expect(own.get('CFBundleIdentifier') == EXTENSION, f'extension: identifier {EXTENSION}', f'the identifier of the extension is not {EXTENSION}')
+    same = all(own.get(key) == info.get(key) for key in ('CFBundleShortVersionString', 'CFBundleVersion'))
+    expect(same, 'extension: the version and build number of the app', 'the extension has another version or build number than the app')
+    expect(own.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'extension: for devices', 'the extension is made for the simulator')
+    point = own.get('NSExtension', {}).get('NSExtensionPointIdentifier')
+    expect(point == EXTENSION_POINT, f'extension: {EXTENSION_POINT}', f'the point of the extension is not {EXTENSION_POINT}')
+
+    files = [p for p in part.rglob('*') if p.is_file()]
+    held = b'\0'.join(p.read_bytes() for p in files)
+    program = part / str(own.get('CFBundleExecutable', ''))
+    code = b'\0'.join(p.read_bytes() for p in files if p == program or p.suffix == '.dylib' or p.parent.suffix == '.framework')
+    engine = any(mark in held for mark in ENGINE_MARKS) or any('PetalBookEngine' in str(p) for p in part.rglob('*'))
+    expect(not engine, 'extension: holds no engine', 'the extension holds the engine')
+    web = any('vendor-web' in p.relative_to(part).parts for p in part.rglob('*')) or any(p.suffix in ('.html', '.js') for p in files)
+    expect(not web, 'extension: holds no interface', 'the extension holds the interface (vendor-web)')
+    hosts = [re.sub(r':\d+$', '', address[len('https://'):]).encode() for address in (server, OFFICIAL)]
+    address = any(host in held for host in hosts) or re.search(rb'(?<![ -~])https?://[A-Za-z0-9.:-]+(?=\0)', code)
+    expect(not address, 'extension: holds no server address', 'the extension holds the address of a server (not shown)')
+    return code
 
 
 def main():
@@ -211,10 +298,10 @@ def main():
     check_icon(app, info)
     check_texts(app, info)
     check_privacy(app)
-    check_debug(app, info, binary)
     check_server(app, kind, server, binary)
-    check_extensions(app, info)
-    check_signature(app, server, store)
+    notices = check_extension(app, info, server)
+    check_debug(app, info, binary + b'\0' + notices)
+    check_signature(app, server, store, kind, info)
     if problems:
         sys.exit(f'error: {len(problems)} thing(s) wrong with this {kind} build')
     print(f'This {kind} build passes')

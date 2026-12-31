@@ -38,22 +38,29 @@ struct AppServer: Sendable {
     var client: String { "\(origin)/oauth/clients/ios" }
 
     func post(_ path: String, form: [(String, String)]) async throws -> Answer {
-        try await send(path, ("application/x-www-form-urlencoded", Data(Self.form(form).utf8)), [:])
+        try await send("POST", path, ("application/x-www-form-urlencoded", Data(Self.form(form).utf8)), [:])
     }
 
     static func form(_ all: [(String, String)]) -> String { all.map { "\(escaped($0))=\(escaped($1))" }.joined(separator: "&") }
 
     func post(_ path: String, json: [String: String] = [:], headers: [String: String]) async throws -> Answer {
-        try await send(path, ("application/json", JSONEncoder().encode(json)), headers)
+        try await send("POST", path, ("application/json", JSONEncoder().encode(json)), headers)
     }
 
-    func get(_ path: String, headers: [String: String]) async throws -> Answer { try await send(path, nil, headers) }
+    func get(_ path: String, headers: [String: String]) async throws -> Answer { try await send("GET", path, nil, headers) }
 
-    private func send(_ path: String, _ body: (type: String, data: Data)?, _ headers: [String: String]) async throws -> Answer {
+    /// PUT and DELETE. Without `json` there is no body.
+    func request(_ method: String, _ path: String, json: [String: String]?, headers: [String: String]) async throws -> Answer {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try await send(method, path, json.map { try ("application/json", encoder.encode($0)) }, headers)
+    }
+
+    private func send(_ method: String, _ path: String, _ body: (type: String, data: Data)?, _ headers: [String: String]) async throws -> Answer {
         guard let address = URL(string: origin + path) else { throw URLError(.badURL) }
         var request = URLRequest(url: address)
+        request.httpMethod = method
         if let body {
-            request.httpMethod = "POST"
             request.httpBody = body.data
             request.setValue(body.type, forHTTPHeaderField: "Content-Type")
         }

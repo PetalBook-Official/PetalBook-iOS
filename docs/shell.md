@@ -171,8 +171,34 @@ notices, also when the app does not run.
   deletes the account's.
 - **A notice** has the to-do's title and the name of its space, as the page sends them.
   A locked screen shows them as the person's setting for previews says.
-- **Permission** is asked only after a time was set, and once.
+- **Permission** is asked once: after a time was set, or, for [pushed notices](#pushed-notices), when the account's page is up.
 - **A tap** opens the to-do's place at its page, also when it starts the app.
+
+## Pushed notices
+
+The server has Apple bring notices to an app that is closed (Core's `docs/api.md`, "Push", and `docs/design/apps.md` §7.2;
+`PetalBook/Pushing.swift`, the extension in `PetalBookNotices/`, what both use in `PetalBookPush/`).
+
+- **Apple carries no words of the person's.** A notice has a sentence for its group; who and what are sealed for this device. The
+  extension opens them and puts them in. Whatever goes wrong leaves the notice as it came.
+- **The keys** are made for each sign-in, on the device, in a keychain group that the app shares with the extension and that holds
+  nothing else. A sign-out destroys them and takes the pushed notices away, without a network.
+- **The extension** has no engine, no interface, no server address and no right to the app's own keychain group
+  (`scripts/check-archive.py` checks this).
+- **A silent push** takes away what was read on another device.
+- **With the account's page in front,** nothing is shown, and the page is told.
+- **No to-do comes twice:** `reminders.set` says the server's time of the list (`asOf`), the app tells the server from when on it
+  has no reminder of its own, and the server pushes from then on.
+
+| Call or event | What |
+|---|---|
+| `push.state` | `state`: `on`, `off`, `unasked` or `unavailable` (the server has no key for Apple's service, or the build is not signed for push) |
+| `push.enable` | Asks, where the system's question was never answered, and registers. The same answer |
+| `notices.keep` | `unread`: up to 100 ids. Pushed notices that are shown and not among them are taken away; those of the last minute stay, and one without an id goes only when nothing is unread |
+| `notices.changed` (event) | A push has come with the app in front: the page reads its notices again |
+
+The page never sees the device's address or a key. All four are offered in the account's place only, and there in
+every build, with `nav.open`, which a tap on a notice needs. A build without `reminders.set` says no `asOf`, so the server pushes every to-do.
 
 ## Sending to another app
 

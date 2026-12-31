@@ -83,7 +83,8 @@ should be adjusted when this is accepted.
 - **4.8:** Apple stands beside the other providers and can hide the address.
 - **Privacy manifest and the answers in App Store Connect:** the app now hands the name and
   address from Apple's sheet to the server. `PrivacyInfo.xcprivacy` declares name, email address, user ID,
-  photos or videos, and other user content: each linked to the person, for the app's function, never for
+  device ID (new with [pushed notices](shell.md#pushed-notices): the address Apple gives the app on the device), photos or videos,
+  and other user content: each linked to the person, for the app's function, never for
   tracking. **The owner confirms the list**, which must match the answers in App Store Connect and the
   privacy policy. Still to be decided there: whether the sound of files and videos (audio data), the
   device's name, crash reports that a person sends, and the places the server finds for IP
