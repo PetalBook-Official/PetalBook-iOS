@@ -15,6 +15,12 @@
             "state": "translated",
             "value": "把你拍的照片或视频加到页面里。"
           }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將你拍攝的照片或影片加入頁面。"
+          }
         }
       }
     },
@@ -31,6 +37,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "给你为页面拍的视频录下声音。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "為你在頁面中拍攝的影片錄製聲音。"
           }
         }
       }

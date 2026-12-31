@@ -13,7 +13,7 @@ import Foundation
         return true
     }
 
-    /// One of the app's localizations, `en` or `zh-Hans`.
+    /// One of the app's localizations, `en`, `zh-Hans` or `zh-Hant`.
     static func localization(in defaults: UserDefaults = .standard) -> String {
         let own = Bundle.main.localizations.filter { $0 != "Base" }
         if let tag = defaults.string(forKey: key),
