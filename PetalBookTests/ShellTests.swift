@@ -659,6 +659,8 @@ import WebKit
         keyboard(true)
         #expect(moved() == 40)
         try await still(true)
+        // The shell hears the simulator's keyboard too, which another test may have put away while this one waited.
+        keyboard(true)
         #expect(moved() == 0)
         keyboard(false)
         #expect(moved() == 40)
