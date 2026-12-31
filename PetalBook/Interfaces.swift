@@ -30,6 +30,9 @@ struct Disk: Sendable {
     var save: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
 }
 
+/// How far a page is. `failed`: it cannot be loaded, or its process ends again and again.
+enum PageProgress { case waiting, begun, failed }
+
 /// Which interface the app shows: its own, or a newer one that was fetched (`docs/interface-updates.md`).
 /// It is chosen once at the start and changes under the page only when a new one does not start.
 @MainActor final class Interfaces {
@@ -46,7 +49,7 @@ struct Disk: Sendable {
         var next: String?
         /// `next` was started, and it did not become known whether it is good.
         var isOpen = false
-        /// So many starts showed `next` for at least 12 seconds without `app.ready`.
+        /// So many starts showed `next` for at least 12 seconds without `app.ready`, also those that were given up.
         var tries = 0
         /// Did not start, and is not tried again.
         var failed: [String] = []
@@ -202,15 +205,22 @@ struct Disk: Sendable {
         settle { ($0.good, $0.next, $0.isOpen, $0.tries) = (running?.text, nil, false, 0) }
     }
 
-    /// Waits for `ready`, only as long as the app is in front: iOS stops an app in the background.
-    /// A start that ends before that counts once the interface was in front for 12 seconds, long enough for a good one
-    /// to report. The third is a failure.
-    func watch(seconds: Int = 20, tick: Duration = .seconds(1), isActive: () -> Bool, goBack: (URL) -> Void) async {
-        var seen = 0
-        while isOnTrial, seen < seconds {
+    /// Waits for `ready`, only as long as the app is in front, as iOS stops an app in the background, and once the page has
+    /// begun to load: its process may take long to start.
+    /// Without it the last good one comes back. That is a miss, also when the start ends before, once the interface was in
+    /// front for 12 seconds, long enough for a good one to report. The third miss is a failure; a page that fails is one at once.
+    /// A page that has not begun after `patience` is given up too, which says nothing of the interface.
+    func watch(seconds: Int = 20, patience: Int = 60, tick: Duration = .seconds(1), isActive: () -> Bool, page: () -> PageProgress = { .begun },
+               goBack: (URL) -> Void) async {
+        var seen = 0, waited = 0, hasFailed = false
+        while isOnTrial, seen < seconds, waited < patience, !hasFailed {
             try? await Task.sleep(for: tick)
             guard !Task.isCancelled else { return }
             guard isActive(), isOnTrial else { continue }
+            let progress = page()
+            hasFailed = progress == .failed
+            if progress == .waiting { waited += 1 }
+            guard progress == .begun, isOnTrial else { continue }
             seen += 1
             if seen == 12, !hasChangedKeys { settle { $0.tries += 1 } }
         }
@@ -219,7 +229,12 @@ struct Disk: Sendable {
         running = usable(state.good)
         // After the change of keys there is no good one, and nothing to note.
         if !hasChangedKeys {
-            settle { ($0.failed, $0.next, $0.isOpen, $0.tries) = ($0.failed + [$0.next].compactMap(\.self), nil, false, 0) }
+            settle {
+                // The next start tries it again.
+                $0.isOpen = false
+                guard hasFailed || $0.tries >= Self.mostTries else { return }
+                ($0.failed, $0.next, $0.tries) = ($0.failed + [$0.next].compactMap(\.self), nil, 0)
+            }
         }
         goBack(files)
     }

@@ -102,6 +102,11 @@ import WebKit
         guard clearing.isUnderWay else {
             guard let content, let other = account.leftover else { return }
             let prepared = clearing.prepare(content)
+            // Nor the files of the one before, also those still on their way.
+            if clearedTurn != account.turn {
+                scheme.person += 1
+                clearing.clearFiles()
+            }
             clearedTurn = account.turn
             Task {
                 _ = await clearing.clearStored(keepsTab: false)
