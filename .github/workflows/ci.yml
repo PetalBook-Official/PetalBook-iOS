@@ -1,6 +1,8 @@
-# Builds the app and runs its unit tests in a simulator, for every pull request
-# and for main. No secrets, and nothing is signed. The UI tests are not here:
-# they need the sample data's server and take much longer.
+# Builds the app and runs its unit tests in a simulator, for every pull request.
+# Main only fills the caches of the engine and the interface that pull requests
+# start from: bring the newest main into a branch before it is merged. No
+# secrets, and nothing is signed. The UI tests are not here: they need the
+# sample data's server and take much longer.
 name: CI
 
 on:
@@ -91,10 +93,12 @@ jobs:
           (cd ../core/web && npm ci --no-audit --no-fund)
           sh scripts/web.sh ../core
       - name: Build
+        if: github.event_name == 'pull_request'
         run: |
           xcodebuild build-for-testing -project PetalBook.xcodeproj -scheme PetalBook -quiet \
             -destination "$SIMULATOR" -derivedDataPath build/ci
       - name: Unit tests
+        if: github.event_name == 'pull_request'
         timeout-minutes: 45
         run: |
           xcodebuild test-without-building -project PetalBook.xcodeproj -scheme PetalBook \
