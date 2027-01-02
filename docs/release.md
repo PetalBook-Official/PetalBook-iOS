@@ -20,7 +20,7 @@ Screen and in Settings under "About", and is for testing outside TestFlight; on 
 
 ## The steps
 
-1. Merge to `main` what the release is to hold, and wait until CI is green there.
+1. Merge to `main` what the release is to hold, and wait until CI is green there. It runs every test; the release runs none again, and stops without it.
 2. Tag that commit and push the tag: `git tag v1.2.3-rc.1 && git push origin v1.2.3-rc.1`.
 3. Wait for the workflow "Release". It uses no key. For a release it archives the app and attaches
    the archive to a draft. For a prerelease it attaches the parts, and only tries the archive, with an invented address.

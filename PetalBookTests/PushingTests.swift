@@ -396,7 +396,12 @@ final class FakePushKept: PushKept { var state = Pushing.State() }
         await app.look()
         #expect(world.server.asked.isEmpty, "the keys and the list are of the one before")
         app = world.start()
-        world.server.answer = { self.world.who = .somebody(device: "d3", turn: 3); return self.answer(204) }
+        // The address brings a look of its own, which tells the server of the one now: that one gets no answer.
+        world.server.answer = {
+            guard self.world.who != .somebody(device: "d3", turn: 3) else { return nil }
+            self.world.who = .somebody(device: "d3", turn: 3)
+            return self.answer(204)
+        }
         await app.look()
         #expect(world.kept.state.told == nil && app.until == nil)
     }
