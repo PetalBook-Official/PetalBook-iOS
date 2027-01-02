@@ -8,11 +8,11 @@ on:
   push:
     branches: [main]
 
-# A new push to a pull request ends the run before it. Each commit on main
-# keeps its own.
+# A new push ends the run before it, on main too: the newest commit holds all
+# that came before it.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
